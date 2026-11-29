@@ -114,7 +114,7 @@ test('tela do quiosque: gerar crédito de troca com a peça voltando e usar na v
     await page.fill('#wCode', v1.sale.receipt_code); await page.press('#wCode', 'Enter');
     await page.waitForSelector('.wCredit');
     await page.click('.wCredit');
-    await page.waitForSelector('#wCred [data-ri]');
+    await page.waitForSelector('#wCred [data-rc]:checked'); // peça única já vem marcada
     assert.equal(await page.inputValue('#wcVal'), '100,00');
     await page.screenshot(shot('troca-gerar-credito'));
     await page.locator('#wcWho [data-w]').first().click();
@@ -141,6 +141,57 @@ test('tela do quiosque: gerar crédito de troca com a peça voltando e usar na v
     await page.waitForFunction(() => /registrada/.test(document.getElementById('doneBox').textContent), null, { timeout: 15000 });
     const last = (await db.query('SELECT total_cents, credit_used_cents, payment_method FROM sales WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 1', [f.tenant])).rows[0];
     assert.deepEqual(last, { total_cents: 0, credit_used_cents: 10000, payment_method: 'other' });
+    assert.deepEqual(errors, []);
+  } finally { if (browser) await browser.close(); await f.cleanup(); }
+});
+
+test('tela do quiosque: troca de uma peça só (colar volta, brinco fica com a cliente)', {
+  skip: process.env.TEST_DATABASE_URL && process.env.BROWSER_EXECUTABLE ? false : 'Set TEST_DATABASE_URL and BROWSER_EXECUTABLE', timeout: 180000
+}, async () => {
+  const f = await createStoreFixture(); let browser;
+  const shot = name => ({ path: process.env.SHOT_DIR ? process.env.SHOT_DIR + '/' + name + '.png' : undefined });
+  try {
+    const { api, db, base } = f;
+    const s = await setup(f, 'audace-tpp');
+    const K = s.kt.Cascavel, bia = s.seller.Cascavel, unit = (await db.query('SELECT tenant_id FROM products WHERE id=$1', [s.prod.Cascavel])).rows[0].tenant_id;
+    const colar = (await db.query("INSERT INTO products(tenant_id,name,barcode,code,price_cents,stock_qty) VALUES($1,'Colar Elos','004100','004100',10800,4) RETURNING id", [unit])).rows[0].id;
+    const v1 = await api('/store/sales', { method: 'POST', token: K, body: { items: [{ product_id: colar, quantity: 1 }, { product_id: s.prod.Cascavel, quantity: 1 }], payment_method: 'cash', new_customer: { name: 'Maria Souza', phone: '(85) 98888-1234' }, seller_id: bia.id, seller_pin: bia.pin } }, 201);
+    const stock = async id => (await db.query('SELECT stock_qty FROM products WHERE id=$1', [id])).rows[0].stock_qty;
+    assert.deepEqual([await stock(colar), await stock(s.prod.Cascavel)], [3, 4]);
+    const require = createRequire(import.meta.url);
+    let pw; try { pw = require('playwright'); } catch { pw = require('playwright-core'); }
+    browser = await pw.chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE, headless: true, args: ['--no-sandbox'] });
+    const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+    await context.addInitScript(v => localStorage.setItem('fp_kiosk_token', v), K);
+    const page = await context.newPage(); const errors = []; page.on('pageerror', e => errors.push(e.message));
+    page.on('dialog', d => d.accept());
+    await page.goto(base + '/caixa');
+    await page.waitForSelector('[data-view="warranty"]');
+    await page.click('[data-view="warranty"]');
+    await page.fill('#wCode', v1.sale.receipt_code); await page.press('#wCode', 'Enter');
+    // Registra a troca pela tela: a caixa de crédito já abre em seguida.
+    await page.waitForSelector('#wKind');
+    await page.selectOption('#wKind', 'troca'); await page.fill('#wNote', 'Ganhou de presente, quer trocar só o colar');
+    await page.locator('#wWho [data-w]').first().click();
+    await page.waitForSelector('#pinDlg[open]');
+    for (const k of bia.pin) await page.click(`#keys [data-k="${k}"]`);
+    await page.waitForSelector('#wCred [data-rc]');
+    // As duas peças aparecem, nenhuma marcada; sem marcar não gera.
+    assert.equal(await page.locator('#wCred [data-rc]').count(), 2);
+    assert.equal(await page.locator('#wCred [data-rc]:checked').count(), 0);
+    assert.equal(await page.inputValue('#wcVal'), '0,00');
+    // Marca só o colar (clicando no nome): crédito sugerido = valor pago no colar.
+    await page.locator('#wCred tr', { hasText: 'Colar Elos' }).locator('label').click();
+    assert.equal(await page.inputValue('#wcVal'), '108,00');
+    await page.screenshot(shot('troca-so-o-colar'));
+    await page.locator('#wcWho [data-w]').first().click();
+    await page.waitForSelector('#pinDlg[open]');
+    for (const k of bia.pin) await page.click(`#keys [data-k="${k}"]`);
+    await page.waitForFunction(() => /Crédito de troca de R\$\s*108,00 gerado e 1 peça voltou ao estoque/.test(document.getElementById('wMsg').textContent));
+    assert.deepEqual([await stock(colar), await stock(s.prod.Cascavel)], [4, 4], 'só o colar voltou');
+    const w = await api('/store/warranty/' + v1.sale.receipt_code, { token: K });
+    assert.deepEqual(w.items.map(i => [i.name, i.returned]), [['Colar Elos', 1], ['Brinco Gota', 0]]);
+    assert.equal((await api('/store/sales/customers/' + v1.sale.customer_id, { token: K })).cashback.credit_cents, 10800);
     assert.deepEqual(errors, []);
   } finally { if (browser) await browser.close(); await f.cleanup(); }
 });

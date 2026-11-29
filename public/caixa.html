@@ -1022,25 +1022,29 @@
       const unitPaid = i => Math.floor(i.total_cents / i.quantity);
       let edited = false;
       const box = document.createElement('div'); box.className = 'wcred'; box.id = 'wCred';
-      box.innerHTML = '<p class="label" style="margin-top:12px">Peças que voltaram (entram no estoque desta unidade)</p>'
-        + (back.length ? '<table>' + back.map(i => '<tr><td class="code">' + safe(i.code || '') + '</td><td>' + safe(i.name) + '<br><span class="sub">pago ' + brl(unitPaid(i)) + ' cada' + (i.returned ? ' · já voltaram ' + i.returned : '') + '</span></td><td class="n"><input class="field cti" type="number" min="0" max="' + (i.quantity - i.returned) + '" value="' + (i.quantity - i.returned) + '" data-ri="' + safe(i.id) + '"> de ' + (i.quantity - i.returned) + '</td></tr>').join('') + '</table>' : '<p class="sub">Nenhuma peça desta venda para voltar ao estoque.</p>')
+      // Cada peça começa desmarcada: a vendedora marca só as que a cliente trouxe (ex.: só o colar, o brinco fica com ela).
+      box.innerHTML = '<p class="label" style="margin-top:12px">Marque só as peças que a cliente trouxe (elas entram no estoque desta unidade)</p>'
+        + (back.length ? '<table>' + back.map(i => { const left = i.quantity - i.returned; return '<tr><td style="width:28px"><input type="checkbox" class="wck" data-rc="' + safe(i.id) + '" aria-label="Esta peça voltou"' + (back.length === 1 ? ' checked' : '') + '></td><td class="code">' + safe(i.code || '') + '</td><td><label for="">' + safe(i.name) + '</label><br><span class="sub">pago ' + brl(unitPaid(i)) + (left > 1 ? ' cada' : '') + (i.returned ? ' · já voltaram ' + i.returned : '') + '</span></td><td class="n">'
+          + (left > 1 ? '<input class="field cti" type="number" min="1" max="' + left + '" value="1" data-ri="' + safe(i.id) + '"> de ' + left : '<input type="hidden" value="1" data-ri="' + safe(i.id) + '">') + '</td></tr>'; }).join('') + '</table>' : '<p class="sub">Nenhuma peça desta venda para voltar ao estoque.</p>')
         + '<div class="disc" style="margin-top:8px">Crédito para a cliente R$ <input class="field" id="wcVal" inputmode="decimal" style="width:110px;padding:5px 8px"><span class="sub" id="wcInfo" style="margin:0"></span></div>'
         + '<p class="sub" style="margin:8px 0 4px">Quem está fazendo a troca? (PIN)</p><div class="people" id="wcWho" style="display:flex;gap:6px;flex-wrap:wrap"></div>';
       $('wCred')?.remove(); b.closest('p').after(box);
-      const picks = () => back.map(i => ({ i, q: Math.max(0, Math.min(i.quantity - i.returned, Math.floor(Number(box.querySelector('[data-ri="' + i.id + '"]').value) || 0))) })).filter(x => x.q > 0);
+      const picks = () => back.filter(i => box.querySelector('[data-rc="' + i.id + '"]').checked).map(i => ({ i, q: Math.max(0, Math.min(i.quantity - i.returned, Math.floor(Number(box.querySelector('[data-ri="' + i.id + '"]').value) || 0))) })).filter(x => x.q > 0);
       const suggest = () => picks().reduce((a, x) => a + unitPaid(x.i) * x.q, 0);
       const fill = () => { if (!edited) $('wcVal').value = (suggest() / 100).toFixed(2).replace('.', ','); $('wcInfo').textContent = ' até ' + brl(d.total_cents) + ' · vale ' + 180 + ' dias em qualquer unidade'; };
-      box.querySelectorAll('[data-ri]').forEach(e => e.oninput = fill); $('wcVal').oninput = () => { edited = true; }; fill();
+      box.querySelectorAll('[data-ri],[data-rc]').forEach(e => { e.oninput = fill; e.onchange = fill; });
+      box.querySelectorAll('tr').forEach(tr => { const ck = tr.querySelector('[data-rc]'); tr.querySelector('label')?.addEventListener('click', ev => { ev.preventDefault(); ck.checked = !ck.checked; fill(); }); }); $('wcVal').oninput = () => { edited = true; }; fill();
       whoButtons('wcWho', s => {
         const cents = Math.round(Number(String($('wcVal').value).replace(/\./g, '').replace(',', '.')) * 100);
+        if (back.length && !picks().length) { $('wMsg').className = 'msg err'; $('wMsg').textContent = 'Marque a peça que a cliente trouxe.'; return; }
         if (!(cents > 0)) { $('wMsg').className = 'msg err'; $('wMsg').textContent = 'Informe o valor do crédito.'; return; }
         const items = picks().map(x => ({ sale_item_id: x.i.id, quantity: x.q }));
         let r; askPin(s, async () => { await findWarranty(); $('wMsg').className = 'msg ok'; $('wMsg').textContent = 'Crédito de troca de ' + brl(r.credit_cents) + ' gerado' + (r.returned_pieces ? ' e ' + r.returned_pieces + (r.returned_pieces === 1 ? ' peça voltou' : ' peças voltaram') + ' ao estoque' : '') + '. A cliente usa em qualquer unidade em até ' + r.valid_days + ' dias.'; },
           async pin => { r = await api('/store/warranty/claims/' + b.dataset.id + '/credit', 'POST', { amount_cents: cents, items, seller_id: s.id, seller_pin: pin }); });
       });
     });
-    if (!d.canceled) whoButtons('wWho', s => askPin(s, async () => { await findWarranty(); $('wMsg').className = 'msg ok'; $('wMsg').textContent = 'Atendimento registrado. O prazo para resolver é de 30 dias.'; },
-      pin => api('/store/warranty/' + encodeURIComponent(code) + '/claims', 'POST', { kind: $('wKind').value, note: $('wNote').value.trim(), seller_id: s.id, seller_pin: pin })));
+    if (!d.canceled) whoButtons('wWho', s => { const kind = $('wKind').value; askPin(s, async () => { await findWarranty(); $('wMsg').className = 'msg ok'; $('wMsg').textContent = 'Atendimento registrado. O prazo para resolver é de 30 dias.' + (['troca', 'devolucao'].includes(kind) ? ' Agora marque as peças que voltaram e gere o crédito.' : ''); if (['troca', 'devolucao'].includes(kind)) { const bs = document.querySelectorAll('.wCredit'); bs[bs.length - 1]?.click(); } },
+      pin => api('/store/warranty/' + encodeURIComponent(code) + '/claims', 'POST', { kind, note: $('wNote').value.trim(), seller_id: s.id, seller_pin: pin })); });
   }
   $('wFind').onclick = () => { $('wMsg').className = 'msg err'; findWarranty(); };
   $('wCode').addEventListener('keydown', e => { if (e.key === 'Enter') { $('wMsg').className = 'msg err'; findWarranty(); } });

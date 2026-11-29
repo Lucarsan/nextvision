@@ -169,22 +169,24 @@ test('tela do quiosque: troca de uma peça só (colar volta, brinco fica com a c
     await page.waitForSelector('[data-view="warranty"]');
     await page.click('[data-view="warranty"]');
     await page.fill('#wCode', v1.sale.receipt_code); await page.press('#wCode', 'Enter');
-    // Registra a troca pela tela: a caixa de crédito já abre em seguida.
-    await page.waitForSelector('#wKind');
-    await page.selectOption('#wKind', 'troca'); await page.fill('#wNote', 'Ganhou de presente, quer trocar só o colar');
-    await page.locator('#wWho [data-w]').first().click();
-    await page.waitForSelector('#pinDlg[open]');
-    for (const k of bia.pin) await page.click(`#keys [data-k="${k}"]`);
+    // Troca (já vem escolhida): as peças aparecem na hora, nenhuma marcada.
     await page.waitForSelector('#wCred [data-rc]');
-    // As duas peças aparecem, nenhuma marcada; sem marcar não gera.
+    assert.equal(await page.inputValue('#wKind'), 'troca');
     assert.equal(await page.locator('#wCred [data-rc]').count(), 2);
     assert.equal(await page.locator('#wCred [data-rc]:checked').count(), 0);
     assert.equal(await page.inputValue('#wcVal'), '0,00');
-    // Marca só o colar (clicando no nome): crédito sugerido = valor pago no colar.
+    // Conserto esconde as peças; volta para Troca e elas aparecem de novo.
+    await page.selectOption('#wKind', 'conserto'); assert.equal(await page.locator('#wCred').count(), 0);
+    await page.selectOption('#wKind', 'troca'); await page.waitForSelector('#wCred [data-rc]');
+    // Sem marcar, não pede o PIN.
+    await page.locator('#wWho [data-w]').first().click();
+    assert.match(await page.textContent('#wMsg'), /Marque a peça/); assert.equal(await page.evaluate(() => document.getElementById('pinDlg').open), false);
+    // Marca só o colar (clicando no nome): crédito sugerido = valor pago no colar. Um PIN registra e gera o crédito.
     await page.locator('#wCred tr', { hasText: 'Colar Elos' }).locator('label').click();
     assert.equal(await page.inputValue('#wcVal'), '108,00');
+    await page.fill('#wNote', 'Ganhou de presente, quer trocar só o colar');
     await page.screenshot(shot('troca-so-o-colar'));
-    await page.locator('#wcWho [data-w]').first().click();
+    await page.locator('#wWho [data-w]').first().click();
     await page.waitForSelector('#pinDlg[open]');
     for (const k of bia.pin) await page.click(`#keys [data-k="${k}"]`);
     await page.waitForFunction(() => /Crédito de troca de R\$\s*108,00 gerado e 1 peça voltou ao estoque/.test(document.getElementById('wMsg').textContent));
@@ -192,6 +194,7 @@ test('tela do quiosque: troca de uma peça só (colar volta, brinco fica com a c
     const w = await api('/store/warranty/' + v1.sale.receipt_code, { token: K });
     assert.deepEqual(w.items.map(i => [i.name, i.returned]), [['Colar Elos', 1], ['Brinco Gota', 0]]);
     assert.equal((await api('/store/sales/customers/' + v1.sale.customer_id, { token: K })).cashback.credit_cents, 10800);
+    assert.deepEqual(w.claims.map(c => [c.kind, c.credit_cents, c.note]), [['troca', 10800, 'Ganhou de presente, quer trocar só o colar']]);
     assert.deepEqual(errors, []);
   } finally { if (browser) await browser.close(); await f.cleanup(); }
 });

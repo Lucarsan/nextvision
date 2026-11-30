@@ -424,6 +424,7 @@
 </dialog>
 
 <script src="/tef-client.js?v=4"></script>
+<script src="/billing-banner.js?v=2"></script>
 <script>
 (() => {
   // Suporte da central: /caixa#sup=<token> abre esta aba com a sessão de suporte (só nesta aba; não apaga o caixa deste PC).
@@ -433,6 +434,7 @@
   let token = ''; if (!support) { try { token = localStorage.getItem('fp_kiosk_token') || ''; } catch { } }
   token = token || sessionStorage.getItem('nv_token') || '';
   if (!token) { location.replace('/acesso'); return; }
+  if (!support) window.fpBillingNotice?.({ token });
   const $ = id => document.getElementById(id);
   const safe = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const brl = c => 'R$ ' + ((Number(c) || 0) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

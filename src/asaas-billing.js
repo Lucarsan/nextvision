@@ -456,6 +456,24 @@ export function registerBilling(app, { q, auth, roles, route, bad, valid, uuid, 
     return { blocked: !!a.blocked_at, grace_days: a.grace_days, today,
       charges: rows.map(c => ({ ...c, due_date: isoDate(c.due_date), overdue: isoDate(c.due_date) < today, pay_until: a.auto_block ? addDays(isoDate(c.due_date), a.grace_days) : null })) };
   };
+  // Aviso administrativo para TODOS os logins (dono, operador, caixa da unidade, gestão e supervisão da rede):
+  // sem valores nem link, só a data a partir da qual o acesso pode ser suspenso. Aparece 2 dias depois do
+  // vencimento de cobrança em aberto, com o bloqueio automático ligado; some sozinho quando o pagamento é baixado.
+  app.get('/api/billing/notice', auth, route(async (req, res) => {
+    const u = req.user || {};
+    let where = null;
+    if (u.role === 'network' && u.network_id) where = { sql: 'network_id=$1', args: [u.network_id], scope: 'network' };
+    else if (u.tenant_id && ['owner', 'operator'].includes(u.role)) where = { sql: 'tenant_id=$1 OR network_id=(SELECT network_id FROM tenants WHERE id=$1)', args: [u.tenant_id] };
+    if (!where || !uuid.safeParse(where.args[0]).success) return res.json({ notice: null });
+    const a = (await q('SELECT * FROM billing_accounts WHERE ' + where.sql + ' LIMIT 1', where.args)).rows[0];
+    const today = todayLocal();
+    if (!a || a.mode !== 'charge' || !a.auto_block || a.blocked_at || (a.block_override_until && isoDate(a.block_override_until) >= today)) return res.json({ notice: null });
+    // Começa 2 dias depois do vencimento (tempo de baixa do boleto/Pix); com carência menor, no 1º dia da carência.
+    const c = (await q('SELECT due_date FROM billing_charges WHERE account_id=$1 AND NOT deleted AND status = ANY($2) AND due_date + LEAST(2, GREATEST($4::int, 1)) <= $3::date ORDER BY due_date LIMIT 1', [a.id, OPEN, today, a.grace_days])).rows[0];
+    if (!c) return res.json({ notice: null });
+    // enforce() bloqueia quando vencimento + carência < hoje: o 1º dia sem acesso é vencimento + carência + 1.
+    res.json({ notice: { suspend_on: addDays(isoDate(c.due_date), a.grace_days + 1), scope: a.network_id ? 'network' : 'store' }, today });
+  }));
   app.get('/api/store/billing', auth, roles('owner'), route(async (req, res) => res.json(await openFor({ sql: 'tenant_id=$1', args: [req.user.tenant_id] }))));
   app.get('/api/network/billing', auth, roles('network'), route(async (req, res) => {
     if (req.user.network_access && req.user.network_access !== 'owner') return res.json({ charges: [] });

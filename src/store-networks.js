@@ -76,7 +76,7 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
     if (!m.success) return bad(res, 400, 'Mês inválido');
     const month = m.data.month || (await q("SELECT to_char(now() AT TIME ZONE $1, 'YYYY-MM') m", [STORE_TZ])).rows[0].m;
     const tiers = (await q('SELECT commission_tiers FROM store_networks WHERE id = $1', [req.user.network_id])).rows[0]?.commission_tiers || [];
-    const r = await q(`SELECT u.id, u.name, coalesce(t.unit_label, t.name) unit, coalesce(sum(x.total_cents) FILTER (WHERE x.id IS NOT NULL), 0)::bigint total, count(x.id)::int n
+    const r = await q(`SELECT u.id, u.name, coalesce(t.unit_label, t.name) unit, coalesce(sum(x.total_cents - x.shipping_cents) FILTER (WHERE x.id IS NOT NULL), 0)::bigint total, count(x.id)::int n
       FROM users u JOIN tenants t ON t.id = u.tenant_id
       LEFT JOIN sales x ON x.seller_id = u.id AND x.canceled_at IS NULL AND to_char(x.created_at AT TIME ZONE $3, 'YYYY-MM') = $4
       WHERE t.network_id = $1 AND ($2::uuid[] IS NULL OR t.id = ANY($2)) AND u.login_kind = 'pin' AND (u.active OR x.id IS NOT NULL)
@@ -353,7 +353,7 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
     // Descontos dados no período (o quiosque permite até 50%): para a supervisão acompanhar.
     const discounted = await q(`
       SELECT coalesce(t.unit_label, t.name) unit, s.sale_number, s.total_cents, s.discount_cents, sl.name seller, s.payment_method,
-             round(100.0 * s.discount_cents / nullif(s.total_cents + s.discount_cents, 0))::int pct, to_char(s.created_at AT TIME ZONE $4, 'DD/MM HH24:MI') at
+             round(100.0 * s.discount_cents / nullif(s.total_cents - s.surcharge_cents - s.shipping_cents + s.discount_cents, 0))::int pct, to_char(s.created_at AT TIME ZONE $4, 'DD/MM HH24:MI') at
       FROM sales s JOIN tenants t ON t.id = s.tenant_id LEFT JOIN users sl ON sl.id = s.seller_id
       WHERE t.network_id = $1 AND ($5::uuid[] IS NULL OR t.id = ANY($5)) AND s.canceled_at IS NULL AND s.discount_cents > 0 AND (s.created_at AT TIME ZONE $4)::date BETWEEN $2::date AND $3::date
       ORDER BY s.created_at DESC LIMIT 200`, [req.user.network_id, from, to, STORE_TZ, scope(req)]);

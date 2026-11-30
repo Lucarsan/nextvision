@@ -57,6 +57,8 @@
     + '<table>' + d.items.map(i => '<tr><td>' + safe(i.name) + (i.code ? ' <span class="code">' + safe(i.code) + '</span>' : '') + (i.quantity > 1 ? ' × ' + i.quantity : '') + '</td><td class="n">' + brl(i.unit_price_cents != null ? i.unit_price_cents * i.quantity : i.total_cents) + '</td></tr>').join('') + '</table>'
     + (d.discount_cents ? '<div class="line"><span>Desconto' + (sub ? ' (' + Math.round(d.discount_cents * 100 / sub) + '%)' : '') + '</span><span>− ' + brl(d.discount_cents) + '</span></div>' : '')
     + (d.cashback_used_cents ? '<div class="line"><span>Cashback usado</span><span>− ' + brl(d.cashback_used_cents) + '</span></div>' : '')
+    + (d.surcharge_cents ? '<div class="line"><span>Acréscimo</span><span>+ ' + brl(d.surcharge_cents) + '</span></div>' : '')
+    + (d.shipping_cents ? '<div class="line"><span>Frete</span><span>+ ' + brl(d.shipping_cents) + '</span></div>' : '')
     + '<div class="total"><span>Total pago</span><span>' + brl(d.total_cents) + '</span></div>'
     + (pay ? '<div class="line"><span>Pagamento</span><span>' + safe(pay) + '</span></div>' : '')
     + '<p class="nf">Comprovante de venda · não é documento fiscal' + (d.legal_name ? '<br>' + safe(d.legal_name) : '') + (d.cnpj ? ' · CNPJ ' + safe(d.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')) : '') + '</p></div>'

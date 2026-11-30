@@ -7,7 +7,7 @@ export function registerSalePrint(app, { q, auth, roles, route, bad, uuid }) {
   const tz = 'America/Fortaleza';
   app.get('/api/store/sales/:id/print', ...staff, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Venda inválida');
-    const r = await q(`SELECT x.id, x.sale_number, x.total_cents, x.discount_cents, x.cashback_used_cents, x.cashback_earned_cents, x.payment_method, x.payments, x.installments,
+    const r = await q(`SELECT x.id, x.sale_number, x.total_cents, x.discount_cents, x.surcharge_cents, x.shipping_cents, x.cashback_used_cents, x.cashback_earned_cents, x.payment_method, x.payments, x.installments,
         x.receipt_code, x.canceled_at, x.offline_payment, to_char(x.created_at AT TIME ZONE $3, 'DD/MM/YYYY HH24:MI') sold_at, to_char(x.created_at AT TIME ZONE $3, 'YYYY-MM-DD') sold_on,
         coalesce(t.unit_label, t.name) unit, t.name store_name, t.legal_name, t.cnpj, t.fiscal_address, t.whatsapp, n.name network_name, n.warranty_rules,
         c.name customer_name, sl.name seller_name,
@@ -25,7 +25,7 @@ export function registerSalePrint(app, { q, auth, roles, route, bad, uuid }) {
       store: s.network_name || s.store_name, unit: s.unit, legal_name: s.legal_name || null, cnpj: s.cnpj || null, whatsapp: s.whatsapp || null,
       address: a.street ? [a.street + (a.number ? ', ' + a.number : ''), a.district, a.city].filter(Boolean).join(' - ') : null,
       sale_number: s.sale_number, sold_at: s.sold_at, canceled: !!s.canceled_at, seller: s.seller_name ? s.seller_name.split(' ')[0] : null, customer: s.customer_name || null,
-      items: s.items, subtotal_cents: s.items.reduce((t, i) => t + Number(i.unit_price_cents ?? 0) * Number(i.quantity || 1), 0), discount_cents: Number(s.discount_cents || 0),
+      items: s.items, subtotal_cents: s.items.reduce((t, i) => t + Number(i.unit_price_cents ?? 0) * Number(i.quantity || 1), 0), discount_cents: Number(s.discount_cents || 0), surcharge_cents: Number(s.surcharge_cents || 0), shipping_cents: Number(s.shipping_cents || 0),
       cashback_used_cents: Number(s.cashback_used_cents || 0), cashback_earned_cents: Number(s.cashback_earned_cents || 0), total_cents: s.total_cents,
       payment_method: s.payment_method, payments: s.payments, installments: s.installments || 1, receipt_code: s.receipt_code, url, qr, warranties });
   }));

@@ -282,7 +282,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // Quiosque: vendas e lançamentos do caixa aberto, sem custo das peças (para cancelar e conferir).
   // Vendas de outro dia lançadas na unidade (últimas 100), para conferir, imprimir ou cancelar.
   app.get('/api/store/sales/backdated', ...guard, route(async (req, res) => {
-    const r = await q(`SELECT x.id, x.sale_number, x.total_cents, x.discount_cents, x.payment_method, x.installments, x.canceled_at, x.cancel_reason,
+    const r = await q(`SELECT x.id, x.sale_number, x.total_cents, x.discount_cents, x.surcharge_cents, x.shipping_cents, x.payment_method, x.installments, x.canceled_at, x.cancel_reason,
         to_char(x.created_at AT TIME ZONE $2, 'YYYY-MM-DD') sold_on, x.backdated_at, sl.name seller_name, c.name customer_name, bu.name backdated_by_name,
         coalesce((SELECT sum(i.quantity) FROM sale_items i WHERE i.sale_id = x.id), 0)::int pieces
       FROM sales x LEFT JOIN users sl ON sl.id = x.seller_id LEFT JOIN customers c ON c.id = x.customer_id LEFT JOIN users bu ON bu.id = x.backdated_by
@@ -418,7 +418,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     const isOwner = req.user.role === 'owner';
     const pets = (await q(`SELECT id,name,species,breed,sex,birth_date,color,weight_kg,size,coat,temperament,neutered,notes FROM customer_pets WHERE tenant_id=$1 AND customer_id=$2 AND deleted_at IS NULL ORDER BY lower(name)`, [tid(req), req.params.id])).rows;
     const [sales, orders, t] = await Promise.all([
-      q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.cashback_used_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,
+      q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.surcharge_cents,x.shipping_cents,x.cashback_used_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,
           COALESCE(sl.name,u.name) seller_name,o.order_number,
           COALESCE((SELECT json_agg(json_build_object('name',i.name,'variant',i.variant_name,'quantity',i.quantity,'total_cents',i.total_cents,'service',i.service,'gift',i.gift,
             'device_model',i.device_model,'warranty_days',i.warranty_days,
@@ -1100,6 +1100,9 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
           ride_cost_cents: cents.max(10000000).nullable().optional() }).strict()
       ])).min(1).max(200).optional(),
       discount_cents: cents.optional(),
+      // Acréscimo (valor à parte) e frete: valores livres somados ao total da venda (o contrário do desconto).
+      surcharge_cents: cents.optional(),
+      shipping_cents: cents.optional(),
       seller_id: uuid.optional(),
       // Quiosque (rede): a vendedora confirma a venda com o PIN de 4 dígitos.
       seller_pin: z.string().regex(/^\d{4}$/).optional(),
@@ -1134,7 +1137,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // ---------- Vendas a receber ----------
   // O cliente deixa o pet (ou leva algo) e paga depois: a venda fica guardada com itens, cliente, vendedor e
   // pedido; ao receber, vira uma venda normal no caixa aberto (cashback, fidelidade e estoque nesse momento).
-  const pendingSchema = saleSchema.omit({ payment_method: true, payments: true, cashback_use_cents: true, credit_use_cents: true, anonymous: true });
+  const pendingSchema = saleSchema.omit({ payment_method: true, payments: true, cashback_use_cents: true, credit_use_cents: true, anonymous: true, surcharge_cents: true, shipping_cents: true });
   const PENDING_SELECT = `SELECT p.id,p.number,p.customer_id,p.order_id,p.seller_id,p.total_cents,p.description,p.payload,p.created_at,
       c.name customer_name,c.phone customer_phone,o.order_number,o.status order_status,o.details->>'pet_name' pet_name,
       s.name seller_name,u.name created_by_name
@@ -1374,6 +1377,9 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     if (v.items && v.total_cents != null) return bad(res, 400, 'Com produtos, o total é calculado pelos itens');
     if (!v.items && v.total_cents == null) return bad(res, 400, 'Informe o valor da venda ou os produtos');
     if (v.discount_cents && !v.items) return bad(res, 400, 'Desconto é só para venda com produtos; sem produtos, digite o valor final');
+    // Acréscimo e frete: somam ao total depois do desconto, do cashback e do crédito de troca (que valem só sobre as peças).
+    const surcharge = v.surcharge_cents || 0, shipping = v.shipping_cents || 0, extras = surcharge + shipping;
+    if (extras && !v.items) return bad(res, 400, 'Acréscimo e frete são só para venda com produtos; sem produtos, digite o valor final');
     if (req.user.access_level === 'basic' && (v.discount_cents || v.items?.some(it => it.discount_cents))) return bad(res, 403, 'Operador novato não pode dar desconto. Peça a um operador livre ou ao dono.');
     // Venda de outro dia: fora do caixa de hoje, sem pinpad, sem maquininha pendente, sem cashback e sem NFC-e.
     const back = !!v.sold_on;
@@ -1520,7 +1526,11 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
         if (v.credit_use_cents > allowed) { await c.query('ROLLBACK'); return bad(res, 400, allowed ? `A cliente pode usar no máximo ${money(allowed)} de crédito de troca nesta venda. Atualize a venda.` : 'A cliente não tem crédito de troca disponível. Atualize a venda.'); }
         crUsed = v.credit_use_cents; total -= crUsed; spread(items, crUsed);
         // Pago todo com o crédito: não há outra forma de pagamento.
-        if (total === 0) { if (v.payments || v.tef_transaction_ids) { await c.query('ROLLBACK'); return bad(res, 400, 'A venda já está paga com o crédito de troca: tire as outras formas'); } v.payment_method = 'other'; v.offline_payment = false; v.installments = undefined; }
+        if (total === 0 && !extras) { if (v.payments || v.tef_transaction_ids) { await c.query('ROLLBACK'); return bad(res, 400, 'A venda já está paga com o crédito de troca: tire as outras formas'); } v.payment_method = 'other'; v.offline_payment = false; v.installments = undefined; }
+      }
+      if (extras) {
+        total += extras;
+        if (total > 100000000) { await c.query('ROLLBACK'); return bad(res, 400, 'Total da venda inválido (confira acréscimo e frete)'); }
       }
       if (opts.pixCharge && total !== opts.pixCharge.amount_cents) { await c.query('ROLLBACK'); return bad(res, 409, `O Pix pago na InfinitePay foi de ${money(opts.pixCharge.amount_cents)}, mas a venda agora dá ${money(total)} (preço, cashback ou desconto mudou). Registre a venda à mão com a forma Pix.`); }
       if (v.payments) {
@@ -1552,6 +1562,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,CASE WHEN $13::date IS NULL THEN now() ELSE ($13::date + time '12:00') AT TIME ZONE $14 END,CASE WHEN $13::date IS NULL THEN NULL ELSE now() END,CASE WHEN $13::date IS NULL THEN NULL ELSE $11::uuid END,$15) RETURNING *`,
         [tid(req), s.rows[0].id, n, customerId, v.order_id || null, total, v.items ? saleDisc : 0, v.payments ? 'mixed' : v.payment_method, description, req.user.id, sellerId, cbUsed, back ? v.sold_on : null, TZ, crUsed])).rows[0];
       if (v.payments) { sale.payments = v.payments; await c.query('UPDATE sales SET payments=$2 WHERE id=$1', [sale.id, JSON.stringify(v.payments)]); }
+      if (extras) { await c.query('UPDATE sales SET surcharge_cents=$2,shipping_cents=$3 WHERE id=$1', [sale.id, surcharge, shipping]); sale.surcharge_cents = surcharge; sale.shipping_cents = shipping; }
       sale.receipt_code = (await c.query('UPDATE sales SET receipt_code=$2 WHERE id=$1 RETURNING receipt_code', [sale.id, newReceiptCode()])).rows[0].receipt_code;
       if (tefRows.length) {
         await c.query('UPDATE tef_transactions SET sale_id=$1 WHERE id=ANY($2::uuid[]) AND tenant_id=$3', [sale.id, tefRows.map(t => t.id), tid(req)]);
@@ -1644,7 +1655,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // Comprovante de uma venda (impressora térmica 80 mm). Não é documento fiscal.
   app.get('/api/store/sales/:id/receipt', ...guard, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Venda inválida');
-    const r = await q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.cashback_used_cents,x.cashback_earned_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,x.customer_id,
+    const r = await q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.surcharge_cents,x.shipping_cents,x.cashback_used_cents,x.cashback_earned_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,x.customer_id,
         c.name customer_name,c.phone customer_phone,o.order_number,u.name created_by_name,COALESCE(sl.name,u.name) seller_name,
         t.name store_name,t.city,t.state,t.whatsapp,
         COALESCE((SELECT json_agg(json_build_object('name',i.name || COALESCE(' ' || i.variant_name,'') || CASE WHEN i.service AND i.device_model IS NOT NULL THEN ' · ' || i.device_model ELSE '' END,

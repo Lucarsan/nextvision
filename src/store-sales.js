@@ -53,7 +53,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   registerStorePerformance(app, { q, route, bad, valid, audit, guard, owner, tid, uuid });
   const { adminOnly } = registerStoreAdmin(app, { q, db, route, bad, valid, audit, guard, tid, uuid });
   registerServiceOrders(app, { q, db, route, bad, valid, audit, guard, owner, tid, uuid });
-  registerKioskCustomers(app, { q, db, route, bad, valid, audit, staff, tid, uuid, cashbackFor: (...a) => cashbackFor(...a) });
+  registerKioskCustomers(app, { q, db, route, bad, valid, audit, staff, network: [auth, roles('network')], tid, uuid, cashbackFor: (...a) => cashbackFor(...a) });
   // Operador novato (access_level 'basic') não cancela venda, não lança saídas/sangria/suprimento,
   // não fecha o caixa e não dá desconto nem muda preço.
   const fullOnly = (req, res, next) => req.user.access_level === 'basic' ? bad(res, 403, 'Seu acesso (operador novato) não permite esta ação. Peça a um operador livre ou ao dono.') : next();
@@ -285,7 +285,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // Vendas de outro dia lançadas na unidade (últimas 100), para conferir, imprimir ou cancelar.
   app.get('/api/store/sales/backdated', ...guard, route(async (req, res) => {
     const r = await q(`SELECT x.id, x.sale_number, x.total_cents, x.discount_cents, x.surcharge_cents, x.shipping_cents, x.payment_method, x.installments, x.canceled_at, x.cancel_reason,
-        to_char(x.created_at AT TIME ZONE $2, 'YYYY-MM-DD') sold_on, x.backdated_at, sl.name seller_name, c.name customer_name, bu.name backdated_by_name,
+        to_char(x.created_at AT TIME ZONE $2, 'YYYY-MM-DD') sold_on, x.backdated_at, sl.name seller_name, x.customer_id, c.name customer_name, bu.name backdated_by_name,
         coalesce((SELECT sum(i.quantity) FROM sale_items i WHERE i.sale_id = x.id), 0)::int pieces
       FROM sales x LEFT JOIN users sl ON sl.id = x.seller_id LEFT JOIN customers c ON c.id = x.customer_id LEFT JOIN users bu ON bu.id = x.backdated_by
       WHERE x.tenant_id = $1 AND x.backdated_at IS NOT NULL ORDER BY x.backdated_at DESC LIMIT 100`, [tid(req), TZ]);
@@ -296,7 +296,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     if (!s) return res.json({ session: null, sales: [], movements: [] });
     const d = await sessionDetail(tid(req), s.id);
     const sales = d.sales.map(x => ({ id: x.id, sale_number: x.sale_number, total_cents: x.total_cents, payment_method: x.payment_method, created_at: x.created_at, canceled_at: x.canceled_at,
-      cancel_reason: x.cancel_reason, customer_name: x.customer_name, seller_name: x.seller_name, items: (x.items || []).map(i => ({ name: i.name, barcode: i.barcode, quantity: i.quantity, total_cents: i.total_cents })) }));
+      cancel_reason: x.cancel_reason, customer_id: x.customer_id, customer_name: x.customer_name, seller_name: x.seller_name, items: (x.items || []).map(i => ({ name: i.name, barcode: i.barcode, quantity: i.quantity, total_cents: i.total_cents })) }));
     const off = (await q('SELECT id,offline_auth FROM sales WHERE session_id=$1 AND offline_payment', [s.id])).rows;
     const offMap = new Map(off.map(o => [o.id, o]));
     const fis = await salesFiscal(q, sales.map(x => x.id));

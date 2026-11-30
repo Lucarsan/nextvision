@@ -175,8 +175,9 @@ test('tela do quiosque: troca de uma peça só (colar volta, brinco fica com a c
     assert.equal(await page.locator('#wCred [data-rc]').count(), 2);
     assert.equal(await page.locator('#wCred [data-rc]:checked').count(), 0);
     assert.equal(await page.inputValue('#wcVal'), '0,00');
-    // Conserto esconde as peças; volta para Troca e elas aparecem de novo.
-    await page.selectOption('#wKind', 'conserto'); assert.equal(await page.locator('#wCred').count(), 0);
+    // Conserto saiu da Garantia (agora é OS na aba Serviços). "Outro" esconde as peças; volta para Troca e elas aparecem de novo.
+    assert.equal(await page.locator('#wKind option[value="conserto"]').count(), 0);
+    await page.selectOption('#wKind', 'outro'); assert.equal(await page.locator('#wCred').count(), 0);
     await page.selectOption('#wKind', 'troca'); await page.waitForSelector('#wCred [data-rc]');
     // Sem marcar, não pede o PIN.
     await page.locator('#wWho [data-w]').first().click();

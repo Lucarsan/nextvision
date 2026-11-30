@@ -22,7 +22,7 @@ export function registerUnitPanel(app, { q, auth, roles, route, bad, valid, audi
     const d = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : today;
     const sales = (await q(`SELECT s.id, s.sale_number, to_char(s.created_at AT TIME ZONE $3,'HH24:MI') at, s.total_cents, s.discount_cents, s.cashback_used_cents,
         s.payment_method, s.payments, s.canceled_at IS NOT NULL canceled, s.cancel_reason, s.offline_payment, s.econf_done_at IS NOT NULL econf_done,
-        coalesce(sl.name, cr.name) seller, c.name customer,
+        coalesce(sl.name, cr.name) seller, s.customer_id, c.name customer,
         (SELECT f.status FROM fiscal_documents f WHERE f.sale_id=s.id ORDER BY f.created_at DESC LIMIT 1) fiscal_status
       FROM sales s LEFT JOIN users sl ON sl.id=s.seller_id LEFT JOIN users cr ON cr.id=s.created_by LEFT JOIN customers c ON c.id=s.customer_id
       WHERE s.tenant_id=$1 AND (s.created_at AT TIME ZONE $3)::date = $2::date ORDER BY s.created_at DESC`, [u.id, d, TZ])).rows;

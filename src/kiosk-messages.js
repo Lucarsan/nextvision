@@ -5,6 +5,7 @@
 // Dono e supervisor ajustam as regras do cashback e das mensagens no painel da rede.
 import { z } from 'zod';
 import { reviewStatsByTenant } from './review-links.js';
+import { pinOk } from './kiosk.js';
 
 const TZ = 'America/Fortaleza';
 export const MESSAGE_DEFAULTS = {
@@ -50,6 +51,9 @@ const SENT = (label, days) => `EXISTS (SELECT 1 FROM customer_messages m JOIN cu
 const BALANCE = `(SELECT coalesce(sum(l.remaining_cents),0)::int FROM cashback_lots l JOIN customers g ON g.id = l.customer_id
   WHERE ${grp('g')} = ${grp('c')} AND l.kind = 'cashback' AND l.reversed_at IS NULL AND l.cleared_at IS NULL AND l.remaining_cents > 0 AND l.expires_on >= $2::date)`;
 const PHONE = "length(regexp_replace(coalesce(c.phone,''),'\\D','','g')) >= 10";
+// Quem cuida da cliente nesta unidade: a vendedora da última compra dela aqui (a mensagem fica com ela).
+const SELLER = `(SELECT s.seller_id FROM sales s JOIN customers g ON g.id = s.customer_id JOIN users v ON v.id = s.seller_id AND v.login_kind = 'pin' AND v.active
+  WHERE ${grp('g')} = ${grp('c')} AND s.tenant_id = $1 AND s.canceled_at IS NULL ORDER BY s.created_at DESC LIMIT 1)`;
 
 async function context(q, tenantId) {
   const t = (await q(`SELECT t.id, t.name, t.unit_label, t.google_review_url, t.network_id, n.name net_name, n.slug, n.hostname, n.message_settings
@@ -60,14 +64,23 @@ async function context(q, tenantId) {
   return { t, today, root, cfg: settingsOf(t), lojas: t?.slug ? root + '/nossas-lojas/' + t.slug : '', marca: t?.net_name || t?.name, loja: t?.name };
 }
 
-export async function messageQueue(q, tenantId, { limit = 40 } = {}) {
+// sellerId: só as mensagens dessa vendedora (das vendas dela) e as que não têm vendedora definida.
+export async function messageQueue(q, tenantId, { limit = 40, sellerId } = {}) {
   const { t, today, root, cfg, lojas, marca, loja } = await context(q, tenantId);
-  const out = { today, review_link_missing: !t.google_review_url, counts: {}, items: [] };
-  const push = (type, rows, make) => { out.counts[type] = (out.counts[type] || 0) + rows.length; for (const r of rows.slice(0, limit)) out.items.push({ type, customer_id: r.id, name: r.name, phone: r.phone, ...make(r) }); };
+  const out = { today, review_link_missing: !t.google_review_url, counts: {}, by_seller: {}, items: [] };
+  // Só vendedora com PIN ativa "fica" com a mensagem; venda lançada por dono/gerente ou por quem saiu fica sem vendedora (aparece para todas).
+  const pinSellers = new Set((await q("SELECT id FROM users WHERE tenant_id = $1 AND login_kind = 'pin' AND active", [tenantId])).rows.map(r => r.id));
+  const push = (type, all, make) => {
+    for (const r of all) r.seller_id = pinSellers.has(r.seller_id) ? r.seller_id : null;
+    for (const r of all) { const k = r.seller_id || 'none'; out.by_seller[k] = (out.by_seller[k] || 0) + 1; }
+    const rows = sellerId ? all.filter(r => !r.seller_id || r.seller_id === sellerId) : all;
+    out.counts[type] = (out.counts[type] || 0) + rows.length;
+    for (const r of rows.slice(0, limit)) out.items.push({ type, customer_id: r.id, name: r.name, phone: r.phone, seller_id: r.seller_id || null, ...make(r) });
+  };
   const common = r => ({ nome: first(r.name), loja, marca, lojas });
 
   // 1. Obrigado: vendas de hoje e ontem com cliente, ainda sem mensagem.
-  const thanks = (await q(`SELECT c.id, c.name, c.phone, s.id sale_id, s.sale_number, s.receipt_code, s.cashback_earned_cents, ${BALANCE} balance,
+  const thanks = (await q(`SELECT c.id, c.name, c.phone, s.seller_id, s.id sale_id, s.sale_number, s.receipt_code, s.cashback_earned_cents, ${BALANCE} balance,
       (SELECT min(l.expires_on) FROM cashback_lots l WHERE l.sale_id = s.id) exp
     FROM sales s JOIN customers c ON c.id = s.customer_id
     WHERE s.tenant_id = $1 AND s.canceled_at IS NULL AND s.backdated_at IS NULL AND (s.created_at AT TIME ZONE '${TZ}')::date >= $2::date - 1 AND ${PHONE}
@@ -84,7 +97,7 @@ export async function messageQueue(q, tenantId, { limit = 40 } = {}) {
   // 3. Cashback vencendo nos próximos dias (lotes desta unidade).
   if (cfg.expiring_enabled) {
     const days = Math.max(1, Number(cfg.expiring_days) || 7);
-    const rows = (await q(`SELECT c.id, c.name, c.phone, min(l.expires_on) exp, ${BALANCE} balance FROM cashback_lots l JOIN customers c ON c.id = l.customer_id
+    const rows = (await q(`SELECT c.id, c.name, c.phone, min(l.expires_on) exp, ${BALANCE} balance, ${SELLER} seller_id FROM cashback_lots l JOIN customers c ON c.id = l.customer_id
       WHERE l.tenant_id = $1 AND l.kind = 'cashback' AND l.reversed_at IS NULL AND l.cleared_at IS NULL AND l.remaining_cents > 0 AND l.expires_on BETWEEN $2::date AND $2::date + ${days}
         AND c.deleted_at IS NULL AND ${PHONE} AND NOT ${SENT("'expiring'", 10)} GROUP BY c.id ORDER BY min(l.expires_on)`, [tenantId, today])).rows;
     push('expiring', rows.filter(r => r.balance > 0), r => ({ text: fill(cfg.texts.expiring, { ...common(r), saldo: brl(r.balance), validade: dmy(r.exp) }) }));
@@ -92,7 +105,7 @@ export async function messageQueue(q, tenantId, { limit = 40 } = {}) {
   // 4. Aniversariantes do dia (sem quem pediu para não receber ofertas).
   if (cfg.birthday_enabled) {
     const label = `'birthday-${today.slice(0, 4)}'`;
-    const rows = (await q(`SELECT c.id, c.name, c.phone, ${BALANCE} balance FROM customers c
+    const rows = (await q(`SELECT c.id, c.name, c.phone, ${BALANCE} balance, ${SELLER} seller_id FROM customers c
       WHERE c.tenant_id = $1 AND c.deleted_at IS NULL AND NOT c.offers_opt_out AND ${PHONE} AND c.birth_date IS NOT NULL
         AND to_char(c.birth_date, 'MM-DD') = to_char($2::date, 'MM-DD') AND ${OWNER} AND NOT ${SENT(label, 300)}`, [tenantId, today])).rows;
     push('birthday', rows, r => ({ campaign: label.slice(1, -1), text: fill(cfg.texts.birthday, { ...common(r), saldo_frase: r.balance ? ` Você tem ${brl(r.balance)} de cashback para usar.` : '' }) }));
@@ -104,7 +117,7 @@ export async function messageQueue(q, tenantId, { limit = 40 } = {}) {
       const label = `'net:${cp.id}'`;
       const aud = { all: 'true', birthday_month: "c.birth_date IS NOT NULL AND extract(month FROM c.birth_date) = extract(month FROM $2::date)", cashback_balance: `${BALANCE} > 0`,
         inactive_60: `NOT EXISTS (SELECT 1 FROM sales s JOIN customers g ON g.id = s.customer_id WHERE ${grp('g')} = ${grp('c')} AND s.canceled_at IS NULL AND s.created_at > now() - interval '60 days')` }[cp.audience];
-      const rows = (await q(`SELECT c.id, c.name, c.phone, ${BALANCE} balance FROM customers c
+      const rows = (await q(`SELECT c.id, c.name, c.phone, ${BALANCE} balance, ${SELLER} seller_id FROM customers c
         WHERE c.tenant_id = $1 AND c.deleted_at IS NULL AND NOT c.offers_opt_out AND ${PHONE} AND (${aud}) AND ${OWNER} AND NOT ${SENT(label, 400)} ORDER BY c.name`, [tenantId, today])).rows;
       push('campaign', rows, r => ({ campaign: label.slice(1, -1), ref: cp.title, text: fill(cp.body, { ...common(r), saldo: brl(r.balance) }) }));
     }
@@ -114,7 +127,7 @@ export async function messageQueue(q, tenantId, { limit = 40 } = {}) {
 
 const KIND = { thanks: 'status', review: 'status', expiring: 'cashback', birthday: 'offer', campaign: 'offer' };
 
-export function registerKioskMessages(app, { q, auth, roles, route, bad, valid, audit, uuid }) {
+export function registerKioskMessages(app, { q, auth, roles, route, bad, valid, audit, uuid, bcrypt }) {
   const staff = [auth, roles('owner', 'operator')];
   const network = [auth, roles('network')];
   const scopeOk = (req, unitId) => req.user.network_access !== 'supervisor' || (req.user.network_unit_ids || []).includes(unitId);
@@ -122,9 +135,23 @@ export function registerKioskMessages(app, { q, auth, roles, route, bad, valid, 
   app.get('/api/store/kiosk/messages', ...staff, route(async (req, res) => {
     res.set('Cache-Control', 'no-store').json(await messageQueue(q, req.user.tenant_id));
   }));
+  // Quiosque: cada consultora (nome + PIN) vê só as mensagens das vendas dela (e as sem vendedora definida).
+  const sellerByPin = async (req, id, pin) => {
+    const s = (await q("SELECT id, name FROM users WHERE id = $1 AND tenant_id = $2 AND active AND login_kind = 'pin'", [id, req.user.tenant_id])).rows[0];
+    return s && (await pinOk({ query: q }, bcrypt, s.id, pin)) ? s : null;
+  };
+  app.post('/api/store/kiosk/messages/mine', ...staff, route(async (req, res) => {
+    const v = valid(z.object({ seller_id: uuid, pin: z.string().regex(/^\d{4}$/, 'PIN de 4 dígitos') }).strict(), req, res); if (!v) return;
+    const s = await sellerByPin(req, v.seller_id, v.pin); if (!s) return bad(res, 401, 'PIN incorreto');
+    res.set('Cache-Control', 'no-store').json({ seller: s, ...(await messageQueue(q, req.user.tenant_id, { sellerId: s.id })) });
+  }));
   // Marca como enviada (ou pulada) depois que a vendedora abre o WhatsApp.
   app.post('/api/store/kiosk/messages/log', ...staff, route(async (req, res) => {
-    const v = valid(z.object({ type: z.enum(TYPES), customer_id: uuid, sale_id: uuid.optional(), campaign: z.string().regex(/^(birthday-\d{4}|net:[0-9a-f-]{36})$/).optional(), skip: z.boolean().default(false) }).strict(), req, res); if (!v) return;
+    const v = valid(z.object({ type: z.enum(TYPES), customer_id: uuid, sale_id: uuid.optional(), campaign: z.string().regex(/^(birthday-\d{4}|net:[0-9a-f-]{36})$/).optional(), skip: z.boolean().default(false),
+      seller_id: uuid.optional(), pin: z.string().regex(/^\d{4}$/).optional() }).strict(), req, res); if (!v) return;
+    // Enviada pela consultora (nome + PIN): fica registrado quem mandou.
+    let by = req.user.id;
+    if (v.seller_id) { const s = await sellerByPin(req, v.seller_id, v.pin); if (!s) return bad(res, 401, 'PIN incorreto'); by = s.id; }
     const c = (await q('SELECT id FROM customers WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL', [v.customer_id, req.user.tenant_id])).rows[0];
     if (!c) return bad(res, 404, 'Cliente não encontrada nesta unidade');
     if (v.type === 'thanks' && !v.sale_id) return bad(res, 400, 'Informe a venda');
@@ -135,7 +162,7 @@ export function registerKioskMessages(app, { q, auth, roles, route, bad, valid, 
     const ro = v.type === 'thanks' && !v.skip ? (await q('SELECT t.google_review_url, n.message_settings FROM tenants t LEFT JOIN store_networks n ON n.id=t.network_id WHERE t.id=$1', [req.user.tenant_id])).rows[0] : null;
     const reviewOn = !!(ro?.google_review_url && settingsOf(ro).review_enabled);
     await q('INSERT INTO customer_messages(tenant_id,customer_id,kind,sale_id,campaign,created_by,review_link) VALUES($1,$2,$3,$4,$5,$6,$7)',
-      [req.user.tenant_id, v.customer_id, KIND[v.type], v.sale_id || null, (v.skip ? 'skip:' : '') + label, req.user.id, !v.skip && (v.type === 'review' || (v.type === 'thanks' && reviewOn))]);
+      [req.user.tenant_id, v.customer_id, KIND[v.type], v.sale_id || null, (v.skip ? 'skip:' : '') + label, by, !v.skip && (v.type === 'review' || (v.type === 'thanks' && reviewOn))]);
     res.status(201).json({ ok: true });
   }));
 

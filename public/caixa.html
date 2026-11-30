@@ -153,6 +153,25 @@
   .sumbox .total{margin:8px 0 0;padding-top:10px;border-top:1px solid #e3e0d8}.sumbox #totalLabel{color:var(--ink);font-weight:600}
   .opts{display:flex;flex-direction:column;gap:6px;margin-top:4px}.opts .disc{margin:0;color:var(--muted)}.opts .backwarn{margin:0}
   .steps{margin-top:14px}
+  /* Nome da cliente clicável em qualquer lista: abre o histórico */
+  .cl{color:inherit;font-weight:inherit;text-decoration:underline;text-decoration-color:#d6cdb6;text-underline-offset:3px;cursor:pointer}.cl:hover,.cl:focus-visible{color:#7a5a12;text-decoration-color:var(--gold);outline:none}
+  /* Mensagens por consultora */
+  #mgSellers button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:9px 14px;font-weight:600;cursor:pointer;font-size:14px}.mgcnt{display:inline-block;margin-left:6px;background:var(--gold);color:#fff;border-radius:99px;padding:0 7px;font-size:11px}
+  .mgtag.none{background:#efede8;color:var(--muted)}.mgwho{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px;color:var(--ink)}
+  /* Serviços (ordens de serviço) */
+  #svTabs .chip{border:0;cursor:pointer}.chip.warn{background:var(--red-bg);color:var(--red)}.chip.warn.ok{background:var(--red);color:#fff}
+  .svst{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}.svst.aguardando{background:#efede8;color:var(--ink)}.svst.pronta{background:var(--green-bg);color:var(--green)}.svst.entregue{background:var(--blue-bg);color:var(--blue)}.svst.cancelada{background:#efede8;color:var(--muted)}
+  .att{display:block;font-size:12px;margin-top:3px;font-weight:500}.att.red{color:var(--red)}.att.yellow{color:#8a6a00}
+  tr.svrow{cursor:pointer}tr.svrow:hover td{background:#faf8f3}tr.svrow td{vertical-align:top}.svdesc{max-width:300px;color:var(--text)}
+  #svDlg,#snDlg{width:min(700px,95vw);max-height:92vh;overflow:auto}
+  .kinds{display:flex;gap:6px;flex-wrap:wrap}.kinds button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:9px 13px;font-weight:600;cursor:pointer}.kinds button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .svgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.svgrid label{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:3px}.svgrid .full{grid-column:1/-1}.svgrid textarea{resize:vertical;font:14px Inter,sans-serif}
+  .svact{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.svact button{border:1px solid #dcd8cd;background:#fff;color:var(--ink);border-radius:8px;padding:9px 13px;font-weight:600;cursor:pointer;font-size:13px}.svact button.pri{background:var(--ink);color:#fff;border-color:var(--ink)}.svact button.wa{background:#15803D;color:#fff;border-color:#15803D}.svact button.dang{color:var(--red);border-color:#e6c9c2}
+  .svdl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.svdl div{background:#faf9f6;border-radius:10px;padding:8px 10px}.svdl small{display:block;color:var(--muted);font-size:11px}.svdl b{color:var(--ink);font-size:14px}
+  .svev{font-size:12px;color:var(--muted);margin:3px 0}
+  .svwho{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}.svwho .people{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.svwho .people button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:7px 12px;font-weight:600;cursor:pointer}
+  .attbox{border-radius:10px;padding:8px 12px;margin-top:8px;font-size:13px;font-weight:600}.attbox.red{background:var(--red-bg);color:var(--red)}.attbox.yellow{background:#fff6df;color:#7a5a00}
+  .svhist{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:6px;font-size:13px}.svhist.go2{cursor:pointer}.svhist.go2:hover{background:#faf8f3}
   [hidden]{display:none!important}
   @media (max-width:1100px){.grid{grid-template-columns:1fr}}
   @media (max-width:760px){.shell{display:block}.side{position:static;height:auto;width:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;padding:14px}.wm{margin:0;flex:1}.unitbox{margin:0}.nav{display:flex;width:100%}.foot{display:none}main{padding:16px 12px}.kpis{grid-template-columns:1fr}}
@@ -168,6 +187,7 @@
       <button type="button" data-view="cash" class="on"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/></svg>Caixa</button>
       <button type="button" data-view="clients"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18.5 14.8c1.6.8 2.6 2.6 3 5.2"/></svg>Clientes</button>
       <button type="button" data-view="msgs"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>Mensagens <span id="msgN" style="display:none;background:var(--gold);color:#fff;border-radius:99px;padding:0 7px;font-size:11px;margin-left:4px"></span></button>
+      <button type="button" data-view="services"><svg viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 00-5.3 5.3L4 17l3 3 5.2-5.2a4 4 0 005.3-5.3l-2.5 2.5-2.5-.5-.5-2.5z"/></svg>Serviços <span id="svN" style="display:none;background:var(--red);color:#fff;border-radius:99px;padding:0 7px;font-size:11px;margin-left:4px"></span></button>
       <button type="button" data-view="warranty"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Garantia</button>
       <button type="button" data-view="stock"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg>Estoque</button>
       <button type="button" data-view="training"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>Treinamento</button>
@@ -310,14 +330,29 @@
     <section id="viewMsgs" hidden>
       <div class="top"><div><h1>Mensagens</h1><p class="sub" id="mgSub">Mensagens do dia para as clientes desta unidade. Confira o texto e envie pelo WhatsApp do quiosque.</p></div>
         <div class="chips" id="mgTabs"></div></div>
+      <div class="card" id="mgPick" hidden><p class="label">Quem vai enviar as mensagens?</p><p class="sub" style="margin:0 0 10px">Cada consultora envia as mensagens das vendas dela. Toque no seu nome e digite o seu PIN.</p><div id="mgSellers" style="display:flex;gap:8px;flex-wrap:wrap"></div><p class="sub" id="mgNone" style="margin:10px 0 0"></p></div>
+      <div id="mgMain">
+      <div class="card" id="mgWhoCard" hidden style="margin-bottom:12px"><div class="mgwho"><span id="mgWho"></span><button type="button" class="linkbtn" id="mgSwap">Trocar pessoa</button></div></div>
       <div class="card" id="mgWarn" hidden style="margin-bottom:12px"></div>
       <div class="card"><div class="mgbar"><span class="sub" id="mgHelp">"Enviar" abre o WhatsApp do quiosque com a mensagem pronta. Depois de enviar, volte aqui e toque em "Enviar próximo".</span><span class="mggrow"></span><b id="mgCount"></b><button type="button" class="mgwa" id="mgNext" hidden>Enviar próximo</button></div>
         <div id="mgList"></div></div>
+      </div>
+    </section>
+
+    <!-- ===== Serviços: ordens de serviço (conserto, banho de ouro, limpeza, ajuste) ===== -->
+    <section id="viewServices" hidden>
+      <div class="top"><div><h1>Serviços</h1><p class="sub" id="svSub">Ordens de serviço desta unidade: conserto, banho de ouro, limpeza e ajuste. A cliente recebe a OS no WhatsApp.</p></div>
+        <button type="button" class="go" id="svNew" style="margin:0;width:auto;padding:10px 18px">+ Nova OS</button></div>
+      <div class="card">
+        <div class="mxbar"><div class="chips" id="svTabs"></div><input class="field" id="svQ" placeholder="Buscar: nome, telefone, nº da OS ou peça" autocomplete="off" style="flex:1;min-width:240px"></div>
+        <table><thead><tr><th>Nº</th><th>Deixou em</th><th>Cliente</th><th>Serviço</th><th>Peça</th><th>Entrega</th><th>Situação</th><th class="n">Falta</th></tr></thead><tbody id="svRows"></tbody></table>
+        <p class="sub" id="svCount" style="margin-top:10px"></p>
+      </div>
     </section>
 
     <!-- ===== Garantia (proposta p. 15) ===== -->
     <section id="viewWarranty" hidden>
-      <div class="top"><div><h1>Garantia</h1><p class="sub">Digite o código do comprovante que a cliente recebeu no WhatsApp (vale de qualquer unidade)</p></div></div>
+      <div class="top"><div><h1>Garantia</h1><p class="sub">Digite o código do comprovante que a cliente recebeu no WhatsApp (vale de qualquer unidade). Conserto ou banho de ouro: abra uma OS na aba <button type="button" class="linkbtn" id="wToSv" style="font-size:13px">Serviços</button>.</p></div></div>
       <div class="card" style="max-width:720px"><div style="display:flex;gap:8px"><input class="field" id="wCode" maxlength="8" placeholder="Código do comprovante (8 letras e números)" autocomplete="off"><button type="button" class="go" id="wFind" style="margin:0;width:auto;padding:0 18px">Buscar</button></div>
         <p class="msg err" id="wMsg"></p><div id="wBox" hidden></div></div>
     </section>
@@ -388,6 +423,33 @@
 <dialog id="tefDlg" style="border:0;border-radius:14px;padding:18px;max-width:360px;width:92%"><pre id="tefRc" style="font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;margin:0"></pre>
   <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="linkbtn" id="tefRcPrint">Imprimir</button><button type="button" class="linkbtn" id="tefRcClose">Fechar</button></div></dialog>
 <dialog id="chDlg"><div id="chBody"></div></dialog>
+<dialog id="svDlg"><div id="svBody"></div></dialog>
+<dialog id="snDlg">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h2 style="margin:0;font-size:19px;color:var(--ink)" id="snTitle">Nova ordem de serviço</h2><button type="button" class="linkbtn" id="snX">Fechar</button></div>
+  <div id="snForm">
+    <p class="label" style="margin-top:14px">Serviço</p><div class="kinds" id="snKind"></div>
+    <div id="snCustBox"><p class="label" style="margin-top:14px">Cliente</p>
+      <div id="snCustPick"><input class="field" id="snCustQ" placeholder="Telefone ou nome da cliente" autocomplete="off"><div class="results" id="snCustRes" hidden></div>
+        <div style="margin-top:6px"><button type="button" class="linkbtn" id="snNewCustBtn">Cadastrar cliente nova</button></div><div id="snNewCust" hidden style="margin-top:8px"><div class="ncgrid" data-cf="sn"></div></div></div>
+      <div id="snCustSel" hidden class="cust" style="display:flex;justify-content:space-between;align-items:flex-start"><div><strong id="snCustName"></strong><p id="snCustInfo"></p></div><button type="button" class="linkbtn" id="snCustClear">Trocar</button></div></div>
+    <div class="svgrid" style="margin-top:14px">
+      <label>Nº da OS (do bloco)<input class="field" id="snNum" maxlength="20" placeholder="Vazio: o sistema numera" autocomplete="off"></label>
+      <label id="snRecL">Data em que deixou<input class="field" type="date" id="snRec"></label>
+      <label class="full">Descrição<input class="field" id="snDesc" maxlength="500" placeholder="Ex.: aliança aço banhada saindo o banho" autocomplete="off"></label>
+      <label class="full">Peças (uma por linha, até 5)<textarea class="field" id="snItems" rows="3" placeholder="1. Corrente prata elo duplo p/ solda&#10;2. Pingente"></textarea></label>
+      <label>Valor do serviço (R$)<input class="field" id="snPrice" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+      <label>Entrega prevista<input class="field" type="date" id="snDue"></label>
+      <label id="snDepL">Sinal pago agora (R$)<input class="field" id="snDep" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+      <label id="snDepML">Forma do sinal<select class="field" id="snDepM"><option value="">—</option><option value="cash">Dinheiro</option><option value="pix">Pix</option><option value="debit">Débito</option><option value="credit">Crédito</option></select></label>
+      <label class="full">Observação interna (não vai para a cliente)<input class="field" id="snNote" maxlength="500" autocomplete="off"></label>
+    </div>
+    <p class="sub" style="margin:10px 0 0">Sinal em dinheiro entra na gaveta do caixa. Mercadorias não retiradas em 90 dias da data de entrega serão colocadas à venda.</p>
+    <div class="svwho"><p class="label" style="margin:0" id="snWhoL">Quem está abrindo? (vai pedir o PIN)</p><div class="people" id="snWho"></div></div>
+    <button type="button" class="go" id="snSave" hidden>Salvar</button>
+    <p class="msg err" id="snMsg"></p>
+  </div>
+  <div id="snDone" hidden></div>
+</dialog>
 <dialog id="clDlg">
   <h2 style="margin:0 0 4px;font-size:18px">Fechar o caixa</h2>
   <p class="sub" id="cdInfo" style="margin:0 0 10px">Carregando…</p>
@@ -438,6 +500,8 @@
   const $ = id => document.getElementById(id);
   const safe = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const brl = c => 'R$ ' + ((Number(c) || 0) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // Nome da cliente em qualquer lista: clicável, abre o histórico (compras, serviços, cashback).
+  const cn = (id, name) => id ? '<a href="#" class="cl" data-cust="' + safe(id) + '">' + safe(name || 'Cliente') + '</a>' : safe(name || '—');
   const toCents = s => Math.round(Number(String(s || '0').replace(/\./g, '').replace(',', '.')) * 100) || 0;
   const METHOD = { credit: 'Crédito', debit: 'Débito', pix: 'Pix', cash: 'Dinheiro', other: 'Outro', mixed: 'Dividido' };
   const api = async (path, method = 'GET', body) => {
@@ -644,7 +708,7 @@
     // Cliente de outra unidade da rede: traz a ficha para esta unidade (o cashback vale em todas).
     if (c.remote) { try { c = await api('/store/sales/customers/adopt', 'POST', { id: c.id }); } catch (e) { $('scanMsg').textContent = e.message; return; } }
     customer = c; $('custPick').hidden = true; $('custSel').hidden = false; $('newCust').hidden = true;
-    $('custName').textContent = c.name;
+    $('custName').innerHTML = cn(c.id, c.name);
     const ph = String(c.phone || '').replace(/\D/g, '');
     $('custInfo').textContent = ph ? '(' + ph.slice(-11, -9) + ') ' + ph.slice(-9, -8) + '•••• -' + ph.slice(-4) : 'sem telefone';
     $('cbBox').hidden = !cbAvailable(); $('cbVal').textContent = brl(cbAvailable());
@@ -912,7 +976,7 @@
     $('dGoalT').textContent = 'Minha meta de ' + month;
     $('dGoalBar').style.width = Math.min(100, d.month.goal_percent || 0) + '%';
     $('dGoalTxt').innerHTML = '<strong>' + brl(d.month.total_cents) + '</strong> vendidos no mês.' + (d.month.goal_cents ? ' Meta: ' + brl(d.month.goal_cents) + ' (' + d.month.goal_percent + '%).' : ' Meta ainda não definida.');
-    $('dSales').innerHTML = d.today.sales.map(x => '<tr><td>' + safe(x.hora) + '</td><td>' + safe(x.cliente || '—') + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + (METHOD[x.payment_method] || '') + '</td></tr>').join('') || '<tr><td colspan="4" class="sub">Nenhuma venda hoje ainda.</td></tr>';
+    $('dSales').innerHTML = d.today.sales.map(x => '<tr><td>' + safe(x.hora) + '</td><td>' + cn(x.customer_id, x.cliente) + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + (METHOD[x.payment_method] || '') + '</td></tr>').join('') || '<tr><td colspan="4" class="sub">Nenhuma venda hoje ainda.</td></tr>';
     // Sai sozinho depois de 2 minutos sem uso, para a próxima não ver os números da colega.
     dayIdle();
   }
@@ -946,7 +1010,7 @@
     $('dMineL').textContent = 'Minhas vendas ' + label; $('dMine').textContent = brl(p.total_cents); $('dMineN').textContent = p.count + (p.count === 1 ? ' venda' : ' vendas');
     $('dStoreL').textContent = 'Faturamento da loja ' + label; $('dStore').textContent = brl(p.store.total_cents); $('dStoreN').textContent = p.store.count + (p.store.count === 1 ? ' venda na unidade' : ' vendas na unidade');
     $('dSalesT').textContent = 'Minhas vendas ' + label; $('dSalesH').textContent = 'Quando';
-    $('dSales').innerHTML = p.sales.map(x => '<tr><td>' + safe(x.quando) + '</td><td>' + safe(x.cliente || '—') + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + (METHOD[x.payment_method] || '') + '</td></tr>').join('')
+    $('dSales').innerHTML = p.sales.map(x => '<tr><td>' + safe(x.quando) + '</td><td>' + cn(x.customer_id, x.cliente) + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + (METHOD[x.payment_method] || '') + '</td></tr>').join('')
       + (p.truncated ? '<tr><td colspan="4" class="sub">Mostrando as 200 mais recentes.</td></tr>' : '') || '<tr><td colspan="4" class="sub">Nenhuma venda nesse período.</td></tr>';
   }
   $('dayLock').onclick = () => { clearTimeout(dayTimer); drawDayPick(); };
@@ -960,7 +1024,7 @@
   async function loadBack() {
     let d; try { d = await api('/store/sales/backdated'); } catch { return; }
     $('backCard').hidden = !d.items.length;
-    $('tBack').innerHTML = d.items.map(x => '<tr' + (x.canceled_at ? ' class="canceled"' : '') + '><td>' + x.sale_number + '</td><td>' + dmyS(x.sold_on) + '</td><td>' + safe((x.seller_name || '').split(' ')[0]) + '</td><td>' + safe(x.customer_name || '—') + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + safe(METHOD[x.payment_method] || x.payment_method) + (x.installments > 1 ? ' ' + x.installments + 'x' : '') + '</td><td>'
+    $('tBack').innerHTML = d.items.map(x => '<tr' + (x.canceled_at ? ' class="canceled"' : '') + '><td>' + x.sale_number + '</td><td>' + dmyS(x.sold_on) + '</td><td>' + safe((x.seller_name || '').split(' ')[0]) + '</td><td>' + cn(x.customer_id, x.customer_name) + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + safe(METHOD[x.payment_method] || x.payment_method) + (x.installments > 1 ? ' ' + x.installments + 'x' : '') + '</td><td>'
       + '<button type="button" class="linkbtn" data-pr="' + safe(x.id) + '" style="margin-right:8px">Imprimir</button>' + (x.canceled_at ? '<span class="sub">cancelada</span>' : '<button type="button" class="cancelbtn" data-cb="' + safe(x.id) + '">Cancelar</button>') + '</td></tr>').join('');
     $('tBack').querySelectorAll('[data-pr]').forEach(b => b.onclick = () => printSale(b.dataset.pr));
     $('tBack').querySelectorAll('[data-cb]').forEach(b => b.onclick = () => { const x = d.items.find(i => i.id === b.dataset.cb); cancelSale({ ...x, sale_number: x.sale_number + ' (dia ' + dmyS(x.sold_on) + ')' }); });
@@ -970,7 +1034,7 @@
     const d = await api('/store/kiosk/cash-today');
     if (!d.session) { $('salesSub').textContent = 'O caixa está fechado.'; $('tSales').innerHTML = ''; $('tMoves').innerHTML = ''; $('expCash').textContent = '—'; return; }
     $('salesSub').textContent = 'Caixa aberto às ' + hhmm(d.session.opened_at).replace(':', 'h') + ' · ' + d.sales.filter(x => !x.canceled_at).length + ' vendas';
-    $('tSales').innerHTML = d.sales.map(x => '<tr' + (x.canceled_at ? ' class="canceled"' : '') + '><td>' + x.sale_number + '</td><td>' + hhmm(x.created_at) + '</td><td>' + safe((x.seller_name || '').split(' ')[0]) + '</td><td>' + safe(x.customer_name || '—') + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + safe(METHOD[x.payment_method] || x.payment_method) + (x.offline_payment ? ' · avulsa' : '') + '</td><td>'
+    $('tSales').innerHTML = d.sales.map(x => '<tr' + (x.canceled_at ? ' class="canceled"' : '') + '><td>' + x.sale_number + '</td><td>' + hhmm(x.created_at) + '</td><td>' + safe((x.seller_name || '').split(' ')[0]) + '</td><td>' + cn(x.customer_id, x.customer_name) + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + safe(METHOD[x.payment_method] || x.payment_method) + (x.offline_payment ? ' · avulsa' : '') + '</td><td>'
       + '<button type="button" class="linkbtn" data-pr="' + safe(x.id) + '" style="margin-right:8px">Imprimir</button>' + (x.nfce?.status === 'authorized' || x.nfce?.status === 'canceled' ? '<button type="button" class="linkbtn" data-nf="' + safe(x.id) + '" style="margin-right:8px">Cupom fiscal</button>' : '')
       + (x.canceled_at ? '<span class="sub">cancelada</span>' : nfceLate(x) ? '<span class="sub" title="Passaram 30 minutos do cupom fiscal: a SEFAZ não aceita mais o cancelamento">só troca/devolução</span>'
         : '<button type="button" class="cancelbtn" data-cx="' + safe(x.id) + '"' + (x.nfce?.status === 'authorized' ? ' title="Cupom fiscal: dá para cancelar até ' + hhmm(x.nfce.cancel_until) + '"' : '') + '>Cancelar</button>' + (x.nfce?.status === 'authorized' ? '<br><span class="sub">até ' + hhmm(x.nfce.cancel_until) + '</span>' : '')) + '</td></tr>').join('') || '<tr><td colspan="7" class="sub">Nenhuma venda ainda.</td></tr>';
@@ -1113,12 +1177,12 @@
     if (!/^[A-Za-z0-9]{8}$/.test(code)) { $('wMsg').textContent = 'O código tem 8 letras e números.'; return; }
     let d; try { d = await api('/store/warranty/' + encodeURIComponent(code)); } catch (e) { $('wMsg').textContent = e.message; return; }
     const today = new Date().toISOString().slice(0, 10), br = x => x.split('-').reverse().join('/');
-    $('wBox').innerHTML = '<p style="margin:12px 0 4px"><strong>Venda nº ' + d.sale_number + ' · ' + safe(d.unit) + '</strong> · ' + safe(d.sold_at) + (d.customer_name ? ' · ' + safe(d.customer_name) : '') + (d.canceled ? ' <span class="msg err">(cancelada)</span>' : '') + '</p>'
+    $('wBox').innerHTML = '<p style="margin:12px 0 4px"><strong>Venda nº ' + d.sale_number + ' · ' + safe(d.unit) + '</strong> · ' + safe(d.sold_at) + (d.customer_name ? ' · ' + cn(d.customer_id, d.customer_name) : '') + (d.canceled ? ' <span class="msg err">(cancelada)</span>' : '') + '</p>'
       + '<table>' + d.items.map(i => '<tr><td class="code">' + safe(i.code || '') + '</td><td>' + safe(i.name) + '</td><td class="n">' + brl(i.total_cents) + '</td></tr>').join('') + '</table>'
       + d.warranties.map(w => '<div class="cb" style="' + (w.until < today ? 'background:#efede8;color:#6b6b70' : 'background:#e4f1e7;color:#2f6b45') + '"><span>' + safe(w.label) + '</span><strong>' + (w.until < today ? 'encerrada em ' : 'até ') + br(w.until) + '</strong></div>').join('')
       + (d.claims.length ? '<p class="label" style="margin-top:14px">Atendimentos</p>' + d.claims.map(c => '<p class="sub" style="margin:2px 0">' + safe(c.opened) + ' · ' + KIND[c.kind] + ' · ' + safe(c.unit) + (c.note ? ' · ' + safe(c.note) : '') + (c.closed ? ' · resolvido' : ' · em aberto')
           + (c.credit_cents ? ' · <b>crédito de troca de ' + brl(c.credit_cents) + '</b>' : (c.mine && !c.closed && ['troca', 'devolucao'].includes(c.kind) ? ' <button type="button" class="linkbtn wCredit" data-id="' + safe(c.id) + '">Gerar crédito de troca</button>' : '')) + '</p>').join('') : '')
-      + (d.canceled ? '' : '<p class="label" style="margin-top:14px">Registrar atendimento de garantia</p><div style="display:flex;gap:8px;flex-wrap:wrap"><select class="field" id="wKind" style="width:auto">' + Object.entries(KIND).map(([k, l]) => '<option value="' + k + '">' + l + '</option>').join('') + '</select><input class="field" id="wNote" maxlength="200" placeholder="O que aconteceu (ex.: banho escureceu)" style="flex:1;min-width:200px"></div>'
+      + (d.canceled ? '' : '<p class="label" style="margin-top:14px">Registrar atendimento de garantia</p><div style="display:flex;gap:8px;flex-wrap:wrap"><select class="field" id="wKind" style="width:auto">' + Object.entries(KIND).filter(([k]) => k !== 'conserto').map(([k, l]) => '<option value="' + k + '">' + l + '</option>').join('') + '</select><input class="field" id="wNote" maxlength="200" placeholder="O que aconteceu (ex.: banho escureceu)" style="flex:1;min-width:200px"></div>'
         + '<p class="sub" id="wWhoLbl" style="margin:8px 0 4px">Quem está atendendo? (PIN)</p><div class="people" id="wWho" style="display:flex;gap:6px;flex-wrap:wrap"></div>');
     $('wBox').hidden = false;
     // Peças que voltaram: cada uma começa desmarcada (venda com uma peça só já vem marcada); o crédito sugerido soma só as marcadas.
@@ -1357,9 +1421,29 @@
   const mgSent = new Map();
   const mgKey = x => [x.type, x.customer_id, x.sale_id || '', x.campaign || ''].join('|');
   const mgPhone = p => String(p || '').replace(/\D/g, '').length >= 10;
+  // Cada consultora (nome + PIN) vê só as mensagens das vendas dela; as de cliente sem vendedora definida aparecem para todas.
+  let msgAuth = null, msgIdle = null;
+  const msgIdleReset = () => { clearTimeout(msgIdle); msgIdle = setTimeout(() => { msgAuth = null; mgSent.clear(); if (!$('viewMsgs').hidden) loadMsgs().catch(() => {}); }, 180000); };
+  function drawMsgPick(all) {
+    $('mgPick').hidden = false; $('mgMain').hidden = true;
+    const by = all.by_seller || {}, first = n => String(n || '').split(' ')[0];
+    $('mgSellers').innerHTML = sellers.map(x => '<button type="button" data-m="' + safe(x.id) + '">' + safe(first(x.name)) + (by[x.id] ? '<span class="mgcnt">' + by[x.id] + '</span>' : '') + '</button>').join('') || '<span class="sub">Nenhuma vendedora cadastrada.</span>';
+    $('mgNone').textContent = by.none ? by.none + (by.none === 1 ? ' mensagem de cliente sem vendedora definida aparece' : ' mensagens de clientes sem vendedora definida aparecem') + ' para todas.' : '';
+    $('mgSellers').querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+      const x = sellers.find(v => v.id === b.dataset.m); let d, pinv;
+      askPin(x, () => { msgAuth = { seller_id: x.id, pin: pinv, name: x.name }; mgSent.clear(); msgIdleReset(); showMsgs(d); }, async pin => { d = await api('/store/kiosk/messages/mine', 'POST', { seller_id: x.id, pin }); pinv = pin; });
+    });
+  }
+  $('mgSwap').onclick = () => { msgAuth = null; mgSent.clear(); clearTimeout(msgIdle); loadMsgs().catch(e => { $('mgSub').textContent = e.message; }); };
   async function loadMsgs() {
-    msgData = await api('/store/kiosk/messages');
-    const fresh = msgData.items.length; $('msgN').textContent = fresh; $('msgN').style.display = fresh ? '' : 'none';
+    const all = await api('/store/kiosk/messages');
+    const fresh = all.items.length; $('msgN').textContent = fresh; $('msgN').style.display = fresh ? '' : 'none';
+    if (sellers.length && !msgAuth) { drawMsgPick(all); return; }
+    showMsgs(msgAuth ? await api('/store/kiosk/messages/mine', 'POST', { seller_id: msgAuth.seller_id, pin: msgAuth.pin }) : all);
+  }
+  function showMsgs(d) {
+    msgData = d; $('mgPick').hidden = true; $('mgMain').hidden = false;
+    $('mgWhoCard').hidden = !msgAuth; if (msgAuth) $('mgWho').innerHTML = 'Mensagens de <b>' + safe(msgAuth.name) + '</b> <span class="sub" style="margin:0">(das vendas dela e de clientes sem vendedora)</span>';
     const keys = new Set(msgData.items.map(mgKey));
     const all = msgData.items.concat([...mgSent.values()].filter(x => !keys.has(mgKey(x))));
     const count = t => all.filter(x => t === 'all' || x.type === t).length;
@@ -1381,7 +1465,8 @@
     $('mgNext').hidden = !left;
     $('mgList').innerHTML = list.length ? list.map((x, i) => { const done = isSent(x);
       return '<div class="mg' + (done ? ' sent' : '') + '" data-i="' + i + '"><div class="mgmain">'
-      + '<span class="mgname">' + safe(x.name) + '</span><span class="mgphone">' + safe(fone(x.phone) || 'sem WhatsApp') + '</span><span class="mgtag ' + x.type + '">' + MSG_LABEL[x.type] + '</span>'
+      + '<span class="mgname">' + cn(x.customer_id, x.name) + '</span><span class="mgphone">' + safe(fone(x.phone) || 'sem WhatsApp') + '</span><span class="mgtag ' + x.type + '">' + MSG_LABEL[x.type] + '</span>'
+      + (msgAuth && !x.seller_id ? '<span class="mgtag none" title="Cliente sem vendedora definida: aparece para todas">sem vendedora</span>' : '')
       + (x.ref ? '<span class="mgref">' + safe(x.ref) + '</span>' : '')
       + '<details><summary>Ver mensagem</summary><textarea class="mgText" aria-label="Texto da mensagem">' + safe(x.text) + '</textarea></details></div>'
       + '<div class="mgact">' + (done ? '<span class="mgok">✓ Enviada</span>'
@@ -1390,7 +1475,7 @@
       : '<p class="sub" style="padding:14px 0 0">Nenhuma mensagem para enviar agora.</p>';
     const item = el => list[+el.dataset.i];
     const text = el => { const t = el.querySelector('.mgText'); return t ? t.value : item(el).text; };
-    const log = (x, skip) => api('/store/kiosk/messages/log', 'POST', { type: x.type, customer_id: x.customer_id, ...(x.sale_id ? { sale_id: x.sale_id } : {}), ...(x.campaign ? { campaign: x.campaign } : {}), skip });
+    const log = (x, skip) => { if (msgAuth) msgIdleReset(); return api('/store/kiosk/messages/log', 'POST', { type: x.type, customer_id: x.customer_id, ...(x.sale_id ? { sale_id: x.sale_id } : {}), ...(x.campaign ? { campaign: x.campaign } : {}), ...(msgAuth ? { seller_id: msgAuth.seller_id, pin: msgAuth.pin } : {}), skip }); };
     const mark = async (el, b) => { const x = item(el); b.disabled = true; try { await log(x, false); mgSent.set(mgKey(x), x); drawMsgs(); msgBadge(); } catch (e) { alert(e.message); b.disabled = false; } };
     const send = el => { const b = el.querySelector('.mgSend'); window.open(waLink(item(el).phone, text(el)), '_blank', 'noopener'); return mark(el, b); };
     $('mgList').querySelectorAll('.mgSend').forEach(b => b.onclick = () => send(b.closest('.mg')));
@@ -1399,7 +1484,7 @@
     $('mgList').querySelectorAll('.mgSkip').forEach(b => b.onclick = async () => { const el = b.closest('.mg'), x = item(el); if (!confirm('Tirar ' + x.name + ' da lista sem enviar a mensagem?')) return; b.disabled = true; try { await log(x, true); await loadMsgs(); } catch (e) { alert(e.message); b.disabled = false; } });
     $('mgNext').onclick = () => { const el = [...$('mgList').querySelectorAll('.mg:not(.sent)')].find(e => e.querySelector('.mgSend')); if (el) send(el); };
   }
-  const msgBadge = () => api('/store/kiosk/messages').then(d => { msgData = d; const n = d.items.length; $('msgN').textContent = n; $('msgN').style.display = n ? '' : 'none'; }).catch(() => {});
+  const msgBadge = () => api('/store/kiosk/messages').then(d => { const n = d.items.length; $('msgN').textContent = n; $('msgN').style.display = n ? '' : 'none'; }).catch(() => {});
 
   // ---------- Clientes ----------
   let clOffset = 0, clTimer = null, clEditId = null;
@@ -1452,18 +1537,203 @@
       + (h.sales.map(x => '<div class="hsale' + (x.canceled_at ? ' cx' : '') + '"><b>Venda nº ' + x.sale_number + '</b> · ' + safe(x.unit) + ' · ' + new Date(x.created_at).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + '<span class="r"><b>' + brl(x.total_cents) + '</b></span>'
         + '<br><span class="sub">' + safe(pay(x)) + (x.seller_name ? ' · ' + safe(x.seller_name) : '') + (x.discount_cents ? ' · desconto ' + brl(x.discount_cents) : '') + (x.cashback_used_cents ? ' · cashback usado ' + brl(x.cashback_used_cents) : '') + (x.cashback_earned_cents ? ' · ganhou ' + brl(x.cashback_earned_cents) : '') + (x.receipt_code ? ' · comprovante ' + safe(x.receipt_code) : '') + (x.canceled_at ? ' · <b>cancelada</b>' + (x.cancel_reason ? ': ' + safe(x.cancel_reason) : '') : '') + '</span>'
         + (x.items.length ? '<ul>' + x.items.map(i => '<li>' + (i.quantity > 1 ? i.quantity + 'x ' : '') + safe(i.name) + (i.variant ? ' ' + safe(i.variant) : '') + (i.code ? ' <span class="sub">(' + safe(i.code) + ')</span>' : '') + (i.gift ? ' · brinde' : '') + '<span class="r">' + brl(i.total_cents) + '</span></li>').join('') + '</ul>' : '') + '</div>').join('')
-        || '<p class="sub">Nenhuma compra registrada ainda.</p>');
+        || '<p class="sub">Nenhuma compra registrada ainda.</p>')
+      + ((h.services || []).length ? '<p class="label" style="margin-top:14px">Ordens de serviço</p>' + h.services.map(x => '<div class="svhist' + (x.unit === unit?.label ? ' go2" data-sv="' + safe(x.id) + '"' : '"') + '><b>OS nº ' + safe(x.number) + '</b> · ' + safe(SKIND[x.kind] || x.kind) + ' · ' + safe(x.unit) + ' · deixou em ' + ymdBr(x.received_on)
+        + ' <span class="svst ' + x.status + '">' + SST[x.status] + '</span>' + (x.price_cents ? '<span class="r" style="float:right"><b>' + brl(x.price_cents) + '</b></span>' : '')
+        + '<br><span class="sub">' + safe([x.description, ...(x.items || [])].filter(Boolean).join(' · ')) + (x.remaining_cents && ['aguardando', 'pronta'].includes(x.status) ? ' · falta ' + brl(x.remaining_cents) : '') + '</span>' + attHtml(x) + '</div>').join('') : '');
     $('chX').onclick = () => $('chDlg').close();
+    $('chBody').querySelectorAll('[data-sv]').forEach(el => el.onclick = () => { $('chDlg').close(); openService(el.dataset.sv); });
     $('chEdit').onclick = () => editClient(c);
   }
+
+  // ---------- Serviços: ordens de serviço (conserto, banho de ouro, limpeza, ajuste) ----------
+  // A OS fica ligada à cliente (cadastro da rede) e a quem abriu (PIN). A cliente recebe a OS no WhatsApp do quiosque.
+  const SKIND = { conserto: 'Conserto', banho: 'Banho de ouro', limpeza: 'Limpeza', ajuste: 'Ajuste', outro: 'Outro' };
+  const SST = { aguardando: 'Aguardando', pronta: 'Pronta na loja', entregue: 'Entregue', cancelada: 'Cancelada' };
+  const SPAY = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', other: 'Outro' };
+  const SEV = { aberta: 'OS aberta', enviada: 'Enviada para o conserto', pronta: 'Voltou para a loja (pronta)', avisada: 'Cliente avisada no WhatsApp', entregue: 'Entregue à cliente', cancelada: 'Cancelada', reaberta: 'Reaberta (voltou para o conserto)', editada: 'Dados alterados', importada: 'Importada da planilha' };
+  const ymdBr = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
+  const fzTime = d => d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const firstN = n => String(n || '').split(' ')[0];
+  const waOpen = (phone, text) => { const ph = String(phone || '').replace(/\D/g, ''); if (ph.length < 10) { alert('A cliente não tem WhatsApp cadastrado. Edite o cadastro dela para enviar.'); return false; } window.open('https://wa.me/' + (ph.length <= 11 ? '55' + ph : ph) + '?text=' + encodeURIComponent(text), '_blank', 'noopener'); return true; };
+  let svTab = 'abertas', svTimer = null, svCur = null;
+  const attHtml = s => (s.attention || []).map(a => '<span class="att ' + a.level + '">' + safe(a.text) + '</span>').join('');
+  async function loadServices() {
+    const d = await api('/store/services?status=' + (svTab === 'atencao' ? 'abertas' : svTab) + '&q=' + encodeURIComponent($('svQ').value.trim()));
+    const items = svTab === 'atencao' ? d.items.filter(s => s.attention.length) : d.items, c = d.counts;
+    $('svN').textContent = d.attention; $('svN').style.display = d.attention ? '' : 'none';
+    const tabs = [['abertas', 'Em aberto', c.aguardando + c.pronta], ['atencao', 'Precisa de atenção', d.attention], ['aguardando', 'Aguardando', c.aguardando], ['pronta', 'Prontas na loja', c.pronta], ['entregue', 'Entregues', c.entregue], ['cancelada', 'Canceladas', c.cancelada]];
+    $('svTabs').innerHTML = tabs.map(([k, l, n]) => '<button type="button" class="chip' + (k === 'atencao' && n ? ' warn' : '') + (svTab === k ? ' ok' : '') + '" data-t="' + k + '">' + l + ' (' + n + ')</button>').join('');
+    $('svTabs').querySelectorAll('[data-t]').forEach(b => b.onclick = () => { svTab = b.dataset.t; reloadServices(); });
+    $('svRows').innerHTML = items.map(s => '<tr class="svrow" data-id="' + safe(s.id) + '"><td><b>' + safe(s.number) + '</b></td><td>' + ymdBr(s.received_on) + '</td><td>' + cn(s.customer_id, s.customer_name) + '<br><span class="sub">' + safe(fone(s.customer_phone) || 'sem WhatsApp') + '</span></td>'
+      + '<td>' + safe(SKIND[s.kind]) + '</td><td class="svdesc">' + safe([s.description, ...(s.items || [])].filter(Boolean).join(' · ').slice(0, 120)) + '</td><td>' + (ymdBr(s.due_on) || '<span class="sub">—</span>') + '</td>'
+      + '<td><span class="svst ' + s.status + '">' + SST[s.status] + '</span>' + (s.status === 'aguardando' ? '<span class="att" style="color:var(--muted)">' + (s.sent_at ? 'no conserto' : 'ainda na loja') + '</span>' : '') + attHtml(s) + '</td><td class="n">' + (s.remaining_cents ? brl(s.remaining_cents) : '<span class="sub">—</span>') + '</td></tr>').join('')
+      || '<tr><td colspan="8" class="sub">' + ($('svQ').value.trim() ? 'Nenhuma OS encontrada.' : 'Nenhuma OS aqui.') + '</td></tr>';
+    $('svRows').querySelectorAll('.svrow').forEach(r => r.onclick = e => { if (!e.target.closest('[data-cust]')) openService(r.dataset.id); });
+    $('svCount').textContent = items.length ? items.length + (items.length === 1 ? ' ordem de serviço' : ' ordens de serviço') + (items.length >= 600 ? ' (mostrando as 600 mais recentes; use a busca)' : '') : '';
+  }
+  const reloadServices = () => loadServices().catch(e => { $('svSub').textContent = e.message; });
+  $('svQ').oninput = () => { clearTimeout(svTimer); svTimer = setTimeout(reloadServices, 300); };
+  // Quem faz a ação confirma com o PIN (no quiosque). Sem vendedoras cadastradas (loja sem quiosque), grava direto.
+  function svWho(box, label, run, done, pre) {
+    const err = e => { $('svMsg').className = 'msg err'; $('svMsg').textContent = e.message; };
+    if (!sellers.length) { try { pre && pre(); } catch (e) { err(e); return; } run({}).then(done).catch(e => { const m = box.querySelector('.msg') || $('svMsg'); if (m) { m.className = 'msg err'; m.textContent = e.message; } }); return; }
+    box.hidden = false; box.querySelector('.label').textContent = label;
+    const ppl = box.querySelector('.people');
+    ppl.innerHTML = sellers.map(x => '<button type="button" data-w="' + safe(x.id) + '">' + safe(firstN(x.name)) + '</button>').join('');
+    ppl.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { try { pre && pre(); } catch (e) { err(e); return; } $('svMsg').textContent = ''; const x = sellers.find(v => v.id === b.dataset.w); let r; askPin(x, () => done(r), async pin => { r = await run({ seller_id: x.id, seller_pin: pin }); }); });
+    box.scrollIntoView({ block: 'nearest' });
+  }
+  async function openService(id, d) {
+    $('svBody').innerHTML = '<p class="sub">Carregando…</p>'; if (!$('svDlg').open) $('svDlg').showModal();
+    if (!d) { try { d = await api('/store/services/' + id); } catch (e) { $('svBody').innerHTML = '<p class="msg err">' + safe(e.message) + '</p><button type="button" class="linkbtn" id="svX">Fechar</button>'; $('svX').onclick = () => $('svDlg').close(); return; } }
+    svCur = d;
+    const items = (d.items || []).map((x, i) => '<li>' + safe(x) + '</li>').join('');
+    const open = ['aguardando', 'pronta'].includes(d.status);
+    const btn = (k, l, cls) => '<button type="button" data-a="' + k + '"' + (cls ? ' class="' + cls + '"' : '') + '>' + l + '</button>';
+    const acts = [
+      d.status === 'aguardando' && !d.sent_at ? btn('enviada', 'Enviei para o conserto') : '',
+      d.status === 'aguardando' ? btn('pronta', 'Voltou para a loja (pronta)', 'pri') : '',
+      d.status === 'pronta' ? btn('avisar', 'Avisar a cliente no WhatsApp', 'wa') : '',
+      open ? btn('entregue', 'Entregar à cliente', d.status === 'pronta' ? 'pri' : '') : '',
+      btn('whats', 'Mandar a OS no WhatsApp' + (d.status === 'aguardando' ? '' : ' de novo'), d.status === 'aguardando' ? 'wa' : ''),
+      open ? btn('editar', 'Editar') : '',
+      d.status === 'pronta' ? btn('reaberta', 'Voltou para o conserto') : '',
+      d.status === 'cancelada' ? btn('reaberta', 'Reabrir a OS') : '',
+      open ? btn('cancelada', 'Cancelar a OS', 'dang') : ''].join('');
+    $('svBody').innerHTML = '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h2 style="margin:0;font-size:20px;color:var(--ink)">OS nº ' + safe(d.number) + ' · ' + safe(SKIND[d.kind]) + '</h2>'
+      + '<p class="sub">' + cn(d.customer_id, d.customer_name) + ' · ' + safe(fone(d.customer_phone) || 'sem WhatsApp') + ' · ' + safe(d.unit) + '</p></div>'
+      + '<div style="display:flex;gap:10px;align-items:center"><span class="svst ' + d.status + '">' + SST[d.status] + '</span><button type="button" class="linkbtn" id="svX">Fechar</button></div></div>'
+      + (d.attention || []).map(a => '<div class="attbox ' + a.level + '">' + safe(a.text) + '</div>').join('')
+      + '<div class="svdl"><div><small>Deixou em</small><b>' + ymdBr(d.received_on) + '</b></div><div><small>Entrega prevista</small><b>' + (ymdBr(d.due_on) || '—') + '</b></div><div><small>Aberta por</small><b>' + safe(d.seller_name || d.created_by_name || (d.imported ? 'planilha antiga' : '—')) + '</b></div>'
+      + '<div><small>Valor do serviço</small><b>' + (d.price_cents ? brl(d.price_cents) : '—') + '</b></div><div><small>Sinal' + (d.deposit_method ? ' (' + SPAY[d.deposit_method] + ')' : '') + '</small><b>' + brl(d.deposit_cents) + '</b></div>'
+      + '<div><small>' + (d.paid_cents ? 'Pago na retirada' + (d.paid_method ? ' (' + SPAY[d.paid_method] + ')' : '') + ' · falta' : 'Falta pagar') + '</small><b>' + (d.paid_cents ? brl(d.paid_cents) + ' · ' : '') + brl(d.remaining_cents) + '</b></div></div>'
+      + (d.description ? '<p style="margin:0 0 4px;color:var(--ink)">' + safe(d.description) + '</p>' : '') + (items ? '<ol style="margin:4px 0 0;padding-left:20px">' + items + '</ol>' : '')
+      + (d.note ? '<p class="sub">Observação: ' + safe(d.note) + '</p>' : '') + (d.cancel_reason ? '<p class="sub">Motivo do cancelamento: ' + safe(d.cancel_reason) + '</p>' : '')
+      + '<div class="svact" id="svActs">' + acts + '</div>'
+      + '<div id="svExtra" hidden style="margin-top:12px"></div>'
+      + '<div class="svwho" id="svWhoBox" hidden><p class="label" style="margin:0"></p><div class="people"></div></div><p class="msg" id="svMsg"></p>'
+      + '<p class="label" style="margin-top:16px">Andamento</p>' + (d.events || []).map(e => '<p class="svev">' + fzTime(e.created_at) + ' · ' + safe(SEV[e.action] || e.action) + (e.name ? ' · ' + safe(e.name) : '') + (e.note ? ' · ' + safe(e.note) : '') + '</p>').join('');
+    $('svX').onclick = () => $('svDlg').close();
+    const after = r => { if (r?.drawer_missing) alert('O caixa está fechado: o dinheiro recebido não entrou na gaveta. Abra o caixa e lance como suprimento.'); reloadServices(); openService(d.id, r); };
+    const act = (action, extra, label) => svWho($('svWhoBox'), label, a => api('/store/services/' + d.id + '/action', 'POST', { action, ...extra(), ...a }), after, extra);
+    $('svActs').querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+      const a = b.dataset.a, ex = $('svExtra'); $('svMsg').textContent = ''; ex.hidden = true; ex.innerHTML = '';
+      if (a === 'whats') { waOpen(d.customer_phone, d.whatsapp.open); return; }
+      if (a === 'editar') { $('svDlg').close(); openNewService(d); return; }
+      if (a === 'avisar') { if (!waOpen(d.customer_phone, d.whatsapp.ready)) return; act('avisada', () => ({}), 'Avisou a cliente? Quem mandou a mensagem? (PIN)'); return; }
+      if (a === 'entregue') {
+        ex.hidden = false;
+        ex.innerHTML = '<div class="svgrid"><label>Recebido agora (R$)<input class="field" id="svPaid" inputmode="decimal" value="' + (d.remaining_cents ? (d.remaining_cents / 100).toFixed(2).replace('.', ',') : '') + '"></label>'
+          + '<label>Forma de pagamento<select class="field" id="svPaidM"><option value="">—</option>' + ['cash', 'pix', 'debit', 'credit'].map(k => '<option value="' + k + '">' + SPAY[k] + '</option>').join('') + '</select></label></div>'
+          + '<p class="sub">Falta pagar: ' + brl(d.remaining_cents) + '. Dinheiro entra na gaveta do caixa.</p>';
+        act('entregue', () => { const c = toCents($('svPaid').value); if (c && !$('svPaidM').value) throw Error('Escolha a forma de pagamento.'); return { paid_cents: c, ...(c ? { paid_method: $('svPaidM').value } : {}) }; }, 'Quem está entregando? (PIN)');
+        return;
+      }
+      if (a === 'cancelada') {
+        ex.hidden = false; ex.innerHTML = '<input class="field" id="svWhy" maxlength="300" placeholder="Motivo do cancelamento (ex.: cliente desistiu)">';
+        act('cancelada', () => { const w = $('svWhy').value.trim(); if (w.length < 3) throw Error('Escreva o motivo do cancelamento.'); return { note: w }; }, 'Quem está cancelando? (PIN)');
+        setTimeout(() => $('svWhy').focus(), 30); return;
+      }
+      if (a === 'reaberta') {
+        ex.hidden = false; ex.innerHTML = '<label class="sub" style="display:flex;gap:8px;align-items:center">Nova data de entrega <input class="field" type="date" id="svNewDue" style="width:auto"></label>';
+        act('reaberta', () => ({ new_due_on: $('svNewDue').value || '' }), 'Quem está reabrindo? (PIN)'); return;
+      }
+      act(a, () => ({}), a === 'enviada' ? 'Quem enviou para o conserto? (PIN)' : 'Quem recebeu a peça de volta? (PIN)');
+    });
+  }
+  // Nova OS (ou edição dos dados de uma OS aberta).
+  let snKind = 'conserto', snCust = null, snEdit = null, snCt = null;
+  function snDrawKinds() { $('snKind').innerHTML = Object.entries(SKIND).map(([k, l]) => '<button type="button" data-k="' + k + '"' + (snKind === k ? ' class="on"' : '') + '>' + l + '</button>').join(''); $('snKind').querySelectorAll('[data-k]').forEach(b => b.onclick = () => { snKind = b.dataset.k; snDrawKinds(); }); }
+  function snPickCust(c) {
+    snCust = c; $('snCustPick').hidden = !!c; $('snCustSel').hidden = !c; $('snNewCust').hidden = true;
+    if (c) { $('snCustName').innerHTML = cn(c.id, c.name); $('snCustInfo').textContent = fone(c.phone) || 'sem WhatsApp (a OS não vai pelo WhatsApp)'; }
+  }
+  $('snCustQ').oninput = () => {
+    clearTimeout(snCt); const v = $('snCustQ').value.trim();
+    snCt = setTimeout(async () => {
+      if (v.length < 2) { $('snCustRes').hidden = true; return; }
+      const list = await api('/store/sales/customers?network=1&q=' + encodeURIComponent(v)).catch(() => []);
+      $('snCustRes').innerHTML = list.map((c, i) => '<button type="button" data-c="' + i + '"><span>' + safe(c.name) + ' <span class="code">' + safe(fone(c.phone) || '') + '</span>' + (c.remote ? ' <span class="code">· ' + safe(c.unit || 'outra unidade') + '</span>' : '') + '</span></button>').join('');
+      $('snCustRes').hidden = !list.length;
+      $('snCustRes').querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
+        let c = list[+b.dataset.c];
+        if (c.remote) { try { c = await api('/store/sales/customers/adopt', 'POST', { id: c.id }); } catch (e) { $('snMsg').textContent = e.message; return; } }
+        $('snCustRes').hidden = true; snPickCust(c);
+      });
+    }, 250);
+  };
+  $('snNewCustBtn').onclick = () => { $('snNewCust').hidden = !$('snNewCust').hidden; if (!$('snNewCust').hidden) { cfFill('sn', { name: /\d/.test($('snCustQ').value) ? '' : $('snCustQ').value.trim(), phone: /\d/.test($('snCustQ').value) ? $('snCustQ').value.trim() : '' }); $('sn_name').focus(); } };
+  $('snCustClear').onclick = () => { snPickCust(null); $('snCustQ').value = ''; $('snCustQ').focus(); };
+  $('snX').onclick = () => $('snDlg').close();
+  async function openNewService(edit) {
+    snEdit = edit || null; snKind = edit?.kind || 'conserto'; snDrawKinds(); $('snMsg').textContent = ''; $('snForm').hidden = false; $('snDone').hidden = true;
+    $('snTitle').textContent = edit ? 'Editar OS nº ' + edit.number : 'Nova ordem de serviço';
+    $('snCustBox').hidden = !!edit; $('snDepL').hidden = !!edit; $('snDepML').hidden = !!edit; $('snRecL').hidden = !!edit;
+    snPickCust(null); $('snCustQ').value = ''; $('snCustRes').hidden = true;
+    $('snNum').value = edit?.number || ''; $('snDesc').value = edit?.description || ''; $('snItems').value = (edit?.items || []).join('\n');
+    $('snPrice').value = edit?.price_cents ? (edit.price_cents / 100).toFixed(2).replace('.', ',') : ''; $('snDep').value = ''; $('snDepM').value = ''; $('snNote').value = edit?.note || '';
+    $('snWhoL').textContent = edit ? 'Quem está alterando? (vai pedir o PIN)' : 'Quem está abrindo? (vai pedir o PIN)';
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Fortaleza' });
+    $('snRec').value = today; $('snRec').max = today; $('snDue').value = edit?.due_on || '';
+    if (!edit) { const nx = await api('/store/services/next-number').catch(() => null); if (nx && !$('snDue').value) $('snDue').value = nx.due_on; $('snNum').placeholder = 'Vazio: o sistema numera (' + (nx?.number || '') + ')'; }
+    $('snSave').hidden = !!sellers.length; $('snWho').parentElement.hidden = !sellers.length;
+    $('snWho').innerHTML = sellers.map(x => '<button type="button" data-w="' + safe(x.id) + '">' + safe(firstN(x.name)) + '</button>').join('');
+    $('snWho').querySelectorAll('[data-w]').forEach(b => b.onclick = () => snSubmit(sellers.find(v => v.id === b.dataset.w)));
+    if (!$('snDlg').open) $('snDlg').showModal();
+    if (!edit) setTimeout(() => $('snCustQ').focus(), 30);
+  }
+  function snBody() {
+    const items = $('snItems').value.split('\n').map(x => x.replace(/^\s*\d+[.)-]\s*/, '').trim()).filter(Boolean);
+    if (items.length > 5) throw Error('No máximo 5 peças por OS. Abra outra OS para as demais.');
+    const b = { kind: snKind, number: $('snNum').value.trim(), description: $('snDesc').value.trim(), items, price_cents: toCents($('snPrice').value), due_on: $('snDue').value || '', note: $('snNote').value.trim() };
+    if (!b.description && !items.length) throw Error('Descreva a peça e o que vai ser feito.');
+    if (snEdit) return b;
+    if (snCust) b.customer_id = snCust.id;
+    else if (!$('snNewCust').hidden) { const f = cfRead('sn'); if (f.error) throw Error(f.error); b.new_customer = f.data; }
+    else throw Error('Escolha a cliente (busque pelo telefone ou nome) ou cadastre uma nova.');
+    b.received_on = $('snRec').value || ''; b.deposit_cents = toCents($('snDep').value);
+    if (b.deposit_cents) { if (!$('snDepM').value) throw Error('Escolha a forma do sinal.'); b.deposit_method = $('snDepM').value; }
+    if (b.price_cents && b.deposit_cents > b.price_cents) throw Error('O sinal é maior que o valor do serviço.');
+    return b;
+  }
+  function snSubmit(x) {
+    $('snMsg').className = 'msg err'; $('snMsg').textContent = '';
+    let body; try { body = snBody(); } catch (e) { $('snMsg').textContent = e.message; return; }
+    const send = a => snEdit ? api('/store/services/' + snEdit.id, 'PATCH', { ...body, ...a }) : api('/store/services', 'POST', { ...body, ...a });
+    const done = r => {
+      reloadServices();
+      if (snEdit) { $('snDlg').close(); openService(r.id, r); return; }
+      $('snForm').hidden = true; $('snDone').hidden = false;
+      const ph = String(r.customer_phone || '').replace(/\D/g, '');
+      $('snDone').innerHTML = '<div class="done" style="margin-top:14px"><strong>OS nº ' + safe(r.number) + ' aberta para ' + safe(r.customer_name) + '.</strong>'
+        + (r.drawer ? '<p class="sub" style="margin:6px 0 0">O sinal de ' + brl(r.deposit_cents) + ' em dinheiro entrou na gaveta.</p>' : '')
+        + (r.drawer_missing ? '<p class="msg err">O caixa está fechado: o sinal em dinheiro não entrou na gaveta. Abra o caixa e lance como suprimento.</p>' : '')
+        + '<p class="sub" style="margin:8px 0 0">Mande a OS para a cliente: é a prova de que ela deixou a peça.</p>'
+        + '<div class="svact"><button type="button" class="wa" id="snWa"' + (ph.length < 10 ? ' disabled title="Cliente sem WhatsApp"' : '') + '>Mandar a OS no WhatsApp da cliente</button><button type="button" id="snSee">Ver a OS</button><button type="button" id="snAnother">Abrir outra OS</button></div></div>';
+      $('snWa').onclick = () => { waOpen(r.customer_phone, r.whatsapp.open); $('snWa').textContent = 'Enviada ✓ (mandar de novo)'; };
+      $('snSee').onclick = () => { $('snDlg').close(); openService(r.id, r); };
+      $('snAnother').onclick = () => openNewService(null);
+    };
+    if (!x) { $('snSave').disabled = true; send({}).then(done).catch(e => { $('snMsg').textContent = e.message; }).finally(() => { $('snSave').disabled = false; }); return; }
+    let r; askPin(x, () => done(r), async pin => { r = await send({ seller_id: x.id, seller_pin: pin }); });
+  }
+  $('snSave').onclick = () => snSubmit(null);
+  $('svNew').onclick = () => openNewService(null);
+  $('wToSv').onclick = () => document.querySelector('[data-view="services"]').click();
+  const svBadge = () => api('/store/services?status=abertas').then(d => { $('svN').textContent = d.attention; $('svN').style.display = d.attention ? '' : 'none'; }).catch(() => {});
+
+  // Clique no nome da cliente em qualquer lista abre o histórico dela.
+  document.addEventListener('click', e => { const a = e.target.closest('[data-cust]'); if (!a) return; e.preventDefault(); e.stopPropagation(); openClient(a.dataset.cust); });
 
   // ---------- Navegação ----------
   document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
     document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x === b));
-    $('viewCash').hidden = b.dataset.view !== 'cash'; $('viewDay').hidden = b.dataset.view !== 'day'; $('viewSales').hidden = b.dataset.view !== 'sales'; $('viewWarranty').hidden = b.dataset.view !== 'warranty'; $('viewStock').hidden = b.dataset.view !== 'stock'; $('viewMsgs').hidden = b.dataset.view !== 'msgs'; $('viewClients').hidden = b.dataset.view !== 'clients'; $('viewTraining').hidden = b.dataset.view !== 'training';
+    $('viewCash').hidden = b.dataset.view !== 'cash'; $('viewDay').hidden = b.dataset.view !== 'day'; $('viewSales').hidden = b.dataset.view !== 'sales'; $('viewWarranty').hidden = b.dataset.view !== 'warranty'; $('viewStock').hidden = b.dataset.view !== 'stock'; $('viewMsgs').hidden = b.dataset.view !== 'msgs'; $('viewClients').hidden = b.dataset.view !== 'clients'; $('viewTraining').hidden = b.dataset.view !== 'training'; $('viewServices').hidden = b.dataset.view !== 'services';
     if (b.dataset.view === 'training') { if (!window.fpTr) window.fpTr = window.fpTraining?.({ box: $('trBox'), mode: 'kiosk', api }); else window.fpTr.reload(); }
     if (b.dataset.view === 'clients') { reloadClients(); setTimeout(() => $('clQ').focus(), 30); }
-    if (b.dataset.view === 'msgs') loadMsgs().catch(e => { $('mgSub').textContent = e.message; });
+    if (b.dataset.view === 'msgs') loadMsgs().catch(e => { $('mgSub').textContent = e.message; }); else { msgAuth = null; mgSent.clear(); clearTimeout(msgIdle); }
+    if (b.dataset.view === 'services') { reloadServices(); }
     if (b.dataset.view === 'stock') openStock().catch(e => { $('stSub').textContent = e.message; });
     if (b.dataset.view === 'warranty') setTimeout(() => $('wCode').focus(), 30);
     if (b.dataset.view === 'day') drawDayPick(); else clearTimeout(dayTimer);
@@ -1502,7 +1772,7 @@
       }
       draw(); await loadCash(); refreshWho(); refreshStockWho();
       if (unit.depot) document.querySelector('[data-view="stock"]').click();
-      msgBadge(); setInterval(msgBadge, 10 * 60000);
+      msgBadge(); setInterval(msgBadge, 10 * 60000); svBadge(); setInterval(svBadge, 10 * 60000);
     } catch (e) { $('cashSub').textContent = e.message; }
   })();
   setInterval(() => { if (!$('viewCash').hidden && !items.length) loadCash().catch(() => {}); }, 120000);

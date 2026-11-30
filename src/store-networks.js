@@ -1,5 +1,6 @@
 import { tierFor } from './commission-tiers.js';
 import { openClaims } from './warranty.js';
+import { servicesAttention } from './jewelry-services.js';
 // Rede de lojas: várias unidades (tenants) sob uma marca, com um painel geral para o dono da rede.
 // - Central (master): cria a rede, liga e desliga unidades, define CNPJ e rótulo de cada unidade e cria o login do dono da rede.
 // - Dono da rede (role 'network'): vê as unidades e o faturamento por unidade. Não opera caixa nem vê dados de clientes.
@@ -366,7 +367,7 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
       ORDER BY s.backdated_at DESC LIMIT 300`, [req.user.network_id, from, to, STORE_TZ, scope(req)]);
     // Trocas e devoluções (com o crédito gerado e as peças que voltaram) no período: para a supervisão acompanhar.
     const exchanges = await q(`
-      SELECT coalesce(t.unit_label, t.name) unit, w.kind, x.sale_number, w.credit_cents, split_part(coalesce(cu.name, ''), ' ', 1) customer,
+      SELECT coalesce(t.unit_label, t.name) unit, w.kind, x.sale_number, w.credit_cents, split_part(coalesce(cu.name, ''), ' ', 1) customer, x.customer_id,
              coalesce(au.name, ou.name) by_name, coalesce(w.note, '') note,
              to_char(coalesce(w.credited_at, w.opened_at) AT TIME ZONE $4, 'DD/MM HH24:MI') at,
              (SELECT coalesce(sum(r.quantity), 0) FROM warranty_returns r WHERE r.claim_id = w.id)::int pieces
@@ -402,6 +403,7 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
       ORDER BY s.created_at LIMIT 200`, [req.user.network_id, scope(req), STORE_TZ]);
     const alerts = {
       warranty_open: await openClaims(q, req.user.network_id, scope(req)),
+      services: await servicesAttention(q, req.user.network_id, scope(req)),
       econf_pending: econf.rows,
       duplicates: dup.rows.map(d => ({ unit: d.unit, total_cents: d.total_cents, payment_method: d.payment_method, at: d.at, seconds: d.seconds })),
       canceled: canceled.rows.map(c => ({ unit: c.unit, sale_number: c.sale_number, seller: c.seller || '', total_cents: c.total_cents, reason: c.reason, canceled_by: c.canceled_by || '', at: c.at })),

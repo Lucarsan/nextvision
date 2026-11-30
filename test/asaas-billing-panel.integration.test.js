@@ -64,12 +64,15 @@ test('central cobra pelo Asaas e o dono vê o aviso e o link', {
     const quiet = await fetch(base + '/api/billing/notice', { headers: { Authorization: 'Bearer ' + ownerToken } });
     assert.equal((await quiet.json()).notice, null);
 
-    // Vencida há 1 dia (carência 5): aviso administrativo, sem valores nem link, para todos os logins.
+    // Vencida há 1 dia: ainda sem aviso (tempo de baixa do boleto/Pix).
     await db.query("UPDATE billing_charges SET due_date=$1,status='OVERDUE' WHERE value_cents=83334", [iso(-1)]);
+    assert.equal((await (await fetch(base + '/api/billing/notice', { headers: { Authorization: 'Bearer ' + ownerToken } })).json()).notice, null);
+    // Vencida há 2 dias (carência 5): aviso administrativo, sem valores nem link, para todos os logins.
+    await db.query("UPDATE billing_charges SET due_date=$1 WHERE value_cents=83334", [iso(-2)]);
     const op = await f.addOperator(tenant);
     for (const t of [ownerToken, op.token]) {
       const r = await (await fetch(base + '/api/billing/notice', { headers: { Authorization: 'Bearer ' + t } })).json();
-      assert.deepEqual(r.notice, { suspend_on: iso(5), scope: 'store' });
+      assert.deepEqual(r.notice, { suspend_on: iso(4), scope: 'store' });
       assert.doesNotMatch(JSON.stringify(r), /asaas|value|833/);
     }
     const store = await browser.newContext({ viewport: { width: 1300, height: 900 } });
@@ -77,7 +80,7 @@ test('central cobra pelo Asaas e o dono vê o aviso e o link', {
     const sp = await store.newPage(); sp.on('pageerror', e => errors.push(e.message));
     await sp.goto(base + '/loja.html');
     await sp.waitForSelector('dialog.fp-bn-pop[open]');
-    const when = iso(5).split('-').reverse().slice(0, 2).join('/');
+    const when = iso(4).split('-').reverse().slice(0, 2).join('/');
     assert.match(await sp.textContent('.fp-bn-bar'), new RegExp('indisponível a partir de ' + when));
     assert.match(await sp.textContent('dialog.fp-bn-pop'), /pendência administrativa da loja/);
     assert.doesNotMatch(await sp.textContent('body'), /R\$ ?833|asaas\.com/);

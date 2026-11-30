@@ -130,7 +130,7 @@ test('quiosque: senha da unidade abre o caixa, vendedora confirma com PIN e dono
     const today = await api('/store/kiosk/cash-today', { token: kt });
     assert.equal(today.sales.length, 5); assert.equal(JSON.stringify(today).includes('cost'), false);
     assert.equal(today.sales.find(x => x.id === off.sale.id).offline_payment, true);
-    assert.equal((await request('/store/cash/movements', { method: 'POST', token: kt, body: { kind: 'withdrawal', amount_cents: 1000, seller_id: ana.id, seller_pin: '0000' } })).status, 401);
+    assert.equal((await request('/store/cash/movements', { method: 'POST', token: kt, body: { kind: 'withdrawal', amount_cents: 1000, note: 'Banco', seller_id: ana.id, seller_pin: '0000' } })).status, 401);
     const sg = await api('/store/cash/movements', { method: 'POST', token: kt, body: { kind: 'withdrawal', amount_cents: 1000, note: 'Banco', seller_id: ana.id, seller_pin: '1234' } }, 201);
     assert.equal(sg.note, 'Banco · por Ana Paula');
     assert.equal((await request('/store/cash/close', { method: 'POST', token: kt, body: { counted_cash_cents: 0 } })).status, 401);

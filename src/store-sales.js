@@ -248,17 +248,20 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       seller_id: uuid.optional(), seller_pin: z.string().regex(/^\d{4}$/).optional()
     }).strict(), req, res); if (!v) return;
     if (v.kind !== 'expense' && v.method !== 'cash') return bad(res, 400, 'Sangria e suprimento são sempre em dinheiro');
-    // Quiosque: sangria e saídas registradas com o PIN de quem fez.
+    // Quiosque: sangria e saídas registradas com o PIN de quem fez. Sangria sempre com o motivo.
+    let performedBy = req.user.id;
     if (req.user.kiosk) {
+      if (v.kind === 'withdrawal' && v.note.length < 3) return bad(res, 400, 'Informe o motivo da sangria');
       const who = v.seller_id ? (await q("SELECT id,name FROM users WHERE id=$1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active",[v.seller_id, tid(req)])).rows[0] : null;
       if (!who || !(await pinOk({ query: q }, bcrypt, who.id, v.seller_pin))) return bad(res, 401, 'PIN incorreto');
       v.note = ((v.note ? v.note + ' · ' : '') + 'por ' + who.name).slice(0, 200);
+      performedBy = who.id;
     }
     delete v.seller_id; delete v.seller_pin;
     if (v.kind === 'expense' && !v.note && !v.category) return bad(res, 400, 'Informe a categoria ou a descrição da saída');
-    const r = await q(`INSERT INTO cash_movements(tenant_id,session_id,kind,method,category,amount_cents,note,created_by)
-      SELECT $1,s.id,$2,$3,$4,$5,$6,$7 FROM cash_sessions s WHERE s.tenant_id=$1 AND s.status='open' RETURNING *`,
-      [tid(req), v.kind, v.method, v.category, v.amount_cents, v.note, req.user.id]);
+    const r = await q(`INSERT INTO cash_movements(tenant_id,session_id,kind,method,category,amount_cents,note,created_by,performed_by)
+      SELECT $1,s.id,$2,$3,$4,$5,$6,$7,$8 FROM cash_sessions s WHERE s.tenant_id=$1 AND s.status='open' RETURNING *`,
+      [tid(req), v.kind, v.method, v.category, v.amount_cents, v.note, req.user.id, performedBy]);
     if (!r.rowCount) return bad(res, 409, 'Abra o caixa primeiro');
     await audit(req, v.kind, 'cash_movement', r.rows[0].id); res.status(201).json(r.rows[0]);
   }));
@@ -303,7 +306,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     const offMap = new Map(off.map(o => [o.id, o]));
     const fis = await salesFiscal(q, sales.map(x => x.id));
     res.set('Cache-Control', 'no-store').json({ session: s, now: new Date().toISOString(), sales: sales.map(x => ({ ...x, offline_payment: offMap.has(x.id), offline_auth: offMap.get(x.id)?.offline_auth || null, nfce: fis.get(x.id) || null })),
-      movements: d.movements.map(m => ({ id: m.id, kind: m.kind, amount_cents: m.amount_cents, note: m.note, created_at: m.created_at, canceled_at: m.canceled_at })),
+      movements: d.movements.map(m => ({ id: m.id, kind: m.kind, amount_cents: m.amount_cents, note: m.note, category: m.category, created_at: m.created_at, canceled_at: m.canceled_at })),
       expected_cash_cents: d.summary.expected_cash_cents });
   }));
 

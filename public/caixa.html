@@ -91,6 +91,13 @@
   .rvpay{background:#f6f3ec;border:1px solid #e8dfcc;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}.rvpay b{font-size:16px}
   .rvsub{font-size:13px;color:var(--muted);margin:4px 0}.rvwarn{background:#fff6df;border:1px solid #f0d58a;color:#7a5a00;border-radius:8px;padding:8px 10px;font-size:12.5px;margin:8px 0}
   .rvbtns{display:flex;gap:8px;margin-top:12px}.rvbtns .go{margin:0}.rvbtns .back{flex:0 0 auto;padding:14px 16px;border:1px solid var(--line,#dcd8cd);border-radius:10px;background:#fff;font-weight:600;cursor:pointer;font-size:14px}
+  /* Sangria na tela Caixa */
+  #sgWho button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:7px 12px;font-weight:600;cursor:pointer}#sgWho button:hover{border-color:var(--ink)}
+  .sghead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}.sghead .sub{margin:0}
+  .sgform{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.sgform .money{flex:0 0 160px}.sgform #sgNote{flex:1;min-width:200px}
+  .sgdone{margin-top:10px;background:var(--green-bg);border-radius:10px;padding:10px 12px;font-size:13px}.sgdone strong{color:var(--green)}
+  .sgdone button,.sgt button{border:1px solid #cfcbc0;background:#fff;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;color:var(--ink);margin:6px 6px 0 0}
+  .sgt td{padding:8px 6px;font-size:13px;vertical-align:top}.sgt td.a{white-space:nowrap;text-align:right}.sgt td.a button{margin:0 0 0 6px}.sgt .sub{margin:0}
   /* Desconto lojista (CNPJ consultado na Receita) */
   .wsbtn{width:100%;margin-top:12px;padding:10px 12px;border:1.5px dashed #cbbf9f;border-radius:10px;background:#fffdf7;color:var(--ink);font-weight:600;font-size:13px;cursor:pointer;text-align:left}
   .wsbtn:hover{border-color:var(--gold);background:var(--gold-soft)}
@@ -204,12 +211,26 @@
         <p class="msg err" id="openMsg"></p>
       </div>
       <div class="grid" id="cashBox" hidden>
+        <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
         <div class="card">
           <div class="scan"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6v12M7 6v12M10 6v12M14 6v12M17 6v12M20 6v12"/></svg><input id="scan" placeholder="Bipe a etiqueta ou digite o código da peça" autocomplete="off"><small id="scanHint">Enter para adicionar</small></div>
           <div class="results" id="results" hidden></div>
           <table><thead><tr><th>Código</th><th>Peça</th><th>Qtd</th><th class="n">Valor</th><th></th></tr></thead><tbody id="items"></tbody></table>
           <div class="sum"><span id="itemsInfo">Nenhuma peça na venda</span><span>Subtotal <strong id="subtotal">R$ 0,00</strong></span></div>
           <p class="msg err" id="scanMsg"></p>
+        </div>
+        <!-- Sangria: valor, motivo (obrigatório) e quem fez (PIN). Cada lançamento tem comprovante para imprimir e mandar no WhatsApp. -->
+        <div class="card" id="sgCard">
+          <div class="sghead"><p class="label" style="margin:0">Sangria (retirada de dinheiro)</p><span class="sub" id="sgExp"></span></div>
+          <div class="sgform"><span class="money"><span>R$</span><input id="sgVal" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-label="Valor da sangria"></span>
+            <input class="field" id="sgNote" maxlength="120" placeholder="Motivo da sangria (obrigatório)" autocomplete="off"></div>
+          <div class="discq" id="sgQuick" style="margin-top:8px"><button type="button">Meta do dia</button><button type="button">Depósito no banco</button><button type="button">Excesso de dinheiro na gaveta</button><button type="button">Pagamento autorizado pela gestão</button></div>
+          <p class="sub" style="margin:12px 0 0">Quem está fazendo a sangria? (vai pedir o PIN)</p>
+          <div class="people" id="sgWho" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div><p class="msg" id="sgMsg"></p>
+          <div class="sgdone" id="sgDone" hidden></div>
+          <p class="label" style="margin:16px 0 0">Sangrias e lançamentos deste caixa</p>
+          <table class="sgt"><tbody id="tMoves"></tbody></table>
+        </div>
         </div>
         <div style="display:flex;flex-direction:column;gap:16px">
           <div class="card">
@@ -366,10 +387,10 @@
         <p class="sub" style="margin:10px 0 4px">Quem contou? (aplica a contagem)</p><div class="people" id="ctWho" style="display:flex;gap:6px;flex-wrap:wrap"></div><p class="msg" id="ctMsg"></p></div>
     </section>
 
-    <!-- ===== Vendas do dia, sangria e fechamento (proposta p. 7) ===== -->
+    <!-- ===== Vendas do dia (sangria e fechamento ficam na tela Caixa) ===== -->
     <section id="viewSales" hidden>
       <div class="top"><div><h1>Vendas e caixa</h1><p class="sub" id="salesSub">Vendas do caixa aberto</p></div></div>
-      <div class="grid">
+      <div>
         <div class="card"><p class="label">Vendas de hoje</p><table><thead><tr><th>Nº</th><th>Hora</th><th>Vendedora</th><th>Cliente</th><th class="n">Valor</th><th>Forma</th><th></th></tr></thead><tbody id="tSales"></tbody></table>
           <div id="backCard" hidden style="margin-top:18px;border-top:1px solid #eee;padding-top:14px"><p class="label">Vendas de outro dia (boletas lançadas depois)</p>
             <table><thead><tr><th>Nº</th><th>Dia da venda</th><th>Vendedora</th><th>Cliente</th><th class="n">Valor</th><th>Forma</th><th></th></tr></thead><tbody id="tBack"></tbody></table></div>
@@ -377,16 +398,6 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><p class="label" style="margin:0">Cobranças no pinpad Stone (hoje)</p><button type="button" class="cancelbtn" id="tefInit" style="color:var(--ink);border-color:#ddd">Inicializar pinpad</button></div>
             <p class="msg" id="tefInitMsg"></p>
             <table><thead><tr><th>Hora</th><th class="n">Valor</th><th>Forma</th><th>Situação</th><th></th></tr></thead><tbody id="tTef"></tbody></table></div></div>
-        <div style="display:flex;flex-direction:column;gap:16px">
-          <div class="card"><p class="label">Sangria (retirada de dinheiro)</p>
-            <input class="field" id="sgVal" inputmode="decimal" placeholder="Valor (R$)"><input class="field" id="sgNote" maxlength="120" placeholder="Motivo (ex.: depósito no banco)" style="margin-top:6px">
-            <div class="people" id="sgWho" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"></div><p class="msg" id="sgMsg"></p>
-            <table><tbody id="tMoves"></tbody></table></div>
-          <div class="card"><p class="label">Fechar o caixa</p>
-            <p class="sub" style="margin:0 0 8px">Dinheiro esperado na gaveta: <strong id="expCash">—</strong></p>
-            <input class="field" id="clCash" inputmode="decimal" placeholder="Dinheiro contado na gaveta (R$)">
-            <div class="people" id="clWho" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"></div><p class="msg" id="clMsg"></p></div>
-        </div>
       </div>
     </section>
   </main>
@@ -883,7 +894,7 @@
         }).catch(() => {});
       }
       if (r.sale.nfce) { $('doneBox').insertAdjacentHTML('beforeend', '<div class="nfline" id="nfLine">Cupom fiscal (NFC-e): emitindo…</div>'); watchNfce(r.sale.id); }
-      $('printRc').onclick = () => printSale(r.sale.id); $('newSale').onclick = resetSale; if (soldTx) $('tefRcBtn').onclick = () => showTefReceipt(soldTx.id);
+      loadMoves(); $('printRc').onclick = () => printSale(r.sale.id); $('newSale').onclick = resetSale; if (soldTx) $('tefRcBtn').onclick = () => showTefReceipt(soldTx.id);
       items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; $('tefBox').hidden = true;
       draw(); $('finish').disabled = true;
     } catch (e) {
@@ -937,7 +948,7 @@
     $('closedBox').hidden = open; $('cashBox').hidden = !open; $('topClose').hidden = !open;
     const when = open ? new Date(c.session.opened_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Fortaleza' }).replace(':', 'h') : '';
     $('cashSub').textContent = (cfg.name || '') + (open ? ' · caixa aberto às ' + when : ' · caixa fechado');
-    if (open) setTimeout(() => $('scan').focus(), 50); else setTimeout(() => $('openCash').focus(), 50);
+    if (open) { setTimeout(() => $('scan').focus(), 50); loadMoves(); } else setTimeout(() => $('openCash').focus(), 50);
   }
   // Fechar o caixa pelo botão do topo: conta o dinheiro, escolhe quem fecha e confirma com o PIN dessa pessoa.
   $('topClose').onclick = async () => {
@@ -1053,7 +1064,7 @@
   async function loadSales() {
     loadBack();
     const d = await api('/store/kiosk/cash-today');
-    if (!d.session) { $('salesSub').textContent = 'O caixa está fechado.'; $('tSales').innerHTML = ''; $('tMoves').innerHTML = ''; $('expCash').textContent = '—'; return; }
+    if (!d.session) { $('salesSub').textContent = 'O caixa está fechado.'; $('tSales').innerHTML = ''; return; }
     $('salesSub').textContent = 'Caixa aberto às ' + hhmm(d.session.opened_at).replace(':', 'h') + ' · ' + d.sales.filter(x => !x.canceled_at).length + ' vendas';
     $('tSales').innerHTML = d.sales.map(x => '<tr' + (x.canceled_at ? ' class="canceled"' : '') + '><td>' + x.sale_number + '</td><td>' + hhmm(x.created_at) + '</td><td>' + safe((x.seller_name || '').split(' ')[0]) + '</td><td>' + safe(x.customer_name || '—') + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + safe(METHOD[x.payment_method] || x.payment_method) + (x.offline_payment ? ' · avulsa' : '') + '</td><td>'
       + '<button type="button" class="linkbtn" data-pr="' + safe(x.id) + '" style="margin-right:8px">Imprimir</button>' + (x.nfce?.status === 'authorized' || x.nfce?.status === 'canceled' ? '<button type="button" class="linkbtn" data-nf="' + safe(x.id) + '" style="margin-right:8px">Cupom fiscal</button>' : '')
@@ -1062,9 +1073,55 @@
     $('tSales').querySelectorAll('[data-cx]').forEach(b => b.onclick = () => cancelSale(d.sales.find(x => x.id === b.dataset.cx)));
     $('tSales').querySelectorAll('[data-pr]').forEach(b => b.onclick = () => printSale(b.dataset.pr));
     $('tSales').querySelectorAll('[data-nf]').forEach(b => b.onclick = () => printNfce(b.dataset.nf));
-    $('tMoves').innerHTML = d.movements.filter(m => !m.canceled_at).map(m => '<tr><td>' + hhmm(m.created_at) + '</td><td>' + (m.kind === 'withdrawal' ? 'Sangria' : m.kind === 'deposit' ? 'Suprimento' : 'Saída') + (m.note ? ' · ' + safe(m.note) : '') + '</td><td class="n">' + brl(m.amount_cents) + '</td></tr>').join('');
-    $('expCash').textContent = brl(d.expected_cash_cents);
   }
+  // ---------- Sangria na tela Caixa: lista do caixa aberto com comprovante (imprimir e WhatsApp) ----------
+  const MOVE = { withdrawal: 'Sangria', deposit: 'Suprimento', expense: 'Saída' };
+  async function loadMoves() {
+    let d; try { d = await api('/store/kiosk/cash-today'); } catch { return; }
+    if (!d.session) { $('tMoves').innerHTML = ''; $('sgExp').textContent = ''; return; }
+    $('sgExp').textContent = 'Dinheiro esperado na gaveta: ' + brl(d.expected_cash_cents);
+    const ms = d.movements.filter(m => !m.canceled_at);
+    $('tMoves').innerHTML = ms.map(m => '<tr><td style="width:52px">' + hhmm(m.created_at) + '</td><td><b>' + (MOVE[m.kind] || 'Lançamento') + '</b>' + (m.category ? ' · ' + safe(m.category) : '') + (m.note ? '<br><span class="sub">' + safe(m.note) + '</span>' : '') + '</td><td class="n">' + brl(m.amount_cents) + '</td>'
+      + '<td class="a"><button type="button" data-mp="' + safe(m.id) + '">Imprimir</button><button type="button" data-mw="' + safe(m.id) + '">WhatsApp</button></td></tr>').join('') || '<tr><td class="sub">Nenhuma sangria neste caixa.</td></tr>';
+    $('tMoves').querySelectorAll('[data-mp]').forEach(b => b.onclick = () => printMove(b.dataset.mp));
+    $('tMoves').querySelectorAll('[data-mw]').forEach(b => b.onclick = () => waMove(b.dataset.mw));
+  }
+  $('sgQuick').querySelectorAll('button').forEach(b => b.onclick = () => { $('sgNote').value = b.textContent; $('sgNote').focus(); });
+  const cnpjFmt = c => String(c || '').replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+  // Comprovante na bobina de 80 mm: loja, unidade, número, data, valor, motivo, quem fez e linhas de assinatura.
+  async function printMove(id) {
+    let d; try { d = await api('/store/cash/movements/' + id + '/print'); } catch (e) { alert(e.message); return; }
+    const row = (l, r, b) => '<tr' + (b ? ' class="b"' : '') + '><td>' + l + '</td><td class="r">' + r + '</td></tr>';
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>' + safe(d.title) + ' ' + d.number + '</title><style>'
+      + '@page{size:80mm auto;margin:3mm}body{font:12px/1.4 Arial,sans-serif;width:72mm;margin:0;color:#000}h1{font-size:15px;margin:0;text-align:center;letter-spacing:2px}'
+      + '.c{text-align:center}.s{font-size:10.5px}hr{border:0;border-top:1px dashed #000;margin:6px 0}table{width:100%;border-collapse:collapse}td{vertical-align:top;padding:1px 0}.r{text-align:right}.b td{font-weight:700;font-size:15px;padding:4px 0}'
+      + '.nf{border:1px solid #000;padding:3px;text-align:center;font-weight:700;margin:6px 0}.sig{margin-top:26px;border-top:1px solid #000;padding-top:2px;text-align:center;font-size:10.5px}</style></head><body>'
+      + '<h1>' + safe(String(d.store || '').toUpperCase()) + '</h1><div class="c s">' + safe(d.unit) + (d.legal_name ? '<br>' + safe(d.legal_name) : '') + (d.cnpj ? '<br>CNPJ ' + safe(cnpjFmt(d.cnpj)) : '') + (d.address ? '<br>' + safe(d.address) : '') + '</div>'
+      + '<div class="nf">COMPROVANTE DE ' + safe(d.title.toUpperCase()) + ' Nº ' + d.number + '<br>NÃO É DOCUMENTO FISCAL</div>'
+      + (d.canceled ? '<div class="nf">*** LANÇAMENTO CANCELADO ***' + (d.cancel_reason ? '<br>' + safe(d.cancel_reason) : '') + '</div>' : '')
+      + '<table>' + row('Data e hora', safe(d.made_at)) + row('Unidade', safe(d.unit)) + row('Caixa aberto em', safe(d.session_opened_at)) + (d.category ? row('Categoria', safe(d.category)) : '') + '</table><hr>'
+      + '<table>' + row('VALOR', brl(d.amount_cents), true) + '</table>'
+      + '<div><b>Motivo:</b> ' + safe(d.reason || '—') + '</div><div><b>Feita por:</b> ' + safe(d.performed_by || '—') + '</div>'
+      + '<div class="sig">Assinatura de quem retirou</div><div class="sig">Conferido por (supervisão)</div>'
+      + '<div class="c s" style="margin-top:8px">Impresso em ' + new Date().toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' }).slice(0, 17) + '</div></body></html>';
+    const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
+    window.FPLastMoveReceipt = html;
+    f.onload = () => { try { f.contentWindow.focus(); f.contentWindow.print(); } finally { setTimeout(() => f.remove(), 60000); } };
+    f.srcdoc = html;
+  }
+  // WhatsApp: abre o WhatsApp do quiosque com o comprovante em texto; a vendedora escolhe o contato (supervisão).
+  function moveText(d) {
+    return '*Comprovante de ' + d.title.toLowerCase() + ' nº ' + d.number + '*' + (d.canceled ? ' (CANCELADO)' : '') + '\n' + (d.store || '') + ' · ' + d.unit
+      + '\nData: ' + d.made_at + '\nValor: *' + brl(d.amount_cents) + '*' + (d.category ? '\nCategoria: ' + d.category : '') + '\nMotivo: ' + (d.reason || '—') + '\nFeita por: ' + (d.performed_by || '—');
+  }
+  async function waMove(id) {
+    const w = window.open('', '_blank');
+    let d; try { d = await api('/store/cash/movements/' + id + '/print'); } catch (e) { if (w) w.close(); alert(e.message); return; }
+    const url = 'https://wa.me/?text=' + encodeURIComponent(moveText(d));
+    window.FPLastMoveWa = url;
+    if (w) w.location.href = url; else location.href = url;
+  }
+
   // ---------- Comprovante de venda impresso (não fiscal), em bobina de 80 mm ----------
   const PAYNAME = { credit: 'Crédito', debit: 'Débito', pix: 'Pix', cash: 'Dinheiro', other: 'Outro', mixed: 'Dividido' };
   async function printSale(id) {
@@ -1176,18 +1233,17 @@
   }
   function refreshWho() {
   whoButtons('sgWho', s => {
-    const v = toCents($('sgVal').value); $('sgMsg').className = 'msg err';
-    if (v < 1) { $('sgMsg').textContent = 'Informe o valor da sangria.'; return; }
-    askPin(s, () => { $('sgMsg').className = 'msg ok'; $('sgMsg').textContent = 'Sangria de ' + brl(v) + ' registrada.'; $('sgVal').value = ''; $('sgNote').value = ''; loadSales(); },
-      pin => api('/store/cash/movements', 'POST', { kind: 'withdrawal', amount_cents: v, note: $('sgNote').value.trim(), seller_id: s.id, seller_pin: pin }));
-  });
-  whoButtons('clWho', s => {
-    $('clMsg').className = 'msg err';
-    if ($('clCash').value.trim() === '') { $('clMsg').textContent = 'Informe o dinheiro contado na gaveta.'; return; }
-    if (!confirm('Fechar o caixa agora? Depois disso, novas vendas só com o caixa aberto de novo.')) return;
-    let r;
-    askPin(s, () => { $('clMsg').className = 'msg ok'; $('clMsg').textContent = 'Caixa fechado. Diferença: ' + brl(r.difference_cents) + (r.difference_cents ? ' (o supervisor confere no painel)' : ''); $('clCash').value = ''; loadSales(); loadCash(); },
-      async pin => { r = await api('/store/cash/close', 'POST', { counted_cash_cents: toCents($('clCash').value), seller_id: s.id, seller_pin: pin }); });
+    const v = toCents($('sgVal').value), note = $('sgNote').value.trim(); $('sgMsg').className = 'msg err'; $('sgDone').hidden = true;
+    if (v < 1) { $('sgMsg').textContent = 'Informe o valor da sangria.'; $('sgVal').focus(); return; }
+    if (note.length < 3) { $('sgMsg').textContent = 'Informe o motivo da sangria.'; $('sgNote').focus(); return; }
+    let mv;
+    askPin(s, () => {
+      $('sgMsg').textContent = ''; $('sgVal').value = ''; $('sgNote').value = '';
+      $('sgDone').hidden = false;
+      $('sgDone').innerHTML = '<strong>Sangria de ' + brl(v) + ' registrada</strong> · feita por ' + safe(s.name.split(' ')[0]) + '<br><button type="button" id="sgPr">Imprimir comprovante</button><button type="button" id="sgWa">Enviar pelo WhatsApp</button>';
+      $('sgPr').onclick = () => printMove(mv.id); $('sgWa').onclick = () => waMove(mv.id);
+      loadMoves();
+    }, async pin => { mv = await api('/store/cash/movements', 'POST', { kind: 'withdrawal', amount_cents: v, note, seller_id: s.id, seller_pin: pin }); });
   });
   }
 
@@ -1552,6 +1608,7 @@
     if (b.dataset.view === 'stock') openStock().catch(e => { $('stSub').textContent = e.message; });
     if (b.dataset.view === 'warranty') setTimeout(() => $('wCode').focus(), 30);
     if (b.dataset.view === 'day') drawDayPick(); else clearTimeout(dayTimer);
+    if (b.dataset.view === 'cash') loadMoves();
     if (b.dataset.view === 'sales') { loadSales().catch(e => { $('salesSub').textContent = e.message; }); loadTefToday(); }
     if (b.dataset.view === 'cash') setTimeout(() => $('scan').focus(), 30);
   });

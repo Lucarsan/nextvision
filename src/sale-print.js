@@ -29,4 +29,34 @@ export function registerSalePrint(app, { q, auth, roles, route, bad, uuid }) {
       cashback_used_cents: Number(s.cashback_used_cents || 0), cashback_earned_cents: Number(s.cashback_earned_cents || 0), total_cents: s.total_cents,
       payment_method: s.payment_method, payments: s.payments, installments: s.installments || 1, receipt_code: s.receipt_code, url, qr, warranties });
   }));
+
+  // Comprovante de sangria / suprimento / saída do caixa: para imprimir na bobina e mandar pelo WhatsApp.
+  // Número = ordem do lançamento daquele tipo no caixa (sangria nº 1, nº 2...). Quem fez: o PIN gravado
+  // (performed_by); lançamentos antigos guardavam só no texto ("motivo · por Fulana").
+  app.get('/api/store/cash/movements/:id/print', ...staff, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Lançamento inválido');
+    const r = await q(`SELECT m.id, m.kind, m.method, m.category, m.amount_cents, m.note, m.canceled_at, m.cancel_reason,
+        to_char(m.created_at AT TIME ZONE $3, 'DD/MM/YYYY HH24:MI') made_at, to_char(s.opened_at AT TIME ZONE $3, 'DD/MM/YYYY HH24:MI') session_opened_at,
+        (SELECT count(*) FROM cash_movements x WHERE x.session_id = m.session_id AND x.kind = m.kind AND (x.created_at, x.id) <= (m.created_at, m.id))::int number,
+        pb.name performed_by_name, cb.name created_by_name, cu.name canceled_by_name,
+        coalesce(t.unit_label, t.name) unit, t.name store_name, t.legal_name, t.cnpj, t.fiscal_address, n.name network_name
+      FROM cash_movements m JOIN cash_sessions s ON s.id = m.session_id JOIN tenants t ON t.id = m.tenant_id LEFT JOIN store_networks n ON n.id = t.network_id
+        LEFT JOIN users pb ON pb.id = m.performed_by LEFT JOIN users cb ON cb.id = m.created_by LEFT JOIN users cu ON cu.id = m.canceled_by
+      WHERE m.id = $1 AND m.tenant_id = $2`, [req.params.id, req.user.tenant_id, tz]);
+    const m = r.rows[0]; if (!m) return bad(res, 404, 'Lançamento não encontrado');
+    const note = String(m.note || '');
+    const tail = note.match(/^(?:(.*?)\s*·\s*)?por ([^·]+)$/);
+    // Unidade (quiosque) grava "motivo · por <nome>": separa motivo e quem fez.
+    const useTail = tail && (!m.performed_by_name || tail[2].trim() === m.performed_by_name);
+    const by = useTail ? tail[2].trim() : (m.performed_by_name || m.created_by_name);
+    const reason = useTail ? (tail[1] || '').trim() : note.trim();
+    const a = m.fiscal_address || {};
+    res.set('Cache-Control', 'no-store').json({
+      store: m.network_name || m.store_name, unit: m.unit, legal_name: m.legal_name || null, cnpj: m.cnpj || null,
+      address: a.street ? [a.street + (a.number ? ', ' + a.number : ''), a.district, a.city].filter(Boolean).join(' - ') : null,
+      kind: m.kind, title: { withdrawal: 'Sangria', deposit: 'Suprimento', expense: 'Saída do caixa' }[m.kind], number: m.number,
+      amount_cents: m.amount_cents, method: m.method, category: m.category || null, reason: reason || null, performed_by: by || null,
+      made_at: m.made_at, session_opened_at: m.session_opened_at,
+      canceled: !!m.canceled_at, cancel_reason: m.cancel_reason || null, canceled_by: m.canceled_by_name || null });
+  }));
 }

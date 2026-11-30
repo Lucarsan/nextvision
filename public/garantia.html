@@ -24,6 +24,7 @@
   .units{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.units span{background:var(--gold-soft);color:#7a5a12;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600}
   .btn{display:block;text-align:center;margin-top:12px;padding:12px;border-radius:10px;background:var(--ink);color:#fff;text-decoration:none;font-weight:600}
   .bad{background:var(--red-bg);color:var(--red);border-radius:10px;padding:10px 12px;font-weight:600;margin-top:10px}
+  .rc{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--gold-soft)}.rc span{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#7a5a12}.rc b{font:700 20px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.12em;color:var(--ink)}
   .foot{text-align:center;color:var(--muted);font-size:12px;margin-top:18px}
 </style>
 </head>
@@ -31,7 +32,7 @@
 <div class="wrap">
   <div class="brand"><b id="bName">AUDACE</b><i id="bSub">JOIAS</i></div>
   <div id="box"><div class="card"><p class="sub">Carregando…</p></div></div>
-  <p class="foot">Apresente este comprovante em qualquer unidade para usar a garantia.</p>
+  <p class="foot">Apresente este comprovante ou o código da compra em qualquer unidade para usar a garantia.</p>
 </div>
 <script>
 (async () => {
@@ -53,6 +54,7 @@
     : d.payment_method ? (PN[d.payment_method] || d.payment_method) + (d.payment_method === 'credit' ? (d.installments > 1 ? ' ' + d.installments + 'x de ' + brl(Math.floor(d.total_cents / d.installments)) : ' à vista') : '') : '';
   $('box').innerHTML = '<div class="card"><h1>' + (d.customer_first_name ? 'Olá, ' + safe(d.customer_first_name) + '!' : 'Comprovante da compra') + '</h1>'
     + '<p class="sub">Compra nº ' + d.sale_number + ' · ' + safe(d.unit) + ' · ' + safe(d.sold_at) + '</p>'
+    + (d.code ? '<div class="rc"><span>Código da compra</span><b>' + safe(d.code) + '</b></div>' : '')
     + (d.canceled ? '<div class="bad">Esta compra foi cancelada.</div>' : '')
     + '<table>' + d.items.map(i => '<tr><td>' + safe(i.name) + (i.code ? ' <span class="code">' + safe(i.code) + '</span>' : '') + (i.quantity > 1 ? ' × ' + i.quantity : '') + '</td><td class="n">' + brl(i.unit_price_cents != null ? i.unit_price_cents * i.quantity : i.total_cents) + '</td></tr>').join('') + '</table>'
     + (d.discount_cents ? '<div class="line"><span>Desconto' + (sub ? ' (' + Math.round(d.discount_cents * 100 / sub) + '%)' : '') + '</span><span>− ' + brl(d.discount_cents) + '</span></div>' : '')

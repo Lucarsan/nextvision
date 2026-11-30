@@ -29,13 +29,14 @@ test('serviços: OS da joalheria do quiosque ao painel da rede', { skip }, async
     // PIN errado não abre.
     assert.equal((await request('/store/services', { method: 'POST', body: { kind: 'banho', new_customer: { name: 'Joyce Alexandre', phone: '85985029260' }, description: 'Aliança aço', seller_id: biaId, seller_pin: '0000' } })).status, 401);
     const os = await api('/store/services', { method: 'POST', body: { number: '4580', kind: 'banho', new_customer: { name: 'Joyce Alexandre', phone: '(85) 98502-9260' },
-      items: ['Aliança aço banhada', 'Brinco'], price_cents: 11800, deposit_cents: 5000, deposit_method: 'cash', due_on: nx.due_on, seller_id: biaId, seller_pin: '4321' } }, 201);
+      items: ['Aliança aço banhada', 'Brinco'], purchased_on: '2025-03-10', price_cents: 11800, deposit_cents: 5000, deposit_method: 'cash', due_on: nx.due_on, seller_id: biaId, seller_pin: '4321' } }, 201);
     assert.equal(os.number, '4580'); assert.equal(os.status, 'aguardando'); assert.equal(os.seller_name, 'Bia Souza'); assert.equal(os.remaining_cents, 6800);
     assert.equal(os.drawer, true); assert.ok(os.customer_id);
     assert.match(os.whatsapp.open, /^Olá, Joyce! Recebemos sua peça na Audace Joias Maracanaú\./);
     assert.match(os.whatsapp.open, /Ordem de serviço nº 4580 · Banho de ouro/); assert.match(os.whatsapp.open, /1\. Aliança aço banhada\n2\. Brinco/);
     assert.match(os.whatsapp.open, /Sinal pago: R\$\s?50,00 · Falta: R\$\s?68,00/); assert.match(os.whatsapp.open, /https:\/\/aud-os\.example\.test\/os\/[A-Za-z0-9]{10}/);
     assert.match(os.whatsapp.open, /90 dias da data de entrega serão colocadas à venda/);
+    assert.equal(os.purchased_on, '2025-03-10'); assert.match(os.whatsapp.open, /Data da compra da peça: 10\/03\/2025/);
     const mv = (await db.query('SELECT kind, amount_cents, note FROM cash_movements WHERE service_id=$1', [os.id])).rows;
     assert.deepEqual(mv.map(m => [m.kind, m.amount_cents]), [['deposit', 5000]]); assert.match(mv[0].note, /Sinal OS nº 4580 · Joyce Alexandre/);
     // Mesmo número de novo: recusa. Sem número: o sistema numera.
@@ -45,7 +46,7 @@ test('serviços: OS da joalheria do quiosque ao painel da rede', { skip }, async
 
     // Página pública: sem o telefone completo.
     const pub = await api('/public/services/' + os.public_code, { token: null });
-    assert.equal(pub.number, '4580'); assert.equal(pub.customer, 'Joyce'); assert.equal(pub.status, 'Aguardando'); assert.doesNotMatch(JSON.stringify(pub), /98502-?9260/);
+    assert.equal(pub.number, '4580'); assert.equal(pub.purchased_on, '2025-03-10'); assert.equal(pub.customer, 'Joyce'); assert.equal(pub.status, 'Aguardando'); assert.doesNotMatch(JSON.stringify(pub), /98502-?9260/);
     assert.equal((await fetch(base + '/os/' + os.public_code)).status, 200);
 
     // Cliente da OS está no cadastro único e o histórico mostra a OS (no quiosque e no painel da rede).
@@ -94,7 +95,7 @@ test('serviços: OS da joalheria do quiosque ao painel da rede', { skip }, async
     assert.equal(x.status, 200); assert.match(x.headers.get('content-type'), /spreadsheetml/);
     const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(await x.arrayBuffer()));
     assert.deepEqual(wb.worksheets.map(w => w.name), ['OS em aberto', 'OS resolvidas']);
-    assert.equal(wb.getWorksheet('OS em aberto').getRow(2).getCell(3).value, '4581');
+    assert.equal(wb.getWorksheet('OS em aberto').getRow(2).getCell(4).value, '4581');
 
     // Importação da planilha antiga (mesmo layout: título, cabeçalho, abas OS e OS RESOLVIDAS!).
     const src = new ExcelJS.Workbook();

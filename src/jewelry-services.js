@@ -49,7 +49,7 @@ export function attentionOf(s, day = today()) {
 
 // Campos comuns das consultas (datas como texto AAAA-MM-DD, sem fuso).
 const COLS = `j.id, j.tenant_id, j.number, j.public_code, j.kind, j.customer_id, j.customer_name, j.customer_phone, j.description, j.items,
-  j.price_cents, j.deposit_cents, j.deposit_method, j.paid_cents, j.paid_method, to_char(j.received_on,'YYYY-MM-DD') received_on, to_char(j.due_on,'YYYY-MM-DD') due_on,
+  j.price_cents, j.deposit_cents, j.deposit_method, j.paid_cents, j.paid_method, to_char(j.received_on,'YYYY-MM-DD') received_on, to_char(j.purchased_on,'YYYY-MM-DD') purchased_on, to_char(j.due_on,'YYYY-MM-DD') due_on,
   j.status, j.sent_at, j.ready_at, to_char((j.ready_at AT TIME ZONE '${TZ}')::date,'YYYY-MM-DD') ready_on, j.notified_at, j.delivered_at, j.canceled_at, j.cancel_reason, j.note,
   j.imported, j.created_at, coalesce(t.unit_label,t.name) unit, sl.name seller_name, cr.name created_by_name`;
 const FROM = `FROM jewelry_services j JOIN tenants t ON t.id=j.tenant_id LEFT JOIN users sl ON sl.id=j.seller_id LEFT JOIN users cr ON cr.id=j.created_by`;
@@ -80,6 +80,7 @@ function whatsTexts(s, ctx) {
     `Ordem de serviço nº ${s.number} · ${KINDS[s.kind] || s.kind}`,
     ...(s.description ? [s.description] : []), ...lines.map((l, i) => (i + 1) + '. ' + l),
     s.price_cents ? `Valor: ${brl(s.price_cents)}` + (s.deposit_cents ? ` · Sinal pago: ${brl(s.deposit_cents)} · Falta: ${brl(rest)}` : '') : '',
+    s.purchased_on ? `Data da compra da peça: ${ymdBr(s.purchased_on)}` : '',
     s.due_on ? `Previsão de entrega: ${ymdBr(s.due_on)}` : '',
     `Sua OS (guarde este link): ${link}`,
     `Mercadorias não retiradas dentro de ${PICKUP_DAYS} dias da data de entrega serão colocadas à venda.`].filter(Boolean).join('\n');
@@ -103,6 +104,7 @@ const baseFields = {
   items: itemsSchema,
   price_cents: z.number().int().min(0).max(100000000).default(0),
   due_on: z.union([z.literal(''), ymd]).default(''),
+  purchased_on: z.union([z.literal(''), ymd]).default(''),
   note: z.string().trim().max(500).default('')
 };
 const pinFields = { seller_id: z.string().uuid().optional(), seller_pin: z.string().regex(/^\d{4}$/).optional() };
@@ -178,6 +180,7 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
     const day = today(), received = v.received_on || day;
     if (received > day) return bad(res, 400, 'A data de recebimento não pode ser no futuro');
     if (v.due_on && v.due_on < received) return bad(res, 400, 'A entrega é antes do recebimento');
+    if (v.purchased_on && v.purchased_on > received) return bad(res, 400, 'A data da compra é depois do dia em que a cliente deixou a peça');
     const w = await who(req, res, v); if (!w) return;
     const c = await db.connect(); let s, drawer = false;
     try {
@@ -189,10 +192,10 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
       let number = v.number;
       if (!number) number = String((await c.query(`SELECT coalesce(max(number::bigint),0)+1 n FROM jewelry_services WHERE tenant_id=$1 AND number ~ '^[0-9]{1,12}$'`, [tid(req)])).rows[0].n);
       else if ((await c.query("SELECT 1 FROM jewelry_services WHERE tenant_id=$1 AND number=$2 AND status<>'cancelada' AND NOT imported", [tid(req), number])).rowCount) { await c.query('ROLLBACK'); return bad(res, 409, 'Já existe a OS nº ' + number + ' nesta unidade'); }
-      s = (await c.query(`INSERT INTO jewelry_services(tenant_id,number,public_code,kind,customer_id,customer_name,customer_phone,description,items,price_cents,deposit_cents,deposit_method,received_on,due_on,note,seller_id,created_by)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::date,nullif($14,'')::date,$15,$16,$17) RETURNING *`,
+      s = (await c.query(`INSERT INTO jewelry_services(tenant_id,number,public_code,kind,customer_id,customer_name,customer_phone,description,items,price_cents,deposit_cents,deposit_method,received_on,due_on,note,seller_id,created_by,purchased_on)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::date,nullif($14,'')::date,$15,$16,$17,nullif($18,'')::date) RETURNING *`,
         [tid(req), number, newCode(), v.kind, custId, cu.name, cu.phone, v.description, JSON.stringify(v.items), v.price_cents, v.deposit_cents, v.deposit_cents ? v.deposit_method : null,
-          received, v.due_on, v.note, w.seller, req.user.id])).rows[0];
+          received, v.due_on, v.note, w.seller, req.user.id, v.purchased_on])).rows[0];
       await event(c, s.id, 'aberta', w.id, v.deposit_cents ? 'sinal ' + brl(v.deposit_cents) + ' (' + PAY[v.deposit_method] + ')' : '');
       if (v.deposit_cents && v.deposit_method === 'cash') drawer = await toDrawer(c, tid(req), s, v.deposit_cents, 'Sinal', req.user.id);
       await c.query('COMMIT');
@@ -210,8 +213,9 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
     if (['entregue', 'cancelada'].includes(s.status)) return bad(res, 409, 'OS encerrada não pode ser editada');
     if (v.price_cents && v.price_cents < s.deposit_cents + s.paid_cents) return bad(res, 400, 'O valor ficou menor que o já pago');
     const w = await who(req, res, v); if (!w) return;
-    await q(`UPDATE jewelry_services SET number=$2,kind=$3,description=$4,items=$5::jsonb,price_cents=$6,due_on=nullif($7,'')::date,note=$8,updated_at=now() WHERE id=$1`,
-      [s.id, v.number, v.kind, v.description, JSON.stringify(v.items), v.price_cents, v.due_on, v.note]);
+    if (v.purchased_on && v.purchased_on > s.received_on) return bad(res, 400, 'A data da compra é depois do dia em que a cliente deixou a peça');
+    await q(`UPDATE jewelry_services SET number=$2,kind=$3,description=$4,items=$5::jsonb,price_cents=$6,due_on=nullif($7,'')::date,note=$8,purchased_on=nullif($9,'')::date,updated_at=now() WHERE id=$1`,
+      [s.id, v.number, v.kind, v.description, JSON.stringify(v.items), v.price_cents, v.due_on, v.note, v.purchased_on]);
     const diff = [s.number !== v.number && 'nº ' + s.number + '→' + v.number, s.price_cents !== v.price_cents && 'valor ' + brl(s.price_cents) + '→' + brl(v.price_cents),
       (s.due_on || '') !== v.due_on && 'entrega ' + (ymdBr(s.due_on) || '—') + '→' + (ymdBr(v.due_on) || '—')].filter(Boolean).join(', ');
     await event({ query: q }, s.id, 'editada', w.id, diff);
@@ -271,7 +275,7 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
     res.set('Cache-Control', 'no-store').json({ number: s.number, kind: KINDS[s.kind], status: STATUS[s.status], status_code: s.status, brand: s.brand || s.unit, brand_color: s.brand_color, unit: s.unit,
       address: s.address, opening_hours: s.opening_hours, whatsapp: s.whatsapp, customer: first(s.customer_name), phone: maskPhone(s.customer_phone),
       description: s.description, items: s.items, price_cents: s.price_cents, deposit_cents: s.deposit_cents, paid_cents: s.paid_cents,
-      remaining_cents: Math.max(0, s.price_cents - s.deposit_cents - s.paid_cents), received_on: s.received_on, due_on: s.due_on,
+      remaining_cents: Math.max(0, s.price_cents - s.deposit_cents - s.paid_cents), received_on: s.received_on, due_on: s.due_on, purchased_on: s.purchased_on,
       ready: !!s.ready_at, delivered_at: s.delivered_at, pickup_days: PICKUP_DAYS });
   }));
 
@@ -307,17 +311,17 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
     const wb = new ExcelJS.Workbook();
     const sheet = (name, rows) => {
       const ws = wb.addWorksheet(name);
-      ws.columns = [['Unidade', 16], ['Data', 11], ['Nº', 8], ['Cliente', 26], ['Fone', 16], ['Serviço', 13], ['Descrição', 50], ['Valor', 11], ['Sinal', 11], ['Recebido na entrega', 13],
+      ws.columns = [['Unidade', 16], ['Data', 11], ['Data da compra', 12], ['Nº', 8], ['Cliente', 26], ['Fone', 16], ['Serviço', 13], ['Descrição', 50], ['Valor', 11], ['Sinal', 11], ['Recebido na entrega', 13],
         ['Falta', 11], ['Entrega prevista', 12], ['Situação', 14], ['Voltou para a loja', 13], ['Cliente avisada', 13], ['Entregue em', 13], ['Aberta por', 14], ['Atenção', 50]].map(([header, width]) => ({ header, width }));
       ws.getRow(1).font = { bold: true }; ws.views = [{ state: 'frozen', ySplit: 1 }];
       const d = x => x ? new Date(String(x).slice(0, 10) + 'T12:00:00Z') : null;
       const dt = x => x ? new Date(new Date(x).toLocaleString('en-US', { timeZone: TZ })) : null;
-      for (const s of rows) ws.addRow([s.unit, d(s.received_on), s.number, s.customer_name, s.customer_phone || '', KINDS[s.kind], [s.description, ...(s.items || []).map((x, i) => (i + 1) + '. ' + x)].filter(Boolean).join(' · '),
+      for (const s of rows) ws.addRow([s.unit, d(s.received_on), d(s.purchased_on), s.number, s.customer_name, s.customer_phone || '', KINDS[s.kind], [s.description, ...(s.items || []).map((x, i) => (i + 1) + '. ' + x)].filter(Boolean).join(' · '),
         s.price_cents / 100, s.deposit_cents / 100, s.paid_cents / 100, s.remaining_cents / 100, d(s.due_on), STATUS[s.status], dt(s.ready_at), dt(s.notified_at), dt(s.delivered_at), s.seller_name || s.created_by_name || (s.imported ? 'planilha' : ''),
         s.attention.map(a => a.text).join('; ')]);
-      ['B', 'L', 'N', 'O', 'P'].forEach(k => { ws.getColumn(k).numFmt = 'dd/mm/yyyy'; });
-      ['H', 'I', 'J', 'K'].forEach(k => { ws.getColumn(k).numFmt = '"R$" #,##0.00'; });
-      ws.autoFilter = { from: 'A1', to: 'R1' };
+      ['B', 'C', 'M', 'O', 'P', 'Q'].forEach(k => { ws.getColumn(k).numFmt = 'dd/mm/yyyy'; });
+      ['I', 'J', 'K', 'L'].forEach(k => { ws.getColumn(k).numFmt = '"R$" #,##0.00'; });
+      ws.autoFilter = { from: 'A1', to: 'S1' };
     };
     sheet('OS em aberto', items.filter(s => ['aguardando', 'pronta'].includes(s.status)));
     sheet('OS resolvidas', items.filter(s => ['entregue', 'cancelada'].includes(s.status)));
@@ -384,7 +388,9 @@ export async function parseSheet(buf) {
   const val = c => { const v = c?.value; if (v && typeof v === 'object') { if (v instanceof Date) return v; if ('result' in v) return v.result; if (v.richText) return v.richText.map(x => x.text).join(''); if ('text' in v) return v.text; } return v; };
   const asDate = v => {
     if (v instanceof Date && !Number.isNaN(v.getTime()) && v.getUTCFullYear() > 2000 && v.getUTCFullYear() < 2100) return v.toISOString().slice(0, 10);
-    const m = String(v ?? '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+    // Ano digitado errado na planilha (ex.: 0205 no lugar de 2025).
+    if (v instanceof Date && !Number.isNaN(v.getTime()) && v.getUTCFullYear() >= 200 && v.getUTCFullYear() <= 209) { const d = new Date(v); d.setUTCFullYear(2020 + (v.getUTCFullYear() - 200)); return d.toISOString().slice(0, 10); }
+    const m = String(v ?? '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) { const y = m[3].length === 2 ? '20' + m[3] : /^020\d$/.test(m[3]) ? '202' + m[3][3] : m[3]; if (y < '2000' || y > '2099') return null; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
     return null;
   };
   const ts = d => d ? d + 'T15:00:00Z' : null;

@@ -50,7 +50,7 @@
     + '<p class="sub">' + safe(d.brand) + ' · ' + safe(d.unit) + (d.phone ? ' · ' + safe(d.phone) : '') + '</p>'
     + '<div class="rc"><span>Ordem de serviço</span><b>Nº ' + safe(d.number) + '</b></div>'
     + '<div class="st ' + st[0] + '">' + safe(st[1]) + '</div>'
-    + '<dl><dt>Serviço</dt><dd>' + safe(d.kind) + '</dd><dt>Deixada em</dt><dd>' + br(d.received_on) + '</dd>' + (d.due_on ? '<dt>Entrega</dt><dd>' + br(d.due_on) + '</dd>' : '') + '</dl>'
+    + '<dl><dt>Serviço</dt><dd>' + safe(d.kind) + '</dd>' + (d.purchased_on ? '<dt>Comprada em</dt><dd>' + br(d.purchased_on) + '</dd>' : '') + '<dt>Deixada em</dt><dd>' + br(d.received_on) + '</dd>' + (d.due_on ? '<dt>Entrega</dt><dd>' + br(d.due_on) + '</dd>' : '') + '</dl>'
     + (d.description ? '<p style="margin:12px 0 0">' + safe(d.description) + '</p>' : '')
     + ((d.items || []).length ? '<ol>' + d.items.map(i => '<li>' + safe(i) + '</li>').join('') + '</ol>' : '')
     + (d.price_cents ? '<div class="line"><span>Valor do serviço</span><span>' + brl(d.price_cents) + '</span></div>'

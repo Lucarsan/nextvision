@@ -459,6 +459,7 @@
     <div class="svgrid" style="margin-top:14px">
       <label>Nº da OS (do bloco)<input class="field" id="snNum" maxlength="20" placeholder="Vazio: o sistema numera" autocomplete="off"></label>
       <label id="snRecL">Data em que deixou<input class="field" type="date" id="snRec"></label>
+      <label>Data da compra da peça<input class="field" type="date" id="snBuy"></label>
       <label class="full">Descrição<input class="field" id="snDesc" maxlength="500" placeholder="Ex.: aliança aço banhada saindo o banho" autocomplete="off"></label>
       <label class="full">Peças (uma por linha, até 5)<textarea class="field" id="snItems" rows="3" placeholder="1. Corrente prata elo duplo p/ solda&#10;2. Pingente"></textarea></label>
       <label>Valor do serviço (R$)<input class="field" id="snPrice" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
@@ -1748,7 +1749,7 @@
       + '<p class="sub">' + cn(d.customer_id, d.customer_name) + ' · ' + safe(fone(d.customer_phone) || 'sem WhatsApp') + ' · ' + safe(d.unit) + '</p></div>'
       + '<div style="display:flex;gap:10px;align-items:center"><span class="svst ' + d.status + '">' + SST[d.status] + '</span><button type="button" class="linkbtn" id="svX">Fechar</button></div></div>'
       + (d.attention || []).map(a => '<div class="attbox ' + a.level + '">' + safe(a.text) + '</div>').join('')
-      + '<div class="svdl"><div><small>Deixou em</small><b>' + ymdBr(d.received_on) + '</b></div><div><small>Entrega prevista</small><b>' + (ymdBr(d.due_on) || '—') + '</b></div><div><small>Aberta por</small><b>' + safe(d.seller_name || d.created_by_name || (d.imported ? 'planilha antiga' : '—')) + '</b></div>'
+      + '<div class="svdl"><div><small>Deixou em' + (d.purchased_on ? ' · comprada em ' + ymdBr(d.purchased_on) : '') + '</small><b>' + ymdBr(d.received_on) + '</b></div><div><small>Entrega prevista</small><b>' + (ymdBr(d.due_on) || '—') + '</b></div><div><small>Aberta por</small><b>' + safe(d.seller_name || d.created_by_name || (d.imported ? 'planilha antiga' : '—')) + '</b></div>'
       + '<div><small>Valor do serviço</small><b>' + (d.price_cents ? brl(d.price_cents) : '—') + '</b></div><div><small>Sinal' + (d.deposit_method ? ' (' + SPAY[d.deposit_method] + ')' : '') + '</small><b>' + brl(d.deposit_cents) + '</b></div>'
       + '<div><small>' + (d.paid_cents ? 'Pago na retirada' + (d.paid_method ? ' (' + SPAY[d.paid_method] + ')' : '') + ' · falta' : 'Falta pagar') + '</small><b>' + (d.paid_cents ? brl(d.paid_cents) + ' · ' : '') + brl(d.remaining_cents) + '</b></div></div>'
       + (d.description ? '<p style="margin:0 0 4px;color:var(--ink)">' + safe(d.description) + '</p>' : '') + (items ? '<ol style="margin:4px 0 0;padding-left:20px">' + items + '</ol>' : '')
@@ -1818,7 +1819,7 @@
     $('snPrice').value = edit?.price_cents ? (edit.price_cents / 100).toFixed(2).replace('.', ',') : ''; $('snDep').value = ''; $('snDepM').value = ''; $('snNote').value = edit?.note || '';
     $('snWhoL').textContent = edit ? 'Quem está alterando? (vai pedir o PIN)' : 'Quem está abrindo? (vai pedir o PIN)';
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Fortaleza' });
-    $('snRec').value = today; $('snRec').max = today; $('snDue').value = edit?.due_on || '';
+    $('snRec').value = today; $('snRec').max = today; $('snDue').value = edit?.due_on || ''; $('snBuy').value = edit?.purchased_on || ''; $('snBuy').max = today;
     if (!edit) { const nx = await api('/store/services/next-number').catch(() => null); if (nx && !$('snDue').value) $('snDue').value = nx.due_on; $('snNum').placeholder = 'Vazio: o sistema numera (' + (nx?.number || '') + ')'; }
     $('snSave').hidden = !!sellers.length; $('snWho').parentElement.hidden = !sellers.length;
     $('snWho').innerHTML = sellers.map(x => '<button type="button" data-w="' + safe(x.id) + '">' + safe(firstN(x.name)) + '</button>').join('');
@@ -1829,7 +1830,7 @@
   function snBody() {
     const items = $('snItems').value.split('\n').map(x => x.replace(/^\s*\d+[.)-]\s*/, '').trim()).filter(Boolean);
     if (items.length > 5) throw Error('No máximo 5 peças por OS. Abra outra OS para as demais.');
-    const b = { kind: snKind, number: $('snNum').value.trim(), description: $('snDesc').value.trim(), items, price_cents: toCents($('snPrice').value), due_on: $('snDue').value || '', note: $('snNote').value.trim() };
+    const b = { kind: snKind, number: $('snNum').value.trim(), description: $('snDesc').value.trim(), items, price_cents: toCents($('snPrice').value), due_on: $('snDue').value || '', purchased_on: $('snBuy').value || '', note: $('snNote').value.trim() };
     if (!b.description && !items.length) throw Error('Descreva a peça e o que vai ser feito.');
     if (snEdit) return b;
     if (snCust) b.customer_id = snCust.id;

@@ -87,7 +87,7 @@ test('quiosque e rede: mensagens por consultora, nome clicável e aba Serviços'
     await page.click('#snKind [data-k="banho"]');
     await page.fill('#snCustQ', '98502');
     await page.waitForSelector('#snCustRes [data-c]'); await page.click('#snCustRes [data-c]');
-    await page.fill('#snNum', '4580');
+    await page.fill('#snNum', '4580'); await page.fill('#snBuy', '2025-03-10');
     await page.fill('#snItems', '1. Aliança aço banhada\n2. Brinco semijoia');
     await page.fill('#snPrice', '118,00'); await page.fill('#snDep', '50,00');
     // Sem a forma do sinal: avisa antes de pedir o PIN.
@@ -103,6 +103,7 @@ test('quiosque e rede: mensagens por consultora, nome clicável e aba Serviços'
     assert.equal(opened.length, 2);
     assert.match(opened[1], /wa\.me\/5585985029260\?text=Olá, Joyce! Recebemos sua peça na Audace Joias Maracanaú/); assert.match(opened[1], /\/os\/[A-Za-z0-9]{10}/);
     await page.click('#snSee'); await page.waitForSelector('#svDlg[open] [data-a="pronta"]');
+    assert.match(await page.textContent('#svBody'), /comprada em 10\/03\/2025/);
     await page.screenshot(shot('service-detail'));
     // Voltou para a loja (PIN da Ana) → pronta, pede para avisar a cliente.
     await page.click('#svDlg [data-a="pronta"]');

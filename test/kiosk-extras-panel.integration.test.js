@@ -53,9 +53,18 @@ test('tela do quiosque: acréscimo e frete somam ao valor da venda, aparecem na 
     await page.fill('#addBrl', '15,50');
     await page.fill('#shipBrl', '25');
     await page.waitForFunction(() => /R\$\s*229,50/.test(document.getElementById('total').textContent));
-    assert.match(await page.textContent('#totalLabel'), /acréscimo R\$\s*15,50 · frete R\$\s*25,00/);
-    assert.match(await page.textContent('#extraInfo'), /\+ R\$\s*40,50 · peças R\$\s*189,00 → total R\$\s*229,50/);
+    // Resumo da conta: cada valor numa linha, total com a forma de pagamento.
+    const sum = await page.textContent('#sumBox');
+    assert.match(sum, /Peças \(1\)\s*R\$\s*210,00/); assert.match(sum, /Desconto da venda \(10%\)\s*− R\$\s*21,00/);
+    assert.match(sum, /Acréscimo\s*\+ R\$\s*15,50/); assert.match(sum, /Frete\s*\+ R\$\s*25,00/);
     await page.click('#pay [data-m="pix"]');
+    assert.equal(await page.textContent('#totalLabel'), 'Total · Pix');
+    // Tocar de novo no atalho marcado tira o desconto; tocar outra vez põe de volta.
+    await page.click('#discQuick [data-p="10"]');
+    await page.waitForFunction(() => /R\$\s*250,50/.test(document.getElementById('total').textContent));
+    assert.ok(await page.isHidden('#sumDiscR'));
+    await page.click('#discQuick [data-p="10"]');
+    await page.waitForFunction(() => /R\$\s*229,50/.test(document.getElementById('total').textContent));
     await page.screenshot(shot('quiosque-acrescimo-frete'));
 
     // Conferência: linhas de acréscimo e frete e o total com os dois.

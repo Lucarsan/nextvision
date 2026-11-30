@@ -13,6 +13,10 @@ import { gateLogin, proofField, retryField, networkLocked } from './device-lock.
 const OWN_HOSTS = new Set(['ficoupronto.com', 'www.ficoupronto.com', 'app.ficoupronto.com']);
 export const PIN = z.string().regex(/^\d{4}$/, 'PIN de 4 dígitos');
 const firstName = n => String(n || '').trim().split(/\s+/)[0];
+// Como a pessoa aparece no caixa: o nome de exibição que ela escolheu, ou o primeiro nome do cadastro.
+export const shortName = (name, display) => String(display || '').trim() || firstName(name);
+// Nome de exibição: letras (com acento), espaço, hífen, apóstrofo e ponto. Vazio = volta ao primeiro nome.
+export const DISPLAY_NAME = z.string().trim().max(30, 'Use até 30 letras').regex(/^[\p{L}][\p{L} .'-]*$|^$/u, 'Use só letras no nome');
 
 // PIN de uma vendedora (ou de quem autoriza) confere? Usa o cliente da transação quando houver.
 export async function pinOk(client, bcrypt, userId, pin) {
@@ -40,7 +44,7 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
     return (await q("SELECT id, name FROM store_networks WHERE hostname = $1 AND status = 'active'", [host])).rows[0] || null;
   };
   const unitsOf = networkId => q(`SELECT t.id, coalesce(t.unit_label, t.name) label,
-      coalesce((SELECT json_agg(u.name ORDER BY lower(u.name)) FROM users u WHERE (u.tenant_id = t.id OR t.id = ANY(u.network_unit_ids)) AND u.active AND u.login_kind = 'pin'), '[]') sellers
+      coalesce((SELECT json_agg(json_build_object('name', u.name, 'display_name', u.display_name) ORDER BY lower(u.name)) FROM users u WHERE (u.tenant_id = t.id OR t.id = ANY(u.network_unit_ids)) AND u.active AND u.login_kind = 'pin'), '[]') sellers
     FROM tenants t WHERE t.network_id = $1 AND t.status IN ('trial', 'active') ORDER BY lower(coalesce(t.unit_label, t.name))`, [networkId]);
 
   // Tela "Entrar na unidade": unidades da rede deste endereço, com o primeiro nome das vendedoras.
@@ -48,7 +52,7 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
     const net = await networkForHost(req);
     if (!net) return res.set('Cache-Control', 'no-store').json({ network: false, units: [] });
     const r = await unitsOf(net.id);
-    res.set('Cache-Control', 'no-store').json({ network: true, units: r.rows.map(u => ({ id: u.id, label: u.label, sellers: u.sellers.map(firstName) })) });
+    res.set('Cache-Control', 'no-store').json({ network: true, units: r.rows.map(u => ({ id: u.id, label: u.label, sellers: u.sellers.map(x => shortName(x.name, x.display_name)) })) });
   }));
 
   // Abre a unidade: senha do quiosque → caixa; senha de dono/supervisor da rede → painel da rede.
@@ -86,9 +90,13 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
   const staff = [auth, roles('owner', 'operator')];
   // Vendedoras da unidade (as que confirmam venda com PIN).
   app.get('/api/store/kiosk/sellers', ...staff, route(async (req, res) => {
-    const r = await q("SELECT id, name FROM users WHERE (tenant_id = $1 OR (login_kind = 'pin' AND $1 = ANY(network_unit_ids))) AND active AND login_kind = 'pin' ORDER BY lower(name)", [req.user.tenant_id]);
+    const r = await q("SELECT id, name, display_name FROM users WHERE (tenant_id = $1 OR (login_kind = 'pin' AND $1 = ANY(network_unit_ids))) AND active AND login_kind = 'pin' ORDER BY lower(name)", [req.user.tenant_id]);
     const t = (await q('SELECT name, unit_label, pin_sales, network_id, depot FROM tenants WHERE id = $1', [req.user.tenant_id])).rows[0];
-    res.set('Cache-Control', 'no-store').json({ sellers: r.rows, unit: { name: t.name, label: t.unit_label || t.name, pin_sales: t.pin_sales, network: !!t.network_id, depot: !!t.depot }, kiosk: !!req.user.kiosk });
+    // Nome completo → nome de exibição de quem é da rede (ou da loja), para as listas que trazem só o nome (vendas, transferências, sangrias).
+    const nick = await q(`SELECT DISTINCT u.name, u.display_name FROM users u LEFT JOIN tenants ut ON ut.id = u.tenant_id
+      WHERE u.display_name IS NOT NULL AND (u.tenant_id = $1 OR $1 = ANY(u.network_unit_ids) OR ($2::uuid IS NOT NULL AND (u.network_id = $2 OR ut.network_id = $2)))`, [req.user.tenant_id, t.network_id]);
+    const names = {}; for (const x of nick.rows) names[x.name] = x.display_name;
+    res.set('Cache-Control', 'no-store').json({ sellers: r.rows, names, unit: { name: t.name, label: t.unit_label || t.name, pin_sales: t.pin_sales, network: !!t.network_id, depot: !!t.depot }, kiosk: !!req.user.kiosk });
   }));
 
   // Confere o PIN na hora em que a vendedora toca no nome (a venda confere de novo ao gravar).
@@ -106,7 +114,7 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
     const v = valid(z.object({ seller_id: uuid, pin: PIN, from: ymd.optional(), to: ymd.optional() }).strict(), req, res); if (!v) return;
     const tz = 'America/Fortaleza', tenant = req.user.tenant_id;
     if (!!v.from !== !!v.to) return bad(res, 400, 'Escolha a data inicial e a final');
-    const s = (await q("SELECT id, name, commission_percent FROM users WHERE id = $1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND login_kind = 'pin'", [v.seller_id, tenant])).rows[0];
+    const s = (await q("SELECT id, name, display_name, commission_percent FROM users WHERE id = $1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND login_kind = 'pin'", [v.seller_id, tenant])).rows[0];
     if (!s || !(await pinOk({ query: q }, bcrypt, s.id, v.pin))) return bad(res, 401, 'PIN incorreto');
     const today = `(x.created_at AT TIME ZONE '${tz}')::date = (now() AT TIME ZONE '${tz}')::date`;
     const month = `x.created_at >= (date_trunc('month', now() AT TIME ZONE '${tz}') AT TIME ZONE '${tz}')`;
@@ -136,12 +144,24 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
         days: days.rows.map(d => ({ day: d.dia, count: d.n, total_cents: Number(d.total) })), sales: list.rows, truncated: tot.n > list.rowCount };
     }
     res.set('Cache-Control', 'no-store').json({
-      seller: { id: s.id, name: s.name }, period,
+      seller: { id: s.id, name: s.name, display_name: s.display_name }, period,
       today: { total_cents: mine.rows.reduce((a, x) => a + x.total_cents, 0), count: mine.rows.length, sales: mine.rows },
       store_today: { total_cents: Number(store.total), count: store.n },
       month: { total_cents: monthTotal, goal_cents: goal?.target ?? null, goal_percent: goal?.target ? Math.round(monthTotal * 100 / goal.target) : null },
       commission: { percent: pct, estimated_cents: Math.round(monthTotal * pct / 100), tiered: !!tier, next: tier?.next || null }
     });
+  }));
+
+  // "Meu dia": a vendedora escolhe como quer ser chamada, confirmando com o PIN dela (uma não muda o nome da outra).
+  // Só o nome de exibição muda; o nome completo do cadastro fica como está.
+  app.post('/api/store/kiosk/display-name', ...staff, limiter(30, 300000), route(async (req, res) => {
+    const v = valid(z.object({ seller_id: uuid, pin: PIN, display_name: DISPLAY_NAME }).strict(), req, res); if (!v) return;
+    const s = (await q("SELECT id, name FROM users WHERE id = $1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND login_kind = 'pin'", [v.seller_id, req.user.tenant_id])).rows[0];
+    if (!s || !(await pinOk({ query: q }, bcrypt, s.id, v.pin))) return bad(res, 401, 'PIN incorreto');
+    const display = v.display_name.replace(/\s+/g, ' ') || null;
+    await q('UPDATE users SET display_name = $2 WHERE id = $1', [s.id, display]);
+    await audit(req, 'display_name', 'user', s.id, req.user.tenant_id);
+    res.json({ ok: true, id: s.id, name: s.name, display_name: display, short: shortName(s.name, display) });
   }));
 
   // Central: senha do computador do quiosque (cria o acesso da unidade na primeira vez). Mostrada uma vez.

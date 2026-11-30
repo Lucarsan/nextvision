@@ -166,12 +166,12 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
     if (extra.some(id => !units.has(id))) return null;
     return { role: f.role, tenant_id: v.unit_id, network_id: null, network_access: 'owner', network_unit_ids: extra, access_level: f.level, login_kind: f.pin ? 'pin' : 'email' };
   }
-  const personOut = u => ({ id: u.id, name: u.name, email: u.login_kind === 'pin' ? null : u.email, active: u.active, function: funcOf(u), unit_id: u.tenant_id || null,
+  const personOut = u => ({ id: u.id, name: u.name, display_name: u.display_name || null, email: u.login_kind === 'pin' ? null : u.email, active: u.active, function: funcOf(u), unit_id: u.tenant_id || null,
     unit_ids: u.role === 'network' || u.login_kind === 'pin' ? (u.network_unit_ids || []) : [], has_pin: !!u.pin_hash, created_at: u.created_at });
 
   app.get('/api/master/networks/:id/people', ...master, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'ID inválido');
-    const r = await q(`SELECT u.id, u.name, u.email, u.active, u.role, u.tenant_id, u.network_access, u.network_unit_ids, u.access_level, u.login_kind, u.pin_hash, u.created_at
+    const r = await q(`SELECT u.id, u.name, u.email, u.active, u.role, u.tenant_id, u.network_access, u.network_unit_ids, u.access_level, u.login_kind, u.pin_hash, u.created_at, u.display_name
       FROM users u LEFT JOIN tenants t ON t.id = u.tenant_id
       WHERE (u.network_id = $1 OR (t.network_id = $1 AND u.role IN ('owner', 'operator'))) AND u.login_kind <> 'kiosk'
       ORDER BY CASE WHEN u.role = 'network' THEN 0 ELSE 1 END, lower(coalesce(t.unit_label, t.name, '')), (u.login_kind = 'pin') DESC, lower(u.name)`, [req.params.id]);
@@ -226,7 +226,7 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
   const SELF_FUNCS = ['vendedora', 'supervisor'];
   app.get('/api/network/people', auth, roles('network'), route(async (req, res) => {
     const sup = req.user.network_access === 'supervisor';
-    const r = await q(`SELECT u.id, u.name, u.email, u.active, u.role, u.tenant_id, u.network_access, u.network_unit_ids, u.access_level, u.login_kind, u.pin_hash, u.created_at
+    const r = await q(`SELECT u.id, u.name, u.email, u.active, u.role, u.tenant_id, u.network_access, u.network_unit_ids, u.access_level, u.login_kind, u.pin_hash, u.created_at, u.display_name
       FROM users u LEFT JOIN tenants t ON t.id = u.tenant_id
       WHERE (u.network_id = $1 OR (t.network_id = $1 AND u.role IN ('owner', 'operator'))) AND u.login_kind <> 'kiosk'
         AND (NOT $2::boolean OR (u.login_kind = 'pin' AND (u.tenant_id = ANY($3::uuid[]) OR u.network_unit_ids && $3::uuid[])))
@@ -350,7 +350,7 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
     // Cancelamentos por consultora (quem vendeu), sem limite de linhas: base para a gestão ver quem mais erra lançamento.
     // with_nfce: cancelada depois do cupom fiscal sair; gasta 2 créditos do emissor (emissão + cancelamento).
     const canceledSellers = await q(`
-      SELECT coalesce(t.unit_label, t.name) unit, coalesce(sl.name, 'Sem vendedora') seller, count(*)::int count, coalesce(sum(s.total_cents), 0)::bigint total_cents,
+      SELECT coalesce(t.unit_label, t.name) unit, coalesce(sl.name, 'Sem vendedora') seller, max(sl.display_name) seller_display, count(*)::int count, coalesce(sum(s.total_cents), 0)::bigint total_cents,
              count(*) FILTER (WHERE EXISTS (SELECT 1 FROM fiscal_documents f WHERE f.sale_id = s.id AND NOT f.is_test AND f.status = 'canceled'))::int with_nfce
       FROM sales s JOIN tenants t ON t.id = s.tenant_id LEFT JOIN users sl ON sl.id = s.seller_id
       WHERE t.network_id = $1 AND ($5::uuid[] IS NULL OR t.id = ANY($5)) AND s.canceled_at IS NOT NULL AND (s.created_at AT TIME ZONE $4)::date BETWEEN $2::date AND $3::date
@@ -411,7 +411,7 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
       econf_pending: econf.rows,
       duplicates: dup.rows.map(d => ({ unit: d.unit, total_cents: d.total_cents, payment_method: d.payment_method, at: d.at, seconds: d.seconds })),
       canceled: canceled.rows.map(c => ({ unit: c.unit, sale_number: c.sale_number, seller: c.seller || '', total_cents: c.total_cents, reason: c.reason, canceled_by: c.canceled_by || '', at: c.at })),
-      canceled_sellers: canceledSellers.rows.map(c => ({ unit: c.unit, seller: c.seller, count: c.count, total_cents: Number(c.total_cents), with_nfce: c.with_nfce })),
+      canceled_sellers: canceledSellers.rows.map(c => ({ unit: c.unit, seller: c.seller, seller_display: c.seller_display || null, count: c.count, total_cents: Number(c.total_cents), with_nfce: c.with_nfce })),
       discounted: discounted.rows.map(d => ({ unit: d.unit, sale_number: d.sale_number, seller: d.seller || '', total_cents: d.total_cents, discount_cents: d.discount_cents, pct: d.pct, payment_method: d.payment_method, at: d.at })),
       backdated: backdated.rows,
       exchanges: exchanges.rows,

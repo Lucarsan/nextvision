@@ -120,8 +120,10 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     const moves = await client.query(`SELECT kind,method,count(*)::int n,coalesce(sum(amount_cents),0)::bigint total FROM cash_movements
       WHERE session_id=$1 AND tenant_id=$2 AND canceled_at IS NULL GROUP BY kind,method`, [sessionId, tenant]);
     const s = await client.query('SELECT opening_cents FROM cash_sessions WHERE id=$1', [sessionId]);
-    const cb = (await client.query(`SELECT coalesce(sum(cashback_used_cents),0)::bigint used,coalesce(sum(cashback_earned_cents),0)::bigint earned
+    const cb = (await client.query(`SELECT coalesce(sum(cashback_used_cents),0)::bigint used,coalesce(sum(cashback_earned_cents),0)::bigint earned,coalesce(sum(change_cashback_cents),0)::bigint change
       FROM sales WHERE session_id=$1 AND tenant_id=$2 AND canceled_at IS NULL`, [sessionId, tenant])).rows[0];
+    // Troco deixado no cashback: o dinheiro entregue a mais ficou na gaveta.
+    const changeCb = Number(cb.change);
     // Custos: preço de custo das mercadorias e peças vendidas (e brindes) — o que vai precisar ser reposto.
     const cost = (await client.query(`SELECT coalesce(sum(coalesce(i.unit_cost_cents*i.quantity,0)+coalesce(i.ride_cost_cents,0)),0)::bigint cost,count(*) FILTER (WHERE i.unit_cost_cents IS NULL AND (i.product_id IS NOT NULL OR NOT i.service))::int unknown
       FROM sale_items i JOIN sales x ON x.id=i.sale_id WHERE x.session_id=$1 AND x.tenant_id=$2 AND x.canceled_at IS NULL`, [sessionId, tenant])).rows[0];
@@ -141,8 +143,8 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       balance_cents: salesTotal - expenses,
       costs_cents: Number(cost.cost), costs_unknown_items: cost.unknown, net_cents: salesTotal - Number(cost.cost) - expenses,
       opening_cents: opening, deposits_cents: sum('deposit'), withdrawals_cents: sum('withdrawal'),
-      cashback_used_cents: Number(cb.used), cashback_earned_cents: Number(cb.earned),
-      expected_cash_cents: opening + (by.cash?.total_cents || 0) + sum('deposit') - sum('withdrawal') - (expensesBy.cash?.total_cents || 0)
+      cashback_used_cents: Number(cb.used), cashback_earned_cents: Number(cb.earned), change_cashback_cents: changeCb,
+      expected_cash_cents: opening + (by.cash?.total_cents || 0) + changeCb + sum('deposit') - sum('withdrawal') - (expensesBy.cash?.total_cents || 0)
     };
   }
 
@@ -508,7 +510,12 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     UNION ALL
     SELECT p.id,v.id,p.name,v.name,v.restock_pending,CASE WHEN p.variant_stock='total' THEN p.stock_qty ELSE v.stock_qty END,p.cost_cents,p.barcode,p.kind,NULL,p.location
       FROM product_variants v JOIN products p ON p.id=v.product_id WHERE p.tenant_id=$1 AND p.active AND p.restock AND v.active AND v.restock_pending>0
-    ORDER BY 9,10 NULLS LAST,3,4`, [tenant])).rows;
+    `, [tenant])).rows.sort(restockOrder);
+  // Reposição em ordem e agrupada por tipo: produto (sem diferenciar maiúscula/acento, "PELICULA PRIVACY" junto de "Película 3D"),
+  // depois o modelo em ordem natural (A05, A13, A17… G06, G17… IP 11, IP 14; "g04s" junto dos G).
+  const restockCollator = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
+  const restockOrder = (a, b) => (a.kind === b.kind ? 0 : a.kind === 'part' ? 1 : -1) || restockCollator.compare(a.name, b.name)
+    || restockCollator.compare(a.variant || '', b.variant || '') || restockCollator.compare(a.supplier_name || '', b.supplier_name || '');
   // Modelo de um produto com modelos: acha pelo nome (sem diferenciar maiúsculas) ou cria.
   const upsertVariant = async (cq, tenant, productId, name) => (await cq(`INSERT INTO product_variants(tenant_id,product_id,name) VALUES($1,$2,$3)
     ON CONFLICT (product_id, lower(name)) DO UPDATE SET active=true RETURNING id,name,stock_qty,restock_pending`, [tenant, productId, name.trim().replace(/\s+/g, ' ')])).rows[0];
@@ -1123,6 +1130,8 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       order_id: uuid.optional(),
       // Saldo de cashback que o cliente quis usar nesta venda (abate do total; o resto é pago na forma escolhida).
       cashback_use_cents: cents.optional(),
+      // Troco que o cliente pediu para deixar no saldo de cashback (venda com dinheiro; o dinheiro fica na gaveta).
+      change_to_cashback_cents: z.number().int().min(1).max(50000).optional(),
       // Crédito de troca da cliente (devolução/troca): abate do total, pode cobrir a venda inteira.
       credit_use_cents: cents.optional(),
       // Abrir junto o pedido ao vivo (acompanhamento com câmera) deste atendimento.
@@ -1137,7 +1146,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // ---------- Vendas a receber ----------
   // O cliente deixa o pet (ou leva algo) e paga depois: a venda fica guardada com itens, cliente, vendedor e
   // pedido; ao receber, vira uma venda normal no caixa aberto (cashback, fidelidade e estoque nesse momento).
-  const pendingSchema = saleSchema.omit({ payment_method: true, payments: true, cashback_use_cents: true, credit_use_cents: true, anonymous: true, surcharge_cents: true, shipping_cents: true });
+  const pendingSchema = saleSchema.omit({ payment_method: true, payments: true, cashback_use_cents: true, change_to_cashback_cents: true, credit_use_cents: true, anonymous: true, surcharge_cents: true, shipping_cents: true });
   const PENDING_SELECT = `SELECT p.id,p.number,p.customer_id,p.order_id,p.seller_id,p.total_cents,p.description,p.payload,p.created_at,
       c.name customer_name,c.phone customer_phone,o.order_number,o.status order_status,o.details->>'pet_name' pet_name,
       s.name seller_name,u.name created_by_name
@@ -1372,6 +1381,11 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     }
     if (v.cashback_use_cents && !v.customer_id) return bad(res, 400, 'Cashback só pode ser usado por cliente já cadastrado');
     if (v.credit_use_cents && !v.customer_id) return bad(res, 400, 'Crédito de troca só pode ser usado por cliente já cadastrada');
+    if (v.change_to_cashback_cents) {
+      if (!v.customer_id && !v.new_customer) return bad(res, 400, 'Para deixar o troco no cashback, identifique o cliente');
+      if (v.sold_on || pendingId || opts.pixCharge) return bad(res, 400, 'Troco no cashback só em venda do caixa de hoje paga em dinheiro');
+      if (!(v.payments ? v.payments.some(p => p.method === 'cash') : v.payment_method === 'cash')) return bad(res, 400, 'Troco no cashback só quando há pagamento em dinheiro');
+    }
     if ([v.customer_id, v.new_customer, v.anonymous || undefined].filter(Boolean).length !== 1) return bad(res, 400, 'Escolha o cliente da venda');
     if (v.order_id && !v.customer_id) return bad(res, 400, 'Pedido exige cliente');
     if (v.items && v.total_cents != null) return bad(res, 400, 'Com produtos, o total é calculado pelos itens');
@@ -1601,6 +1615,15 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
           sale.cashback_earned_cents = earned;
         }
       }
+      // Troco que virou cashback: lote próprio, liberado na hora (é dinheiro do cliente que ficou na loja).
+      // Validade: a do cashback da loja, no mínimo 1 ano.
+      if (v.change_to_cashback_cents) {
+        if (!cbCfg.cashback_enabled) { await c.query('ROLLBACK'); return bad(res, 409, 'O cashback está desligado nas Configurações'); }
+        await c.query(`INSERT INTO cashback_lots(tenant_id,customer_id,change_sale_id,amount_cents,remaining_cents,percent_snapshot,expires_on)
+          VALUES($1,$2,$3,$4,$4,0,(now() AT TIME ZONE $5)::date+GREATEST($6::int,365))`, [tid(req), customerId, sale.id, v.change_to_cashback_cents, TZ, cbCfg.cashback_valid_days]);
+        await c.query('UPDATE sales SET change_cashback_cents=$1 WHERE id=$2', [v.change_to_cashback_cents, sale.id]);
+        sale.change_cashback_cents = v.change_to_cashback_cents;
+      }
       const cq = (sql, params) => c.query(sql, params);
       for (const x of items) {
         const vr = x.vid ? { id: x.vid } : null;
@@ -1648,14 +1671,14 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       const cashback = customerId ? (await cashbackFor(tid(req), [customerId])).get(customerId) : null;
       if (liveOrder) await savePetFromOrder?.(q, tid(req), customerId, v.live_order.details).catch(e => console.error('Ficha do pet não salva:', e.code || e.message));
       res.status(201).json({ sale, customer, customer_created: created, loyalty_counted: counted, loyalty: progress, live_order: liveOrder,
-        cashback: cashback && { ...cashback, used_cents: sale.cashback_used_cents, earned_cents: sale.cashback_earned_cents } });
+        cashback: cashback && { ...cashback, used_cents: sale.cashback_used_cents, earned_cents: sale.cashback_earned_cents, ...(sale.change_cashback_cents ? { change_cents: sale.change_cashback_cents } : {}) } });
     } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
   }
 
   // Comprovante de uma venda (impressora térmica 80 mm). Não é documento fiscal.
   app.get('/api/store/sales/:id/receipt', ...guard, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Venda inválida');
-    const r = await q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.surcharge_cents,x.shipping_cents,x.cashback_used_cents,x.cashback_earned_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,x.customer_id,
+    const r = await q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.surcharge_cents,x.shipping_cents,x.cashback_used_cents,x.cashback_earned_cents,x.change_cashback_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,x.customer_id,
         c.name customer_name,c.phone customer_phone,o.order_number,u.name created_by_name,COALESCE(sl.name,u.name) seller_name,
         t.name store_name,t.city,t.state,t.whatsapp,
         COALESCE((SELECT json_agg(json_build_object('name',i.name || COALESCE(' ' || i.variant_name,'') || CASE WHEN i.service AND i.device_model IS NOT NULL THEN ' · ' || i.device_model ELSE '' END,
@@ -1731,15 +1754,18 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       for (const u0 of uses) await c.query(`UPDATE cashback_lots l SET remaining_cents=l.remaining_cents+u.amount_cents FROM cashback_use_lots u
         WHERE u.use_id=$1 AND l.id=u.lot_id AND l.reversed_at IS NULL`, [u0.id]);
       const use = uses.find(u => u.kind === 'cashback'), creditBack = uses.find(u => u.kind === 'credit');
-      const lot = (await c.query(`UPDATE cashback_lots n SET reversed_at=now(),remaining_cents=0 FROM cashback_lots o
-        WHERE n.id=o.id AND n.sale_id=$1 AND n.reversed_at IS NULL RETURNING o.amount_cents,o.remaining_cents`, [req.params.id])).rows[0];
+      const lots = (await c.query(`UPDATE cashback_lots n SET reversed_at=now(),remaining_cents=0 FROM cashback_lots o
+        WHERE n.id=o.id AND (n.sale_id=$1 OR n.change_sale_id=$1) AND n.reversed_at IS NULL RETURNING o.amount_cents,o.remaining_cents,o.change_sale_id IS NOT NULL is_change`, [req.params.id])).rows;
+      // Troco que tinha ido para o cashback: sai do saldo (o cliente recebe de volta em dinheiro com o cancelamento).
+      const lot = lots.find(l => !l.is_change), changeLot = lots.find(l => l.is_change);
       await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,target_type,target_id) VALUES($1,$2,$3,$4,$5)', [tid(req), req.user.id, 'cancel', 'sale', req.params.id]);
       // Pago no pinpad (TEF): o caixa estorna em seguida; até lá a cobrança aparece em Pendências do pinpad.
       const tefReverse = (await c.query(`SELECT id,method,amount_cents FROM tef_transactions WHERE sale_id=$1 AND status='approved'`, [req.params.id])).rows;
       await c.query('COMMIT');
       res.json({ canceled: true, tef_to_reverse: tefReverse, loyalty_removed: removed.rowCount > 0, loyalty_already_redeemed: kept.rowCount > 0,
         cashback_returned_cents: use?.amount_cents || 0, credit_returned_cents: creditBack?.amount_cents || 0, cashback_removed_cents: lot?.amount_cents || 0,
-        cashback_already_spent_cents: lot ? lot.amount_cents - lot.remaining_cents : 0 });
+        cashback_already_spent_cents: lot ? lot.amount_cents - lot.remaining_cents : 0,
+        change_cashback_removed_cents: changeLot?.amount_cents || 0, change_cashback_already_spent_cents: changeLot ? changeLot.amount_cents - changeLot.remaining_cents : 0 });
     } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
   }));
 

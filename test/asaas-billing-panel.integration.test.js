@@ -5,8 +5,8 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { createStoreFixture } from './helpers/store-fixture.js';
 
-// Central → Cobranças: cadastra quem paga, monta a implantação em 3x e a mensalidade; o dono vê o aviso
-// no painel; bloqueada, a tela de entrada mostra o link para pagar.
+// Central → Cobranças: cadastra quem paga, monta a implantação em 3x e a mensalidade. Vencida: todos os
+// logins veem o aviso administrativo (sem valores); bloqueada, o painel mostra o link para pagar.
 const iso = (offset = 0) => new Date(Date.now() - 3 * 3600000 + offset * 86400000).toISOString().slice(0, 10);
 
 test('central cobra pelo Asaas e o dono vê o aviso e o link', {
@@ -60,18 +60,43 @@ test('central cobra pelo Asaas e o dono vê o aviso e o link', {
     const rows = (await db.query("SELECT kind,value_cents FROM billing_charges ORDER BY created_at, value_cents DESC")).rows;
     assert.deepEqual(rows.map(r => r.kind + ':' + r.value_cents).sort(), ['monthly:175000', 'setup:83333', 'setup:83333', 'setup:83334']);
 
-    // Dono: aviso da parcela que vence hoje, com o botão de pagar.
+    // Em dia (vence hoje): nenhum aviso para ninguém.
+    const quiet = await fetch(base + '/api/billing/notice', { headers: { Authorization: 'Bearer ' + ownerToken } });
+    assert.equal((await quiet.json()).notice, null);
+
+    // Vencida há 1 dia (carência 5): aviso administrativo, sem valores nem link, para todos os logins.
+    await db.query("UPDATE billing_charges SET due_date=$1,status='OVERDUE' WHERE value_cents=83334", [iso(-1)]);
+    const op = await f.addOperator(tenant);
+    for (const t of [ownerToken, op.token]) {
+      const r = await (await fetch(base + '/api/billing/notice', { headers: { Authorization: 'Bearer ' + t } })).json();
+      assert.deepEqual(r.notice, { suspend_on: iso(5), scope: 'store' });
+      assert.doesNotMatch(JSON.stringify(r), /asaas|value|833/);
+    }
     const store = await browser.newContext({ viewport: { width: 1300, height: 900 } });
-    await store.addInitScript(v => sessionStorage.setItem('nv_token', v), ownerToken);
+    await store.addInitScript(v => sessionStorage.setItem('nv_token', v), op.token);
     const sp = await store.newPage(); sp.on('pageerror', e => errors.push(e.message));
     await sp.goto(base + '/loja.html');
-    await sp.waitForSelector('.fp-billing-banner');
-    assert.match(await sp.textContent('.fp-billing-banner'), /vence hoje/);
-    assert.equal(await sp.getAttribute('.fp-billing-banner a', 'href'), 'https://www.asaas.com/i/1');
+    await sp.waitForSelector('dialog.fp-bn-pop[open]');
+    const when = iso(5).split('-').reverse().slice(0, 2).join('/');
+    assert.match(await sp.textContent('.fp-bn-bar'), new RegExp('indisponível a partir de ' + when));
+    assert.match(await sp.textContent('dialog.fp-bn-pop'), /pendência administrativa da loja/);
+    assert.doesNotMatch(await sp.textContent('body'), /R\$ ?833|asaas\.com/);
     await sp.screenshot(shot('loja-aviso'));
+    await sp.click('.fp-bn-ok');
+    await sp.click('.fp-bn-x');
+    assert.equal(await sp.$('.fp-bn-bar'), null);
+    // Pop-up: uma vez por dia por login; a barra fechada não volta na mesma sessão.
+    await sp.reload(); await sp.waitForTimeout(1500);
+    assert.equal(await sp.$('dialog.fp-bn-pop'), null);
+    assert.equal(await sp.$('.fp-bn-bar'), null);
+    // Liberação temporária da central: some o aviso.
+    await db.query('UPDATE billing_accounts SET block_override_until=$1', [iso(3)]);
+    assert.equal((await (await fetch(base + '/api/billing/notice', { headers: { Authorization: 'Bearer ' + ownerToken } })).json()).notice, null);
+    await db.query('UPDATE billing_accounts SET block_override_until=NULL');
 
     // Bloqueada: o painel mostra o link para pagar.
     await db.query("UPDATE billing_charges SET due_date=$1,status='OVERDUE' WHERE value_cents=83334", [iso(-9)]);
+    await store.addInitScript(v => sessionStorage.setItem('nv_token', v), ownerToken);
     const pay = [...payments.values()].find(p => p.value === 833.34); Object.assign(pay, { dueDate: iso(-9), status: 'OVERDUE' });
     const r = await fetch(base + '/api/master/billing/sync', { method: 'POST', headers: { Authorization: 'Bearer ' + masterToken } });
     assert.deepEqual((await r.json()).changes.map(c => c.action), ['blocked']);

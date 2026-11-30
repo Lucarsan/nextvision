@@ -620,7 +620,7 @@ window.addEventListener('fp-wake', refreshVisible);
     if (storeSettings.logo_url) { const img = document.createElement('img'); img.src = storeSettings.logo_url; img.alt = 'Logo da loja'; img.style.cssText = 'width:100%;height:100%;object-fit:contain;border-radius:10px'; $('storeBrandIcon').replaceChildren(img); }
     $('homeFilters').innerHTML = toolbar('home');
     $('homeStatusFilter').innerHTML='<label class="nv-compact-filter"><span class="nv-help">Exibir</span><select aria-label="Exibir pedidos na visão geral" data-filter-scope="home" data-filter="status"><option value="">Todos</option>'+Object.entries(labels).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')+'</select></label>';
-    if (me.role === 'owner') window.fpBillingBanner?.({ path: '/store/billing', token, before: $('syncStatus') });
+    window.fpBillingNotice?.({ token });
     await reload(); if (location.hash === '#orders') await switchView('orders');
   } catch (error) { if (!(error.status === 403 && window.fpBlockedNotice?.($('syncStatus'), error))) feedback(error.message, true); }
 })();

@@ -13,7 +13,7 @@ export function registerNetworkStock(app, { q, db, auth, roles, route, bad, vali
   // PIN de quem faz (quiosque); fora do quiosque, o próprio usuário.
   async function who(req, v) {
     if (!req.user.kiosk) return { id: req.user.id, name: null };
-    const u = v.seller_id ? (await q('SELECT id, name FROM users WHERE id = $1 AND tenant_id = $2 AND active', [v.seller_id, req.user.tenant_id])).rows[0] : null;
+    const u = v.seller_id ? (await q("SELECT id, name FROM users WHERE id = $1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active", [v.seller_id, req.user.tenant_id])).rows[0] : null;
     if (!u || !(await pinOk({ query: q }, bcrypt, u.id, v.seller_pin))) return null;
     return u;
   }

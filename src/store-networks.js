@@ -160,10 +160,13 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
       return { role: 'network', tenant_id: null, network_id: networkId, network_access: f.access, network_unit_ids: ids, access_level: 'full', login_kind: 'email' };
     }
     if (!v.unit_id || !units.has(v.unit_id)) return null;
-    return { role: f.role, tenant_id: v.unit_id, network_id: null, network_access: 'owner', network_unit_ids: [], access_level: f.level, login_kind: f.pin ? 'pin' : 'email' };
+    // Vendedora pode vender também em outras unidades (ex.: venda online lançada em qualquer quiosque): ficam em network_unit_ids.
+    const extra = f.pin ? [...new Set(v.unit_ids || [])].filter(id => id !== v.unit_id) : [];
+    if (extra.some(id => !units.has(id))) return null;
+    return { role: f.role, tenant_id: v.unit_id, network_id: null, network_access: 'owner', network_unit_ids: extra, access_level: f.level, login_kind: f.pin ? 'pin' : 'email' };
   }
   const personOut = u => ({ id: u.id, name: u.name, email: u.login_kind === 'pin' ? null : u.email, active: u.active, function: funcOf(u), unit_id: u.tenant_id || null,
-    unit_ids: u.role === 'network' ? (u.network_unit_ids || []) : [], has_pin: !!u.pin_hash, created_at: u.created_at });
+    unit_ids: u.role === 'network' || u.login_kind === 'pin' ? (u.network_unit_ids || []) : [], has_pin: !!u.pin_hash, created_at: u.created_at });
 
   app.get('/api/master/networks/:id/people', ...master, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'ID inválido');
@@ -198,7 +201,8 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
     const cur = (await q(`SELECT u.*, coalesce(u.network_id, t.network_id) net FROM users u LEFT JOIN tenants t ON t.id = u.tenant_id
       WHERE u.id = $1 AND u.role IN ('network', 'owner', 'operator') AND u.login_kind <> 'kiosk'`, [req.params.id])).rows[0];
     if (!cur?.net) return bad(res, 404, 'Pessoa não encontrada nesta rede');
-    const merged = { function: v.function ?? funcOf(cur), unit_id: v.unit_id !== undefined ? v.unit_id : cur.tenant_id, unit_ids: v.unit_ids ?? cur.network_unit_ids };
+    const keepIds = !v.function || v.function === funcOf(cur);
+    const merged = { function: v.function ?? funcOf(cur), unit_id: v.unit_id !== undefined ? v.unit_id : cur.tenant_id, unit_ids: v.unit_ids ?? (keepIds ? cur.network_unit_ids : []) };
     const p = placement(merged, cur.net, await networkUnits(cur.net)); if (!p) return bad(res, 400, 'Escolha a unidade (ou as unidades do supervisor) desta rede');
     const isPin = p.login_kind === 'pin';
     // Deixar de ser vendedora exige e-mail real; virar vendedora troca o e-mail por um interno.
@@ -224,7 +228,7 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
     const r = await q(`SELECT u.id, u.name, u.email, u.active, u.role, u.tenant_id, u.network_access, u.network_unit_ids, u.access_level, u.login_kind, u.pin_hash, u.created_at
       FROM users u LEFT JOIN tenants t ON t.id = u.tenant_id
       WHERE (u.network_id = $1 OR (t.network_id = $1 AND u.role IN ('owner', 'operator'))) AND u.login_kind <> 'kiosk'
-        AND (NOT $2::boolean OR (u.login_kind = 'pin' AND u.tenant_id = ANY($3::uuid[])))
+        AND (NOT $2::boolean OR (u.login_kind = 'pin' AND (u.tenant_id = ANY($3::uuid[]) OR u.network_unit_ids && $3::uuid[])))
       ORDER BY CASE WHEN u.role = 'network' THEN 0 ELSE 1 END, lower(coalesce(t.unit_label, t.name, '')), lower(u.name)`, [req.user.network_id, sup, req.user.network_unit_ids || []]);
     res.set('Cache-Control', 'no-store').json(r.rows.map(u => ({ ...personOut(u), me: u.id === req.user.id })));
   }));

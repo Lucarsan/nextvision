@@ -94,7 +94,7 @@ export function registerTraining(app, { q, db, auth, roles, route, bad, valid, a
     const t = (await q('SELECT network_id FROM tenants WHERE id = $1', [req.user.tenant_id])).rows[0];
     if (!t?.network_id) return res.set('Cache-Control', 'no-store').json({ videos: [], sellers: [] });
     const videos = (await videosFor(t.network_id, 'seller')).rows;
-    const sellers = (await q("SELECT id, name FROM users WHERE tenant_id = $1 AND active AND login_kind = 'pin' ORDER BY lower(name)", [req.user.tenant_id])).rows;
+    const sellers = (await q("SELECT id, name FROM users WHERE (tenant_id = $1 OR (login_kind = 'pin' AND $1 = ANY(network_unit_ids))) AND active AND login_kind = 'pin' ORDER BY lower(name)", [req.user.tenant_id])).rows;
     const views = (await viewsOf(sellers.map(s => s.id), videos)).rows;
     res.set('Cache-Control', 'no-store').json({
       done_percent: DONE_PERCENT, videos: videos.map(pub),
@@ -104,7 +104,7 @@ export function registerTraining(app, { q, db, auth, roles, route, bad, valid, a
   app.post('/api/store/kiosk/training/:id/start', ...staff, limiter(60), route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'ID inválido');
     const v = valid(z.object({ seller_id: uuid, pin: z.string().regex(/^\d{4}$/) }).strict(), req, res); if (!v) return;
-    const s = (await q("SELECT u.id, t.network_id FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = $1 AND u.tenant_id = $2 AND u.active AND u.login_kind = 'pin'", [v.seller_id, req.user.tenant_id])).rows[0];
+    const s = (await q("SELECT u.id, t.network_id FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = $1 AND (u.tenant_id = $2 OR (u.login_kind = 'pin' AND $2 = ANY(u.network_unit_ids))) AND u.active AND u.login_kind = 'pin'", [v.seller_id, req.user.tenant_id])).rows[0];
     if (!s || !(await pinOk({ query: q }, bcrypt, s.id, v.pin))) return bad(res, 401, 'PIN incorreto');
     const video = (await videosFor(s.network_id, 'seller')).rows.find(x => x.id === req.params.id);
     if (!video) return bad(res, 404, 'Vídeo não encontrado');

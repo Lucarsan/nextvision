@@ -15,7 +15,7 @@
   const wherePicker = (p, units) => '<div class="pWhere">'
     + '<span class="pAll ct-muted"' + (p.function === 'dono' ? '' : ' hidden') + '>Todas as unidades</span>'
     + '<select class="pUnit"' + (['dono', 'supervisor'].includes(p.function) ? ' hidden' : '') + '><option value="">Escolha…</option>' + units.map(u => '<option value="' + safe(u.id) + '"' + (u.id === p.unit_id ? ' selected' : '') + '>' + safe(unitName(u)) + '</option>').join('') + '</select>'
-    + '<div class="pUnits"' + (p.function === 'supervisor' ? '' : ' hidden') + ' style="display:flex;flex-wrap:wrap;gap:4px 10px">' + units.map(u => '<label style="display:inline-flex;gap:4px;align-items:center;font-weight:500"><input type="checkbox" value="' + safe(u.id) + '"' + ((p.unit_ids || []).includes(u.id) ? ' checked' : '') + '>' + safe(unitName(u)) + '</label>').join('') + '</div></div>';
+    + '<div class="pUnits"' + (['supervisor', 'vendedora'].includes(p.function) ? '' : ' hidden') + ' style="display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px"><span class="pExtra ct-muted"' + (p.function === 'vendedora' ? '' : ' hidden') + ' style="width:100%">Também vende em:</span>' + units.map(u => '<label style="display:inline-flex;gap:4px;align-items:center;font-weight:500"><input type="checkbox" value="' + safe(u.id) + '"' + ((p.unit_ids || []).includes(u.id) ? ' checked' : '') + '>' + safe(unitName(u)) + '</label>').join('') + '</div></div>';
   const personRow = (p, units) => '<tr data-id="' + safe(p.id || '') + '"' + (p.id ? '' : ' class="pNew"') + '>'
     + '<td><input class="pName" maxlength="120" value="' + safe(p.name || '') + '" placeholder="Nome" style="width:170px"></td>'
     + '<td><input class="pEmail" type="email" maxlength="200" value="' + safe(p.email || '') + '" placeholder="email@exemplo.com" style="width:210px"' + ((p.function || 'vendedora') === 'vendedora' ? ' hidden' : '') + '><span class="pNoEmail ct-muted"' + ((p.function || 'vendedora') === 'vendedora' ? '' : ' hidden') + '>sem login</span></td>'
@@ -33,13 +33,14 @@
     const pin = row.querySelector('.pPin').value.trim(); if (pin) body.pin = pin;
     if (func === 'supervisor') body.unit_ids = [...row.querySelectorAll('.pUnits input:checked')].map(i => i.value);
     else if (func !== 'dono') body.unit_id = row.querySelector('.pUnit').value || null;
+    if (func === 'vendedora') body.unit_ids = [...row.querySelectorAll('.pUnits input:checked')].map(i => i.value).filter(id => id !== body.unit_id);
     const act = row.querySelector('.pActive'); if (act) body.active = act.checked;
     return body;
   };
   function bindPeople(net, units, act) {
     document.querySelectorAll('.pFunc').forEach(sel => sel.onchange = () => {
       const w = sel.closest('tr').querySelector('.pWhere'), f = sel.value;
-      w.querySelector('.pAll').hidden = f !== 'dono'; w.querySelector('.pUnit').hidden = ['dono', 'supervisor'].includes(f); w.querySelector('.pUnits').hidden = f !== 'supervisor';
+      w.querySelector('.pAll').hidden = f !== 'dono'; w.querySelector('.pUnit').hidden = ['dono', 'supervisor'].includes(f); w.querySelector('.pUnits').hidden = !['supervisor', 'vendedora'].includes(f); w.querySelector('.pExtra').hidden = f !== 'vendedora';
       const tr = sel.closest('tr'); tr.querySelector('.pEmail').hidden = f === 'vendedora'; tr.querySelector('.pNoEmail').hidden = f !== 'vendedora';
     });
     document.querySelectorAll('.pSave').forEach(b => b.onclick = act(async () => {

@@ -62,7 +62,7 @@ export function registerWarranty(app, { q, auth, roles, route, bad, valid, audit
     if (s.canceled_at) return bad(res, 409, 'Esta venda foi cancelada');
     let by = req.user.id;
     if (req.user.kiosk) {
-      const who = v.seller_id ? (await q('SELECT id, name FROM users WHERE id = $1 AND tenant_id = $2 AND active', [v.seller_id, req.user.tenant_id])).rows[0] : null;
+      const who = v.seller_id ? (await q("SELECT id, name FROM users WHERE id = $1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active", [v.seller_id, req.user.tenant_id])).rows[0] : null;
       if (!who || !(await pinOk({ query: q }, bcrypt, who.id, v.seller_pin))) return bad(res, 401, 'PIN incorreto');
       by = who.id;
     }

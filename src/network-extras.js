@@ -32,7 +32,7 @@ export function registerNetworkExtras(app, { q, db, auth, roles, route, bad, val
       const log = (field, oldV, newV) => c.query('INSERT INTO sale_corrections(sale_id,tenant_id,field,old_value,new_value,reason,corrected_by) VALUES($1,$2,$3,$4,$5,$6,$7)', [s.id, s.tenant_id, field, oldV, newV, v.reason, req.user.id]);
       const out = {};
       if (v.seller_id && v.seller_id !== s.seller_id) {
-        const who = (await c.query("SELECT id,name FROM users WHERE id=$1 AND tenant_id=$2 AND active AND login_kind='pin'", [v.seller_id, s.tenant_id])).rows[0];
+        const who = (await c.query("SELECT id,name FROM users WHERE id=$1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND login_kind='pin'", [v.seller_id, s.tenant_id])).rows[0];
         if (!who) { await c.query('ROLLBACK'); return bad(res, 400, 'Vendedora não é desta unidade'); }
         await c.query('UPDATE sales SET seller_id=$2 WHERE id=$1', [s.id, who.id]); await log('seller', s.seller_id, who.id); out.seller = who.name;
       }
@@ -81,7 +81,7 @@ export function registerNetworkExtras(app, { q, db, auth, roles, route, bad, val
   }));
   app.get('/api/network/units/:id/sellers', ...network, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success || !inScope(req, req.params.id)) return bad(res, 404, 'Unidade não encontrada');
-    const r = await q("SELECT u.id,u.name FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.tenant_id=$1 AND t.network_id=$2 AND u.active AND u.login_kind='pin' ORDER BY u.name", [req.params.id, req.user.network_id]);
+    const r = await q("SELECT u.id,u.name FROM users u JOIN tenants t ON t.id=$1 WHERE (u.tenant_id=$1 OR $1=ANY(u.network_unit_ids)) AND t.network_id=$2 AND u.active AND u.login_kind='pin' ORDER BY u.name", [req.params.id, req.user.network_id]);
     res.json(r.rows);
   }));
   app.get('/api/network/customers/search', ...network, route(async (req, res) => {
@@ -114,7 +114,7 @@ export function registerNetworkExtras(app, { q, db, auth, roles, route, bad, val
     let who = null;
     if (!req.user.kiosk) who = { id: req.user.id, name: null };
     else if (v.seller_id && v.seller_pin) {
-      const u = (await q("SELECT id,name FROM users WHERE id=$1 AND tenant_id=$2 AND active", [v.seller_id, req.user.tenant_id])).rows[0];
+      const u = (await q("SELECT id,name FROM users WHERE id=$1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active", [v.seller_id, req.user.tenant_id])).rows[0];
       if (u && await pinOk({ query: q }, bcrypt, u.id, v.seller_pin)) who = u;
     } else if (v.supervisor_pin) who = await authorizerByPin({ query: q }, bcrypt, req.user.tenant_id, v.supervisor_pin);
     if (!who) return bad(res, 401, 'PIN incorreto');

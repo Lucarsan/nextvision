@@ -40,7 +40,7 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
     return (await q("SELECT id, name FROM store_networks WHERE hostname = $1 AND status = 'active'", [host])).rows[0] || null;
   };
   const unitsOf = networkId => q(`SELECT t.id, coalesce(t.unit_label, t.name) label,
-      coalesce((SELECT json_agg(u.name ORDER BY lower(u.name)) FROM users u WHERE u.tenant_id = t.id AND u.active AND u.login_kind = 'pin'), '[]') sellers
+      coalesce((SELECT json_agg(u.name ORDER BY lower(u.name)) FROM users u WHERE (u.tenant_id = t.id OR t.id = ANY(u.network_unit_ids)) AND u.active AND u.login_kind = 'pin'), '[]') sellers
     FROM tenants t WHERE t.network_id = $1 AND t.status IN ('trial', 'active') ORDER BY lower(coalesce(t.unit_label, t.name))`, [networkId]);
 
   // Tela "Entrar na unidade": unidades da rede deste endereço, com o primeiro nome das vendedoras.
@@ -86,7 +86,7 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
   const staff = [auth, roles('owner', 'operator')];
   // Vendedoras da unidade (as que confirmam venda com PIN).
   app.get('/api/store/kiosk/sellers', ...staff, route(async (req, res) => {
-    const r = await q("SELECT id, name FROM users WHERE tenant_id = $1 AND active AND login_kind = 'pin' ORDER BY lower(name)", [req.user.tenant_id]);
+    const r = await q("SELECT id, name FROM users WHERE (tenant_id = $1 OR (login_kind = 'pin' AND $1 = ANY(network_unit_ids))) AND active AND login_kind = 'pin' ORDER BY lower(name)", [req.user.tenant_id]);
     const t = (await q('SELECT name, unit_label, pin_sales, network_id, depot FROM tenants WHERE id = $1', [req.user.tenant_id])).rows[0];
     res.set('Cache-Control', 'no-store').json({ sellers: r.rows, unit: { name: t.name, label: t.unit_label || t.name, pin_sales: t.pin_sales, network: !!t.network_id, depot: !!t.depot }, kiosk: !!req.user.kiosk });
   }));
@@ -94,7 +94,7 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
   // Confere o PIN na hora em que a vendedora toca no nome (a venda confere de novo ao gravar).
   app.post('/api/store/kiosk/check-pin', ...staff, limiter(60, 300000), route(async (req, res) => {
     const v = valid(z.object({ seller_id: uuid, pin: PIN }).strict(), req, res); if (!v) return;
-    const s = (await q("SELECT id, name FROM users WHERE id = $1 AND tenant_id = $2 AND active AND login_kind = 'pin'", [v.seller_id, req.user.tenant_id])).rows[0];
+    const s = (await q("SELECT id, name FROM users WHERE id = $1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND login_kind = 'pin'", [v.seller_id, req.user.tenant_id])).rows[0];
     if (!s || !(await pinOk({ query: q }, bcrypt, s.id, v.pin))) return bad(res, 401, 'PIN incorreto');
     res.json({ ok: true, id: s.id, name: s.name });
   }));
@@ -106,7 +106,7 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
     const v = valid(z.object({ seller_id: uuid, pin: PIN, from: ymd.optional(), to: ymd.optional() }).strict(), req, res); if (!v) return;
     const tz = 'America/Fortaleza', tenant = req.user.tenant_id;
     if (!!v.from !== !!v.to) return bad(res, 400, 'Escolha a data inicial e a final');
-    const s = (await q("SELECT id, name, commission_percent FROM users WHERE id = $1 AND tenant_id = $2 AND active AND login_kind = 'pin'", [v.seller_id, tenant])).rows[0];
+    const s = (await q("SELECT id, name, commission_percent FROM users WHERE id = $1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND login_kind = 'pin'", [v.seller_id, tenant])).rows[0];
     if (!s || !(await pinOk({ query: q }, bcrypt, s.id, v.pin))) return bad(res, 401, 'PIN incorreto');
     const today = `(x.created_at AT TIME ZONE '${tz}')::date = (now() AT TIME ZONE '${tz}')::date`;
     const month = `x.created_at >= (date_trunc('month', now() AT TIME ZONE '${tz}') AT TIME ZONE '${tz}')`;

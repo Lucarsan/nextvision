@@ -41,7 +41,7 @@ export function registerStorePerformance(app, { q, route, bad, valid, audit, gua
         coalesce(i.addons,0) addons,coalesce(i.baths,0) baths,coalesce(i.services,0) services,
         (SELECT g.target_cents FROM store_goals g WHERE g.tenant_id=$1 AND g.user_id=u.id AND g.month<=$2::date ORDER BY g.month DESC LIMIT 1) goal_cents_raw
       FROM users u LEFT JOIN t ON t.seller_id=u.id LEFT JOIN i ON i.seller_id=u.id
-      WHERE u.tenant_id=$1 AND u.role IN ('owner','operator') AND (u.active OR t.sales>0)
+      WHERE (u.tenant_id=$1 OR (u.login_kind='pin' AND $1=ANY(u.network_unit_ids))) AND u.role IN ('owner','operator') AND (u.active OR t.sales>0)
       ORDER BY coalesce(i.services_cents,0) DESC,lower(u.name)`, [tid(req), first])).rows;
     const goal = (await q(`SELECT target_cents,to_char(month,'YYYY-MM') since FROM store_goals WHERE tenant_id=$1 AND user_id IS NULL AND month<=$2::date ORDER BY month DESC LIMIT 1`, [tid(req), first])).rows[0] || null;
     const base = p => p.commission_base === 'all' ? Number(p.total_cents) : p.commission_base === 'services' ? Number(p.services_cents) : Number(p.addons_cents);

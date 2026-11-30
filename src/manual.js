@@ -35,7 +35,7 @@ export function registerManual(app, { q, auth, roles, route, bad, valid, uuid, r
     if (!['owner', 'operator'].includes(req.user.role)) { bad(res, 403, 'Sem permissão'); return null; }
     let t; try { t = jwt.verify(sessionToken || '', secret, { algorithms: ['HS256'] }); } catch { bad(res, 410, 'Manual fechado. Toque no seu nome e digite o PIN de novo.'); return null; }
     if (!t.ms || t.tid !== req.user.tenant_id) { bad(res, 410, 'Manual fechado. Toque no seu nome e digite o PIN de novo.'); return null; }
-    const ok = (await q("SELECT 1 FROM users WHERE id = $1 AND tenant_id = $2 AND active AND login_kind = 'pin'", [t.uid, req.user.tenant_id])).rowCount;
+    const ok = (await q("SELECT 1 FROM users WHERE id = $1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND login_kind = 'pin'", [t.uid, req.user.tenant_id])).rowCount;
     if (!ok) { bad(res, 410, 'Manual fechado.'); return null; }
     return { userId: t.uid, kind: 'seller', tenantId: req.user.tenant_id };
   }
@@ -43,14 +43,14 @@ export function registerManual(app, { q, auth, roles, route, bad, valid, uuid, r
   // Quiosque: abre o manual da vendedora com o PIN.
   app.post('/api/store/kiosk/manual/session', ...staff, limiter(60), route(async (req, res) => {
     const v = valid(z.object({ seller_id: uuid, pin: z.string().regex(/^\d{4}$/) }).strict(), req, res); if (!v) return;
-    const s = (await q("SELECT id, name FROM users WHERE id = $1 AND tenant_id = $2 AND active AND login_kind = 'pin'", [v.seller_id, req.user.tenant_id])).rows[0];
+    const s = (await q("SELECT id, name FROM users WHERE id = $1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND login_kind = 'pin'", [v.seller_id, req.user.tenant_id])).rows[0];
     if (!s || !(await pinOk({ query: q }, bcrypt, s.id, v.pin))) return bad(res, 401, 'PIN incorreto');
     const token = jwt.sign({ ms: 1, uid: s.id, tid: req.user.tenant_id }, secret, { algorithm: 'HS256', expiresIn: '2h' });
     res.set('Cache-Control', 'no-store').json({ token, who: { id: s.id, name: s.name }, groups: groups('seller'), pages: listOut('seller', await manualReads(q, [s.id])) });
   }));
   // Quiosque: quantas páginas cada vendedora da unidade já leu (para a tela do Treinamento).
   app.get('/api/store/kiosk/manual/status', ...staff, route(async (req, res) => {
-    const sellers = (await q("SELECT id, name FROM users WHERE tenant_id = $1 AND active AND login_kind = 'pin' ORDER BY lower(name)", [req.user.tenant_id])).rows;
+    const sellers = (await q("SELECT id, name FROM users WHERE (tenant_id = $1 OR (login_kind = 'pin' AND $1 = ANY(network_unit_ids))) AND active AND login_kind = 'pin' ORDER BY lower(name)", [req.user.tenant_id])).rows;
     const reads = await manualReads(q, sellers.map(s => s.id));
     res.set('Cache-Control', 'no-store').json({ total: pagesFor('seller').length, sellers: sellers.map(s => { const m = manualSummary('seller', reads.filter(r => r.user_id === s.id)); return { id: s.id, name: s.name, done: m.done, opened: m.opened }; }) });
   }));

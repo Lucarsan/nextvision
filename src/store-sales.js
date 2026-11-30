@@ -230,7 +230,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     // Quiosque: quem abre o caixa confirma com o próprio PIN e fica registrado como responsável pela abertura.
     let openerId = req.user.id;
     if (req.user.kiosk) {
-      const who = v.seller_id ? (await q("SELECT id FROM users WHERE id=$1 AND tenant_id=$2 AND active", [v.seller_id, tid(req)])).rows[0] : null;
+      const who = v.seller_id ? (await q("SELECT id FROM users WHERE id=$1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active", [v.seller_id, tid(req)])).rows[0] : null;
       if (!who || !(await pinOk({ query: q }, bcrypt, who.id, v.seller_pin))) return bad(res, 401, 'PIN incorreto');
       openerId = who.id;
     }
@@ -250,7 +250,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     if (v.kind !== 'expense' && v.method !== 'cash') return bad(res, 400, 'Sangria e suprimento são sempre em dinheiro');
     // Quiosque: sangria e saídas registradas com o PIN de quem fez.
     if (req.user.kiosk) {
-      const who = v.seller_id ? (await q("SELECT id,name FROM users WHERE id=$1 AND tenant_id=$2 AND active",[v.seller_id, tid(req)])).rows[0] : null;
+      const who = v.seller_id ? (await q("SELECT id,name FROM users WHERE id=$1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active",[v.seller_id, tid(req)])).rows[0] : null;
       if (!who || !(await pinOk({ query: q }, bcrypt, who.id, v.seller_pin))) return bad(res, 401, 'PIN incorreto');
       v.note = ((v.note ? v.note + ' · ' : '') + 'por ' + who.name).slice(0, 200);
     }
@@ -311,7 +311,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     const v = valid(z.object({ counted_cash_cents: cents, note: z.string().trim().max(400).default(''), seller_id: uuid.optional(), seller_pin: z.string().regex(/^\d{4}$/).optional() }).strict(), req, res); if (!v) return;
     let closerId = req.user.id;
     if (req.user.kiosk) {
-      const who = v.seller_id ? (await q("SELECT id,name FROM users WHERE id=$1 AND tenant_id=$2 AND active", [v.seller_id, tid(req)])).rows[0] : null;
+      const who = v.seller_id ? (await q("SELECT id,name FROM users WHERE id=$1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active", [v.seller_id, tid(req)])).rows[0] : null;
       if (!who || !(await pinOk({ query: q }, bcrypt, who.id, v.seller_pin))) return bad(res, 401, 'PIN incorreto');
       v.note = ((v.note ? v.note + ' · ' : '') + 'fechado por ' + who.name).slice(0, 400);
       closerId = who.id; // quem digitou o PIN fica como responsável pelo fechamento
@@ -1081,7 +1081,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // ---------- Vendedores ----------
   // Logins ativos da loja (dono e operadores, cadastrados na central). Pré-seleciona quem fez a última venda.
   app.get('/api/store/sales/sellers', ...guard, route(async (req, res) => {
-    const u = await q("SELECT id,name,role FROM users WHERE tenant_id=$1 AND active AND role IN ('owner','operator') ORDER BY lower(name)", [tid(req)]);
+    const u = await q("SELECT id,name,role FROM users WHERE (tenant_id = $1 OR (login_kind = 'pin' AND $1 = ANY(network_unit_ids))) AND active AND role IN ('owner','operator') ORDER BY lower(name)", [tid(req)]);
     const last = await q('SELECT seller_id FROM sales WHERE tenant_id=$1 AND seller_id IS NOT NULL ORDER BY created_at DESC LIMIT 1', [tid(req)]);
     const lastId = last.rows[0]?.seller_id;
     res.set('Cache-Control', 'no-store');
@@ -1169,7 +1169,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       await c.query('BEGIN');
       await c.query("SELECT pg_advisory_xact_lock(hashtext('fp-pending:'||$1))", [tid(req)]);
       const sellerId = v.seller_id || req.user.id;
-      if (!(await c.query("SELECT 1 FROM users WHERE id=$1 AND tenant_id=$2 AND active AND role IN ('owner','operator')", [sellerId, tid(req)])).rowCount) { await c.query('ROLLBACK'); return bad(res, 400, 'Vendedor inválido. Atualize a página.'); }
+      if (!(await c.query("SELECT 1 FROM users WHERE id=$1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND role IN ('owner','operator')", [sellerId, tid(req)])).rowCount) { await c.query('ROLLBACK'); return bad(res, 400, 'Vendedor inválido. Atualize a página.'); }
       let customerId = v.customer_id || null;
       if (customerId && !(await c.query('SELECT 1 FROM customers WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL', [customerId, tid(req)])).rowCount) { await c.query('ROLLBACK'); return bad(res, 400, 'Cliente inválido'); }
       if (v.new_customer) {
@@ -1419,7 +1419,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       if (!s.rowCount) { await c.query('ROLLBACK'); return bad(res, 409, 'Abra o caixa antes de registrar vendas'); }
       if (pendingId && !(await c.query('SELECT 1 FROM pending_sales WHERE id=$1 AND tenant_id=$2 AND paid_sale_id IS NULL AND canceled_at IS NULL FOR UPDATE', [pendingId, tid(req)])).rowCount) { await c.query('ROLLBACK'); return bad(res, 409, 'Esta venda já foi recebida ou cancelada. Atualize a lista.'); }
       const sellerId = v.seller_id || req.user.id;
-      if (!(await c.query("SELECT 1 FROM users WHERE id=$1 AND tenant_id=$2 AND active AND role IN ('owner','operator')", [sellerId, tid(req)])).rowCount) { await c.query('ROLLBACK'); return bad(res, 400, 'Vendedor inválido. Atualize a página.'); }
+      if (!(await c.query("SELECT 1 FROM users WHERE id=$1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND role IN ('owner','operator')", [sellerId, tid(req)])).rowCount) { await c.query('ROLLBACK'); return bad(res, 400, 'Vendedor inválido. Atualize a página.'); }
       // Unidade de rede (quiosque): a venda só grava com a vendedora escolhida e o PIN dela.
       const pinSales = req.user.kiosk || (await c.query('SELECT pin_sales FROM tenants WHERE id=$1', [tid(req)])).rows[0]?.pin_sales;
       if (pinSales) {

@@ -19,7 +19,7 @@ export function registerNetworkGoals(app, { q, auth, roles, route, bad, valid, a
         (SELECT coalesce(json_agg(json_build_object('id',u.id,'name',u.name,
             'goal_cents',(SELECT g.target_cents FROM store_goals g WHERE g.tenant_id=t.id AND g.user_id=u.id AND g.month <= $2::date ORDER BY g.month DESC LIMIT 1),
             'sold_cents',(SELECT coalesce(sum(s.total_cents - s.shipping_cents),0) FROM sales s WHERE s.tenant_id=t.id AND s.seller_id=u.id AND s.canceled_at IS NULL AND to_char(s.created_at AT TIME ZONE '${TZ}','YYYY-MM') = $3)) ORDER BY u.name),'[]')
-          FROM users u WHERE u.tenant_id=t.id AND u.active AND u.login_kind='pin') sellers
+          FROM users u WHERE (u.tenant_id=t.id OR t.id=ANY(u.network_unit_ids)) AND u.active AND u.login_kind='pin') sellers
       FROM tenants t WHERE t.network_id=$1 AND NOT t.depot AND ($4::uuid[] IS NULL OR t.id = ANY($4)) ORDER BY lower(coalesce(t.unit_label,t.name))`, [req.user.network_id, first, month, scope(req)])).rows;
     const sold = units.reduce((a, u) => a + Number(u.sold_cents), 0);
     res.set('Cache-Control', 'no-store').json({ month, can_edit_network: req.user.network_access !== 'supervisor',

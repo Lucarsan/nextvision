@@ -42,7 +42,7 @@ export function registerSelfService(app, { q, auth, roles, route, bad, valid, au
   // Vendedora troca o próprio PIN no quiosque.
   app.post('/api/store/kiosk/change-pin', auth, roles('owner', 'operator'), limiter(20), route(async (req, res) => {
     const v = valid(z.object({ seller_id: uuid, current_pin: z.string().regex(/^\d{4}$/), new_pin: z.string().regex(/^\d{4}$/, 'O PIN tem 4 números') }).strict(), req, res); if (!v) return;
-    const s = (await q("SELECT id FROM users WHERE id=$1 AND tenant_id=$2 AND active AND login_kind='pin'", [v.seller_id, req.user.tenant_id])).rows[0];
+    const s = (await q("SELECT id FROM users WHERE id=$1 AND (tenant_id = $2 OR (login_kind = 'pin' AND $2 = ANY(network_unit_ids))) AND active AND login_kind='pin'", [v.seller_id, req.user.tenant_id])).rows[0];
     if (!s || !(await pinOk({ query: q }, bcrypt, s.id, v.current_pin))) return bad(res, 401, 'PIN atual incorreto');
     if (v.current_pin === v.new_pin) return bad(res, 400, 'O novo PIN precisa ser diferente do atual');
     if (/^(\d)\1{3}$|^(0123|1234|2345|3456|4567|5678|6789|9876|8765|7654|6543|5432|4321|3210)$/.test(v.new_pin)) return bad(res, 400, 'PIN fácil demais (números repetidos ou em sequência). Escolha outro.');

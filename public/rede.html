@@ -223,8 +223,15 @@
         <label>Função<select id="pnFunc"><option value="vendedora">Vendedora (PIN)</option><option value="supervisor">Supervisor (e-mail e senha)</option></select></label>
         <label id="pnUnitL">Unidade<select id="pnUnit"></select></label>
         <label id="pnMailL" hidden>E-mail<input id="pnMail" type="email"></label></div>
-        <div id="pnUnitsL" hidden><p class="soft">Unidades do supervisor</p><div id="pnUnits" class="checks"></div></div>
+        <div id="pnUnitsL"><p class="soft" id="pnUnitsT">Também vende em (opcional: para quem lança vendas em mais de uma unidade, como a venda online)</p><div id="pnUnits" class="checks"></div></div>
         <div class="actions"><button type="button" class="btn" id="pnSave">Cadastrar</button></div></div></section>
+      <dialog id="puDlg" style="max-width:520px;border:1px solid #ddd;border-radius:10px;padding:18px">
+          <h3 id="puTitle" style="margin-top:0">Unidades da vendedora</h3>
+          <p class="soft">Ela continua cadastrada em <b id="puHome"></b>. Marque as outras unidades onde ela também pode tocar no nome e digitar o PIN para lançar vendas.</p>
+          <div id="puUnits" class="checks"></div>
+          <div class="actions"><button type="button" class="btn" id="puSave">Salvar</button> <button type="button" class="btn" id="puCancel">Cancelar</button></div>
+          <p class="soft" id="puMsg"></p>
+        </dialog>
       <section class="card block" id="pcCard"><header class="bh"><button type="button" class="btog" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><h2>Pessoas</h2><span class="hint"></span></header><div class="bb"><div class="wrap"><table><thead><tr><th>Nome</th><th>Função</th><th>Unidade(s)</th><th>Situação</th><th></th></tr></thead><tbody id="pcRows"></tbody></table></div><p class="soft" id="pcMsg"></p></div></section>
       <section class="card block" id="bKiosk"><header class="bh"><button type="button" class="btog" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><h2>Senha do computador do quiosque</h2><span class="hint">A senha antiga para de valer na hora</span></header><div class="bb"><div class="wrap"><table class="narrow"><tbody id="kpRows"></tbody></table></div></div></section>
       <section class="card block" id="bDenied"><header class="bh"><button type="button" class="btog" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><h2>Tentativas de acesso recusadas</h2><span class="hint">Senha usada fora do computador da unidade (últimos 30 dias)</span></header><div class="bb"><p class="soft" id="dnLocks"></p><div class="wrap"><table class="narrow"><thead><tr><th>Quando</th><th>Quem</th><th>Unidade</th></tr></thead><tbody id="dnRows"></tbody></table></div></div></section>
@@ -531,12 +538,20 @@
     $('pcNewBlock').hidden = !owner;
     $('pnUnit').innerHTML = unitsList.map(u => '<option value="' + safe(u.id) + '">' + safe(u.name) + '</option>').join('');
     $('pnUnits').innerHTML = unitsList.map(u => '<label style="display:inline-flex;gap:4px;margin-right:8px"><input type="checkbox" class="pnU" value="' + safe(u.id) + '">' + safe(u.name) + '</label>').join('');
-    $('pcRows').innerHTML = list.map(p => '<tr' + (p.active ? '' : ' style="opacity:.5"') + '><td>' + safe(p.name) + (p.email ? '<br><span class="soft">' + safe(p.email) + '</span>' : '') + '</td><td>' + (FN[p.function] || p.function) + '</td><td>' + safe(p.unit_id ? uname(p.unit_id) : (p.unit_ids || []).map(uname).join(', ') || (p.function === 'dono' ? 'todas' : '')) + '</td><td>' + (p.active ? 'ativo' : 'desativado') + '</td><td style="white-space:nowrap">'
+    $('pcRows').innerHTML = list.map(p => '<tr' + (p.active ? '' : ' style="opacity:.5"') + '><td>' + safe(p.name) + (p.email ? '<br><span class="soft">' + safe(p.email) + '</span>' : '') + '</td><td>' + (FN[p.function] || p.function) + '</td><td>' + safe(p.unit_id ? [p.unit_id, ...(p.unit_ids || [])].map(uname).join(', ') : (p.unit_ids || []).map(uname).join(', ') || (p.function === 'dono' ? 'todas' : '')) + '</td><td>' + (p.active ? 'ativo' : 'desativado') + '</td><td style="white-space:nowrap">'
       + (p.active && (p.function === 'vendedora' || (owner && p.has_pin) || p.me) ? btn('pcPin', p.id, 'Novo PIN') : '')
       + (owner && p.function === 'supervisor' && p.active ? btn('pcLink', p.id, 'Reenviar link de senha') : '')
+      + (owner && p.function === 'vendedora' && p.active ? btn('pcUnits', p.id, 'Unidades') : '')
       + (owner && ['vendedora', 'supervisor'].includes(p.function) && !p.me ? btn('pcTog', p.id, p.active ? 'Desativar' : 'Reativar').replace('data-id', 'data-on="' + (p.active ? '0' : '1') + '" data-id') : '') + '</td></tr>').join('') || '<tr><td colspan="5" class="soft">Ninguém para mostrar.</td></tr>';
     const msg = t => { $('pcMsg').textContent = t; };
     document.querySelectorAll('.pcPin').forEach(b => b.onclick = async () => { if (!confirm('Gerar um PIN novo? O PIN antigo para de valer na hora.')) return; try { const r = await api('/network/people/' + b.dataset.id + '/new-pin', 'POST', {}); msg(''); alert('Novo PIN de ' + r.name + ': ' + r.pin + '\n\nPasse o PIN só para a pessoa. Ela pode trocar no quiosque em "Trocar meu PIN".'); } catch (e) { msg(e.message); } });
+    document.querySelectorAll('.pcUnits').forEach(b => b.onclick = () => {
+      const p = list.find(x => x.id === b.dataset.id); if (!p) return;
+      $('puTitle').textContent = 'Unidades de ' + p.name; $('puHome').textContent = uname(p.unit_id); $('puMsg').textContent = '';
+      $('puUnits').innerHTML = unitsList.filter(u => u.id !== p.unit_id).map(u => '<label style="display:inline-flex;gap:4px;margin-right:8px"><input type="checkbox" class="puU" value="' + safe(u.id) + '"' + ((p.unit_ids || []).includes(u.id) ? ' checked' : '') + '>' + safe(u.name) + '</label>').join('');
+      $('puSave').onclick = async () => { try { await api('/network/people/' + p.id, 'PATCH', { unit_ids: [...document.querySelectorAll('.puU:checked')].map(x => x.value) }); $('puDlg').close(); await loadPeople(); msg('Unidades de ' + p.name + ' salvas.'); } catch (e) { $('puMsg').textContent = e.message; } };
+      $('puDlg').showModal();
+    });
     document.querySelectorAll('.pcLink').forEach(b => b.onclick = async () => { try { await api('/network/people/' + b.dataset.id + '/password-link', 'POST', {}); msg('Link de senha enviado por e-mail.'); } catch (e) { msg(e.message); } });
     document.querySelectorAll('.pcTog').forEach(b => b.onclick = async () => { const on = b.dataset.on === '1'; if (!on && !confirm('Desativar este acesso? A pessoa deixa de entrar na hora.')) return; try { await api('/network/people/' + b.dataset.id, 'PATCH', { active: on }); await loadPeople(); msg(on ? 'Reativado.' : 'Desativado.'); } catch (e) { msg(e.message); } });
     $('kpRows').innerHTML = unitsList.filter(u => u.editable).map(u => '<tr><td>' + safe(u.name) + '</td><td style="text-align:right">' + btn('kpGen', u.id, 'Gerar senha nova') + btn('kpSet', u.id, 'Definir senha') + '</td></tr>').join('');
@@ -544,10 +559,11 @@
     document.querySelectorAll('.kpGen').forEach(b => b.onclick = () => { if (confirm('Gerar uma senha nova para este quiosque? A antiga para de valer na hora e o computador vai pedir a nova.')) setKp(b.dataset.id); });
     document.querySelectorAll('.kpSet').forEach(b => b.onclick = () => { const p = prompt('Nova senha do quiosque (pelo menos 8 caracteres):'); if (p) setKp(b.dataset.id, p); });
   }
-  $('pnFunc').onchange = () => { const sup = $('pnFunc').value === 'supervisor'; $('pnUnitL').hidden = sup; $('pnMailL').hidden = !sup; $('pnUnitsL').hidden = !sup; };
+  $('puCancel').onclick = () => $('puDlg').close();
+  $('pnFunc').onchange = () => { const sup = $('pnFunc').value === 'supervisor'; $('pnUnitL').hidden = sup; $('pnMailL').hidden = !sup; $('pnUnitsT').textContent = sup ? 'Unidades do supervisor' : 'Também vende em (opcional: para quem lança vendas em mais de uma unidade, como a venda online)'; };
   $('pnSave').onclick = async () => {
     const sup = $('pnFunc').value === 'supervisor';
-    const body = { name: $('pnName').value.trim(), function: $('pnFunc').value, ...(sup ? { email: $('pnMail').value.trim(), unit_ids: [...document.querySelectorAll('.pnU:checked')].map(x => x.value) } : { unit_id: $('pnUnit').value }) };
+    const body = { name: $('pnName').value.trim(), function: $('pnFunc').value, ...(sup ? { email: $('pnMail').value.trim(), unit_ids: [...document.querySelectorAll('.pnU:checked')].map(x => x.value) } : { unit_id: $('pnUnit').value, unit_ids: [...document.querySelectorAll('.pnU:checked')].map(x => x.value).filter(id => id !== $('pnUnit').value) }) };
     try {
       const r = await api('/network/people', 'POST', body);
       $('pnName').value = ''; $('pnMail').value = ''; await loadPeople();

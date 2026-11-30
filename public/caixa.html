@@ -712,10 +712,12 @@
 
   // ---------- Peças: leitor ou digitação ----------
   let st;
+  // O campo é limpo já no Enter: assim o leitor pode bipar a próxima peça enquanto esta é buscada,
+  // sem a resposta atrasada apagar o código que está chegando. Se não achar, o código volta para o campo.
   async function addByCode(code) {
     $('scanMsg').textContent = '';
-    try { const p = await api('/store/products/barcode/' + encodeURIComponent(code)); addProduct(p); $('scan').value = ''; $('results').hidden = true; }
-    catch (e) { await search(code, true); }
+    try { const p = await api('/store/products/barcode/' + encodeURIComponent(code)); addProduct(p); if (!$('scan').value.trim()) $('results').hidden = true; }
+    catch (e) { if (!$('scan').value.trim()) { $('scan').value = code; await search(code, true); } else $('scanMsg').textContent = 'Peça não encontrada: ' + code; }
   }
   function addProduct(p) {
     clearTimeout(st); $('results').hidden = true;
@@ -731,7 +733,7 @@
     $('results').hidden = !list.length;
     $('results').querySelectorAll('[data-i]').forEach(b => b.onclick = () => { addProduct(list[+b.dataset.i]); $('scan').value = ''; $('results').hidden = true; });
   }
-  $('scan').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const v = $('scan').value.trim(); if (v) addByCode(v); } });
+  $('scan').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const v = $('scan').value.trim(); if (v) { clearTimeout(st); $('scan').value = ''; addByCode(v); } } });
   $('scan').addEventListener('input', () => { clearTimeout(st); const v = $('scan').value.trim(); st = setTimeout(() => search(v, false), 250); });
   // O leitor "digita" e dá Enter; o foco volta para o campo do leitor quando não há outro campo em uso.
   document.addEventListener('keydown', e => { if (!$('viewCash').hidden && document.activeElement === document.body && /^[0-9A-Za-z]$/.test(e.key)) $('scan').focus(); });

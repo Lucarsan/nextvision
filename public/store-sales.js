@@ -268,7 +268,13 @@
       if (!cash || !Number.isFinite(got)) { out.textContent = ''; return; }
       if (!Number.isFinite(total) || total <= 0) { out.textContent = 'Informe o valor da venda.'; return; }
       const d = got - total;
-      out.innerHTML = d >= 0 ? `Troco: <b>${brl(d)}</b>` : `<span class="fs-neg">Faltam ${brl(-d)}</span>`;
+      if (d < 0) { out.innerHTML = `<span class="fs-neg">Faltam ${brl(-d)}</span>`; return; }
+      // Troco no cashback: com cliente identificado e cashback ligado, o troco pode ficar no saldo dele.
+      const canCb = d > 0 && changeCbAllowed();
+      out.innerHTML = !canCb ? `Troco: <b>${brl(d)}</b>`
+        : changeToCb ? `Troco: <b>${brl(0)}</b> · <span class="fs-pos">${FPIcon('wallet')} ${brl(d)} vai para o cashback</span> <button type="button" class="nv-button secondary fs-small" id="fsChangeCb">Dar o troco</button>`
+        : `Troco: <b>${brl(d)}</b> <button type="button" class="nv-button secondary fs-small" id="fsChangeCb">${FPIcon('wallet')} Deixar no cashback</button>`;
+      const b = $('fsChangeCb'); if (b) b.onclick = () => { changeToCb = !changeToCb; updChange(); };
     };
     sf.addEventListener('input', updChange); sf.addEventListener('change', updChange);
     sf.addEventListener('change', e => { if (e.target.name === 'method' && e.target.value === 'split') $('fsSplit').querySelector('[data-split-v]')?.focus(); });
@@ -294,7 +300,8 @@
     box.querySelectorAll('[data-fs-cancel]').forEach(b => b.onclick = async () => {
       const reason = prompt('Motivo do cancelamento (ex.: lançada em dobro):'); if (!reason || reason.trim().length < 3) return;
       try { const r = await api(`/store/sales/${b.dataset.fsCancel}/cancel`, 'POST', { reason: reason.trim() }); feedback('Venda cancelada.' + (r.loyalty_already_redeemed ? ' A compra já tinha sido usada num prêmio e continua no histórico do cartão.' : '')
-        + (r.cashback_returned_cents ? ` Voltaram ${brl(r.cashback_returned_cents)} de cashback para o cliente.` : '') + (r.cashback_removed_cents ? ` Saiu o cashback de ${brl(r.cashback_removed_cents)} que a venda gerou${r.cashback_already_spent_cents ? ` (${brl(r.cashback_already_spent_cents)} já tinham sido usados pelo cliente)` : ''}.` : '')); loadCash(box, alive); }
+        + (r.cashback_returned_cents ? ` Voltaram ${brl(r.cashback_returned_cents)} de cashback para o cliente.` : '') + (r.cashback_removed_cents ? ` Saiu o cashback de ${brl(r.cashback_removed_cents)} que a venda gerou${r.cashback_already_spent_cents ? ` (${brl(r.cashback_already_spent_cents)} já tinham sido usados pelo cliente)` : ''}.` : '')
+        + (r.change_cashback_removed_cents ? ` Saiu do cashback o troco de ${brl(r.change_cashback_removed_cents)} que tinha ficado no saldo: devolva em dinheiro${r.change_cashback_already_spent_cents ? ` (${brl(r.change_cashback_already_spent_cents)} já tinham sido usados)` : ''}.` : '')); loadCash(box, alive); }
       catch (err) { feedback(err.message, true); }
     });
   }
@@ -411,6 +418,9 @@
   // Cliente com saldo: o operador pergunta se quer usar. Marcado, abate até o limite por compra
   // e o cliente paga só a diferença. O que sobrar continua acumulado.
   let cbWanted = false;
+  // Troco no cashback: o cliente deixa o troco da venda em dinheiro como saldo (só com cliente identificado).
+  let changeToCb = false;
+  const changeCbAllowed = () => cbOn() && !!(saleCustomer?.id || saleCustomer?.isNew);
   const cbBalance = () => cbOn() && saleCustomer?.id ? saleCustomer.cashback?.balance_cents || 0 : 0;
   const cbUse = () => { const t = currentTotal(); return cbWanted && Number.isFinite(t) && t > 0 ? cbAllowed(t, cbBalance()) : 0; };
   const payable = () => { const t = currentTotal(); return Number.isFinite(t) ? t - cbUse() : t; };
@@ -561,6 +571,8 @@
     const cashDue = later ? 0 : split ? cashPart() : f.elements.method.value === 'cash' ? payable() : 0;
     const received = cashDue > 0 && f.elements.received.value.trim() ? parseMoney(f.elements.received.value) : null;
     if (received != null && (!Number.isFinite(received) || received < cashDue)) { status.textContent = split ? 'O dinheiro recebido é menor que a parte em dinheiro.' : 'O valor recebido é menor que o valor a pagar.'; return; }
+    const changeCb = changeToCb && !later && received != null && received > cashDue && changeCbAllowed() ? received - cashDue : 0;
+    if (changeCb > 50000) { status.textContent = 'Troco no cashback é até R$ 500,00.'; return; }
     // Com produtos, o servidor calcula o total pelos preços cadastrados.
     // Produtos e itens frequentes vão juntos como itens; descrição automática fica para o servidor montar com todos.
     const desc = f.elements.description.value.trim();
@@ -582,6 +594,7 @@
     else if (saleCustomer?.anonymous) { if (later || liveWanted()) { status.textContent = later ? 'Para pagar depois, identifique o cliente.' : 'Para abrir o pedido ao vivo, identifique o cliente.'; return; } body.anonymous = true; }
     else if (saleCustomer?.isNew) { const name = $('fsNewName').value.trim(); if (name.length < 2) { status.textContent = 'Informe o nome do cliente.'; return; } body.new_customer = { name, phone: $('fsNewPhone').value.trim() }; }
     else { status.textContent = 'Escolha o cliente (ou marque "Não quis se identificar").'; return; }
+    if (changeCb && (body.customer_id || body.new_customer)) body.change_to_cashback_cents = changeCb;
     // Pedido ao vivo junto (o servidor abre o pedido na mesma transação da venda).
     if (addTo && later) { delete body.payment_method; delete body.payments; delete body.cashback_use_cents; delete body.order_id; return submitAdd(body, box, alive, btn, status); }
     // Só serviço abre pedido: venda só de produtos (impressão, pilha, capa…) nunca abre, mesmo com a caixinha marcada.
@@ -605,14 +618,14 @@
       return pixCharge(body, payable(), btn, status, done, box, alive);
     }
     btn.disabled = true;
-    try { await saleDone(await api('/store/sales', 'POST', body), { service, onlyService, seller, received, cashDue, split }, box, alive); }
+    try { await saleDone(await api('/store/sales', 'POST', body), { service, onlyService, seller, received, cashDue, split, changeCb: body.change_to_cashback_cents || 0 }, box, alive); }
     catch (err) { status.textContent = err.message; } finally { if (btn.isConnected) btn.disabled = false; }
   }
   // Venda registrada: limpa a tela, comprovante automático e mensagem.
-  async function saleDone(r, { service, onlyService, seller, received, cashDue, split }, box, alive) {
-    lastSale = r; setTimeout(refreshDue, 300); modeTouched = false; if (lastSale.live_order) window.FPOrders?.share?.(lastSale.live_order.id); cbWanted = false; if (service) { svc = {}; svcCart = []; servicesCache = null; } cart = []; cartDiscount = ''; quickCart = []; if (seller) lastSellerId = seller; lastSale.change_cents = received != null ? received - cashDue : null; if (split) splitRows = [{ method: 'cash', amount: '' }, { method: 'pix' }];
+  async function saleDone(r, { service, onlyService, seller, received, cashDue, split, changeCb = 0 }, box, alive) {
+    lastSale = r; setTimeout(refreshDue, 300); modeTouched = false; if (lastSale.live_order) window.FPOrders?.share?.(lastSale.live_order.id); cbWanted = false; changeToCb = false; if (service) { svc = {}; svcCart = []; servicesCache = null; } cart = []; cartDiscount = ''; quickCart = []; if (seller) lastSellerId = seller; lastSale.change_cents = received != null ? received - cashDue - changeCb : null; if (split) splitRows = [{ method: 'cash', amount: '' }, { method: 'pix' }];
     receiptExtras.set(lastSale.sale.id, { received_cents: received, change_cents: lastSale.change_cents });
-    if ($('fsAutoPrint')?.checked) printReceipt(lastSale.sale.id); feedback(`${onlyService ? 'Serviço' : 'Venda'} #${lastSale.sale.sale_number} registrad${onlyService ? 'o' : 'a'}: ${brl(lastSale.sale.total_cents)}.` + (lastSale.change_cents != null ? ` Troco: ${brl(lastSale.change_cents)}.` : ''));
+    if ($('fsAutoPrint')?.checked) printReceipt(lastSale.sale.id); feedback(`${onlyService ? 'Serviço' : 'Venda'} #${lastSale.sale.sale_number} registrad${onlyService ? 'o' : 'a'}: ${brl(lastSale.sale.total_cents)}.` + (lastSale.change_cents != null ? ` Troco: ${brl(lastSale.change_cents)}.` : '') + (changeCb ? ` ${brl(changeCb)} de troco foram para o cashback de ${lastSale.customer?.name || 'cliente'}.` : ''));
     await loadCash(box, alive);
   }
 
@@ -700,7 +713,7 @@
     const wireReceipt = () => { if ($('fsReceiptNow')) $('fsReceiptNow').onclick = () => printReceipt(s.sale.id); };
     if (!c) { box.innerHTML = `<div class="fs-last"><div><b>Venda #${s.sale.sale_number}</b> · ${brl(s.sale.total_cents)} · sem cliente${s.change_cents != null ? ` · <b>troco ${brl(s.change_cents)}</b>` : ''}</div><div class="fs-actions">${receiptBtn}</div></div>`; wireReceipt(); return; }
     const note = s.loyalty?.enabled ? (s.loyalty_counted ? 'Somou 1 compra no cartão.' : s.sale.loyalty_skip === 'weekday' ? `Não somou no cartão (${WEEKDAYS[todayDow()]} é dia sem fidelidade).` : s.sale.loyalty_skip === 'service' ? 'Não somou no cartão (nenhum serviço desta venda conta para a fidelidade).' : s.sale.order_id ? 'Pagamento de pedido: conta no cartão quando o pedido é finalizado.' : 'Abaixo do valor mínimo: não somou no cartão.') : '';
-    const cb = s.cashback, cbNote = cbOn() && cb ? [cb.used_cents ? `Usou ${brl(cb.used_cents)} de cashback.` : '', cb.earned_cents ? `Ganhou ${brl(cb.earned_cents)} de cashback.` : s.sale.cashback_off_today ? `Não gerou cashback (${WEEKDAYS[todayDow()]} é dia sem cashback).` : s.sale.cashback_no_products ? 'Não gerou cashback (produto sem cashback, ex.: troca de espécie).' : 'Não gerou cashback (abaixo do valor mínimo).', `Saldo: <b>${brl(cb.balance_cents)}</b>.`].filter(Boolean).join(' ') : '';
+    const cb = s.cashback, cbNote = cbOn() && cb ? [cb.used_cents ? `Usou ${brl(cb.used_cents)} de cashback.` : '', cb.change_cents ? `Troco de ${brl(cb.change_cents)} foi para o saldo.` : '', cb.earned_cents ? `Ganhou ${brl(cb.earned_cents)} de cashback.` : s.sale.cashback_off_today ? `Não gerou cashback (${WEEKDAYS[todayDow()]} é dia sem cashback).` : s.sale.cashback_no_products ? 'Não gerou cashback (produto sem cashback, ex.: troca de espécie).' : 'Não gerou cashback (abaixo do valor mínimo).', `Saldo: <b>${brl(cb.balance_cents)}</b>.`].filter(Boolean).join(' ') : '';
     box.innerHTML = `<div class="fs-last"><div><b>Venda #${s.sale.sale_number}</b> · ${brl(s.sale.total_cents)}${s.change_cents != null ? ` · <b>troco ${brl(s.change_cents)}</b>` : ''} · ${custLink(c.id, esc(c.name))}${s.customer_created ? ' <small>(cadastrado agora)</small>' : ''}<br><small>${note}</small>${cbNote ? `<br><small class="fs-cb-note">${FPIcon('wallet')} ${cbNote}</small>` : ''}${progressBar(s.loyalty)}</div>
       <div class="fs-actions">${receiptBtn}${waPhone(c.phone) ? '<button type="button" class="nv-button fp-whats" id="fsSendNow">Enviar status no WhatsApp</button>' : '<small>Cliente sem WhatsApp cadastrado.</small>'}${s.loyalty?.complete ? '<button type="button" class="nv-button secondary" id="fsRedeemNow">Entregar prêmio</button>' : ''}</div></div>`;
     wireReceipt();
@@ -2215,16 +2228,20 @@
     if (restockView === 'part') { box.innerHTML = seg + '<div id="fsRsSvc"><p class="nv-help">Carregando…</p></div>'; bindSeg(); return restockServices($('fsRsSvc'), () => restockTab(box)); }
     if (restockView === 'quote') { box.innerHTML = seg + '<div id="fsQuote"><p class="nv-help">Carregando…</p></div>'; bindSeg(); return quoteTab($('fsQuote')); }
     let rows = []; try { rows = await api('/store/stock/restock?kind=product'); } catch (err) { box.textContent = err.message; return; }
+    // Agrupada por tipo (produto): a lista já vem em ordem; mesmo nome sem diferenciar maiúscula/acento fica no mesmo grupo.
+    const fold = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const groups = []; for (const r of rows) { const last = groups[groups.length - 1]; if (last && last.key === fold(r.name)) last.rows.push(r); else groups.push({ key: fold(r.name), name: r.name, rows: [r] }); }
     box.innerHTML = `${seg}<div class="fs-row"><p class="nv-help fs-grow">Produtos vendidos e ainda não repostos. Somem quando você dá entrada no estoque.</p><button type="button" class="nv-button" id="fsRestockPrint"${rows.length ? '' : ' disabled'}>${FPIcon('printer')}Imprimir lista de reposição</button></div>
-      <div class="nv-list">${rows.map(r => `<div class="fs-sale"><div><b>${esc(r.name)}${r.variant ? ' · ' + esc(r.variant) : ''}</b><br><small>Estoque atual: ${r.stock_qty ?? '—'}${r.cost_cents != null ? ' · custo ' + brl(r.cost_cents) : ''}${r.supplier_name ? ' · fornecedor ' + esc(r.supplier_name) : ''}</small></div><div class="fs-sale-end"><b class="fs-neg">saiu ${r.pending} · repor</b></div></div>`).join('') || '<p class="nv-help">Nada para repor.</p>'}</div>`;
+      ${groups.map(g => `<h3 class="fs-rs-h">${esc(g.name)} <small class="nv-help">· ${g.rows.length > 1 ? g.rows.length + ' itens · ' : ''}repor ${g.rows.reduce((t, r) => t + r.pending, 0)}</small></h3>
+      <div class="nv-list">${g.rows.map(r => `<div class="fs-sale"><div><b>${esc(r.variant || r.name)}</b><br><small>Estoque atual: ${r.stock_qty ?? '—'}${r.cost_cents != null ? ' · custo ' + brl(r.cost_cents) : ''}${r.supplier_name ? ' · fornecedor ' + esc(r.supplier_name) : ''}</small></div><div class="fs-sale-end"><b class="fs-neg">saiu ${r.pending} · repor</b></div></div>`).join('')}</div>`).join('') || '<p class="nv-help">Nada para repor.</p>'}`;
     bindSeg();
     if ($('fsRestockPrint')) $('fsRestockPrint').onclick = () => {
       const w = window.open('', '_blank'); if (!w) { feedback('Libere pop-ups para imprimir.', true); return; }
       const total = rows.reduce((a, r) => a + (r.cost_cents || 0) * r.pending, 0);
-      w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Reposição de estoque</title><style>body{font:13px Arial,sans-serif;margin:16px}h1{font-size:18px;margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{border-bottom:1px solid #ddd;padding:6px;text-align:left}td.n,th.n{text-align:right}.ck{width:28px}.box{display:inline-block;width:12px;height:12px;border:1.5px solid #111;border-radius:2px}</style></head><body>
+      w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Reposição de estoque</title><style>body{font:13px Arial,sans-serif;margin:16px}h1{font-size:18px;margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{border-bottom:1px solid #ddd;padding:6px;text-align:left}td.n,th.n{text-align:right}tr.g td{border-top:2px solid #111}.ck{width:28px}.box{display:inline-block;width:12px;height:12px;border:1.5px solid #111;border-radius:2px}</style></head><body>
         <h1>Reposição de estoque · ${esc(config?.name || '')}</h1><div>${new Date().toLocaleString('pt-BR')}</div>
         <table><thead><tr><th class="ck">OK</th><th>Produto</th><th>Modelo</th><th>Fornecedor</th><th class="n">Repor</th><th class="n">Estoque atual</th><th class="n">Custo estimado</th></tr></thead><tbody>
-        ${rows.map(r => `<tr><td class="ck"><span class="box"></span></td><td>${esc(r.name)}</td><td>${esc(r.variant || '')}</td><td>${esc(r.supplier_name || '')}</td><td class="n"><b>${r.pending}</b></td><td class="n">${r.stock_qty ?? '—'}</td><td class="n">${r.cost_cents != null ? brl(r.cost_cents * r.pending) : '—'}</td></tr>`).join('')}
+        ${rows.map((r, i) => `<tr${i && fold(rows[i - 1].name) !== fold(r.name) ? ' class="g"' : ''}><td class="ck"><span class="box"></span></td><td>${esc(r.name)}</td><td>${esc(r.variant || '')}</td><td>${esc(r.supplier_name || '')}</td><td class="n"><b>${r.pending}</b></td><td class="n">${r.stock_qty ?? '—'}</td><td class="n">${r.cost_cents != null ? brl(r.cost_cents * r.pending) : '—'}</td></tr>`).join('')}
         </tbody></table><p><b>Total estimado: ${brl(total)}</b> (pelo custo cadastrado)</p><script>setTimeout(()=>print(),200)<\/script></body></html>`);
       w.document.close();
     };
@@ -2548,7 +2565,7 @@
     const keys = [...new Set([...Object.keys(sum.by_method), ...Object.keys(sum.expenses_by_method)])];
     const lines = Object.keys(METHODS).filter(k => keys.includes(k)).map(k => `<tr><td>${METHODS[k]}</td><td class="fs-pos">${brl(sum.by_method[k]?.total_cents || 0)}</td><td class="fs-neg">${brl(sum.expenses_by_method[k]?.total_cents || 0)}</td><td>${brl((sum.by_method[k]?.total_cents || 0) - (sum.expenses_by_method[k]?.total_cents || 0))}</td></tr>`).join('');
     openDialog(`${header('Fechar caixa')}<div class="fs-table"><table><thead><tr><th>Forma</th><th>Entradas</th><th>Despesas</th><th>Saldo</th></tr></thead><tbody>${lines || '<tr><td colspan="4">Nenhum lançamento.</td></tr>'}<tr><th>Total</th><th class="fs-pos">${brl(sum.sales_total_cents)}</th><th class="fs-neg">${brl(sum.expenses_total_cents)}</th><th>${brl(sum.balance_cents)}</th></tr></tbody></table></div>
-      <p class="nv-help">Dinheiro esperado na gaveta: troco ${brl(sum.opening_cents)} + vendas em dinheiro ${brl(sum.by_method.cash?.total_cents || 0)} + suprimentos ${brl(sum.deposits_cents)} − sangrias ${brl(sum.withdrawals_cents)} − despesas em dinheiro ${brl(sum.expenses_by_method.cash?.total_cents || 0)} = <b>${brl(sum.expected_cash_cents)}</b></p>
+      <p class="nv-help">Dinheiro esperado na gaveta: troco ${brl(sum.opening_cents)} + vendas em dinheiro ${brl(sum.by_method.cash?.total_cents || 0)}${sum.change_cashback_cents ? ` + troco deixado no cashback ${brl(sum.change_cashback_cents)}` : ''} + suprimentos ${brl(sum.deposits_cents)} − sangrias ${brl(sum.withdrawals_cents)} − despesas em dinheiro ${brl(sum.expenses_by_method.cash?.total_cents || 0)} = <b>${brl(sum.expected_cash_cents)}</b></p>
       <form id="fsCloseForm"><label class="nv-field">Dinheiro contado na gaveta<input name="counted" inputmode="decimal" required placeholder="0,00"></label><p id="fsDiff" class="nv-help"></p><label class="nv-field">Observação (opcional)<input name="note" maxlength="400"></label><label class="fs-check"><input type="checkbox" name="print" checked> Imprimir relatório ao fechar</label><button class="nv-button">Fechar caixa</button><p role="status" class="nv-help"></p></form>`);
     const f = $('fsCloseForm');
     f.elements.counted.oninput = () => { const v = parseMoney(f.elements.counted.value); const d = v - sum.expected_cash_cents; $('fsDiff').innerHTML = Number.isFinite(v) ? (d === 0 ? FPIcon('check') + ' Bateu certinho' : `Diferença: <b class="${d < 0 ? 'fs-neg' : 'fs-pos'}">${brl(d)}</b> (${d < 0 ? 'faltando' : 'sobrando'})`) : ''; };
@@ -2600,6 +2617,7 @@
       <div class="row tot"><span>${r.cashback_used_cents ? 'TOTAL PAGO' : 'TOTAL'}</span><span>${brl(r.total_cents)}</span></div>
       ${Array.isArray(r.payments) && r.payments.length ? r.payments.map(p => `<div class="row"><span>Pago em ${esc(METHODS[p.method] || p.method)}</span><span>${brl(p.amount_cents)}</span></div>`).join('') : `<div class="row"><span>Pagamento</span><span>${METHODS[r.payment_method]}</span></div>`}
       ${extra.received_cents != null ? `<div class="row"><span>Valor recebido</span><span>${brl(extra.received_cents)}</span></div><div class="row"><span>Troco</span><span>${brl(extra.change_cents)}</span></div>` : ''}
+      ${r.change_cashback_cents ? `<div class="row"><span>Troco deixado no cashback</span><span>${brl(r.change_cashback_cents)}</span></div>` : ''}
       ${l ? `<div class="hr"></div><div class="c">${l.complete ? `Cartão fidelidade completo! Prêmio: ${esc(l.reward)}` : `Cartão fidelidade: ${l.checkins} de ${l.target}. Faltam ${l.remaining} para ganhar: ${esc(l.reward)}`}</div>` : ''}
       ${r.cashback && (r.cashback_earned_cents || r.cashback.balance_cents) ? `<div class="hr"></div><div class="c">${r.cashback_earned_cents ? `Cashback ganho nesta compra: <b>${brl(r.cashback_earned_cents)}</b><br>` : ''}Saldo de cashback: <b>${brl(r.cashback.balance_cents)}</b>${r.cashback.next_expires_on ? `<br><span class="small">${r.cashback.next_expiring_cents < r.cashback.balance_cents ? brl(r.cashback.next_expiring_cents) + ' vence em' : 'Válido até'} ${ymdShort(r.cashback.next_expires_on)}</span>` : ''}</div>` : ''}
       <div class="hr"></div><div class="c">Obrigado pela preferência!</div>
@@ -2669,7 +2687,7 @@
       ${sum.cashback_used_cents || sum.cashback_earned_cents ? `<p>Cashback: clientes usaram <b>${brl(sum.cashback_used_cents)}</b> (já descontado das entradas) · gerado para os clientes <b>${brl(sum.cashback_earned_cents)}</b></p>` : ''}
       ${!basic() && costRows.length ? `<h2>Custos (o que repor) · ${brl(sum.costs_cents)}</h2>${table(['Item', '<span class="n">Qtd.</span>', '<span class="n">Custo unit.</span>', '<span class="n">Custo total</span>'], [...costRows.map(c => `<tr><td>${esc(c.name)}${c.kind ? ` <span class="muted">(${c.kind})</span>` : ''}</td><td class="n">${c.qty}</td><td class="n">${c.unknown ? '—' : brl(Math.round(c.cost / c.qty))}</td><td class="n">${c.unknown ? '<span class="muted">sem custo</span>' : brl(c.cost)}</td></tr>`), `<tr class="tot"><td colspan="3">Total de custos</td><td class="n">${brl(sum.costs_cents)}</td></tr>`, `<tr class="tot"><td colspan="3">Saldo do dia (entradas − custos − despesas)</td><td class="n ${sum.net_cents < 0 ? 'neg' : ''}">${brl(sum.net_cents)}</td></tr>`], '')}` : ''}
       <h2>Gaveta (dinheiro)</h2>
-      <table><tbody><tr><td>Troco inicial</td><td class="n">${brl(sum.opening_cents)}</td></tr><tr><td>+ Vendas em dinheiro</td><td class="n">${brl(sum.by_method.cash?.total_cents || 0)}</td></tr><tr><td>+ Suprimentos</td><td class="n">${brl(sum.deposits_cents)}</td></tr><tr><td>− Sangrias</td><td class="n">${brl(sum.withdrawals_cents)}</td></tr><tr><td>− Despesas em dinheiro</td><td class="n">${brl(sum.expenses_by_method.cash?.total_cents || 0)}</td></tr>
+      <table><tbody><tr><td>Troco inicial</td><td class="n">${brl(sum.opening_cents)}</td></tr><tr><td>+ Vendas em dinheiro</td><td class="n">${brl(sum.by_method.cash?.total_cents || 0)}</td></tr>${sum.change_cashback_cents ? `<tr><td>+ Troco deixado no cashback</td><td class="n">${brl(sum.change_cashback_cents)}</td></tr>` : ''}<tr><td>+ Suprimentos</td><td class="n">${brl(sum.deposits_cents)}</td></tr><tr><td>− Sangrias</td><td class="n">${brl(sum.withdrawals_cents)}</td></tr><tr><td>− Despesas em dinheiro</td><td class="n">${brl(sum.expenses_by_method.cash?.total_cents || 0)}</td></tr>
         <tr class="tot"><td>Esperado na gaveta</td><td class="n">${brl(s.status === 'closed' ? s.expected_cash_cents : sum.expected_cash_cents)}</td></tr>
         ${s.status === 'closed' ? `<tr><td>Contado</td><td class="n">${brl(s.counted_cash_cents)}</td></tr><tr class="tot"><td>Diferença</td><td class="n ${diff < 0 ? 'neg' : ''}">${diff ? brl(diff) + (diff < 0 ? ' (faltando)' : ' (sobrando)') : 'sem diferença'}</td></tr>` : ''}</tbody></table>
       ${s.close_note ? `<p>Observação do fechamento: ${esc(s.close_note)}</p>` : ''}

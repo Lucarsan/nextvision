@@ -51,7 +51,15 @@ test('quiosque: mensagens com Enviar próximo, contador, Já enviei e avaliaçã
     await page.goto(base + '/caixa');
     await page.waitForSelector('[data-view="msgs"]');
     await page.click('[data-view="msgs"]');
+    // Cada consultora entra com nome + PIN (vendas sem vendedora aparecem para todas).
+    await page.waitForSelector('#mgPick:not([hidden]) #mgSellers [data-m]');
+    assert.match(await page.textContent('#mgNone'), /4 mensagens de clientes sem vendedora/);
+    await page.click('#mgSellers [data-m]');
+    await page.waitForSelector('#pinDlg[open]');
+    for (const k of '4321') await page.click(`#keys [data-k="${k}"]`);
     await page.waitForSelector('#mgList .mg');
+    assert.match(await page.textContent('#mgWho'), /Mensagens de Bia Souza/);
+    assert.equal(await page.locator('#mgList .mgtag.none').count(), 4);
 
     assert.equal(await page.locator('#mgList .mg').count(), 4);
     assert.equal((await page.textContent('#mgCount')).trim(), '0 de 4 enviadas');

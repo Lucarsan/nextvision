@@ -1,5 +1,6 @@
 // Garantia digital das joias (rede): comprovante público da venda (/g/<código>) com os prazos de garantia,
-// e registro de atendimentos de garantia no quiosque (troca, conserto, devolução), com prazo de 30 dias para resolver.
+// e registro de atendimentos de garantia no quiosque (troca, devolução, outro), com prazo de 30 dias para resolver.
+// Conserto saiu daqui: é ordem de serviço na aba Serviços (jewelry-services.js).
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { pinOk } from './kiosk.js';
@@ -52,10 +53,12 @@ export function registerWarranty(app, { q, auth, roles, route, bad, valid, audit
         (SELECT coalesce(sum(r.quantity),0) FROM warranty_returns r WHERE r.sale_item_id = i.id)::int returned
       FROM sale_items i WHERE i.sale_id = $1 ORDER BY i.position`, [s.id])).rows;
     res.set('Cache-Control', 'no-store').json({ id: s.id, code: s.receipt_code, unit: s.unit, sale_number: s.sale_number, sold_at: s.sold_at, total_cents: s.total_cents, canceled: !!s.canceled_at,
-      customer_name: s.customer_name, has_customer: !!s.customer_id, items, warranties: s.warranties, claims });
+      customer_id: s.customer_id, customer_name: s.customer_name, has_customer: !!s.customer_id, items, warranties: s.warranties, claims });
   }));
   app.post('/api/store/warranty/:code/claims', ...kioskStaff, route(async (req, res) => {
     const v = valid(z.object({ kind: z.enum(['troca', 'conserto', 'devolucao', 'outro']), note: z.string().trim().max(300).default(''), seller_id: uuid.optional(), seller_pin: z.string().regex(/^\d{4}$/).optional() }).strict(), req, res); if (!v) return;
+    // Conserto virou ordem de serviço (aba Serviços), com cliente, prazo e envio pelo WhatsApp.
+    if (v.kind === 'conserto') return bad(res, 400, 'Conserto agora é aberto na aba Serviços (ordem de serviço).');
     const s = await saleView(String(req.params.code || '').trim());
     const me = (await q('SELECT network_id FROM tenants WHERE id = $1', [req.user.tenant_id])).rows[0];
     if (!s || (s.tenant_id !== req.user.tenant_id && (!me?.network_id || me.network_id !== s.network_id))) return bad(res, 404, 'Comprovante não encontrado nesta rede');

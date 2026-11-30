@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Ordem de serviço</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--ink:#17181d;--text:#2e2f35;--muted:#6b6b70;--bg:#f5f4f0;--line:#ebe9e3;--gold:#b8923a;--gold-soft:#fbf3e0;--green:#2f6b45;--green-bg:#e4f1e7;--red:#8f3f30;--red-bg:#fbe9e5}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,Arial,sans-serif}
+  .wrap{max-width:520px;margin:0 auto;padding:24px 16px 40px}
+  .brand{text-align:center;margin:8px 0 20px}.brand b{display:block;font:600 30px/1 "Cormorant Garamond",Georgia,serif;letter-spacing:.2em;color:var(--ink)}.brand i{display:block;font-style:normal;font-size:10px;font-weight:600;letter-spacing:.32em;color:var(--gold);margin-top:6px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
+  h1{margin:0 0 4px;font-size:20px;color:var(--ink)}.sub{margin:0;color:var(--muted);font-size:13px}
+  .rc{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--gold-soft)}.rc span{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#7a5a12}.rc b{font:700 22px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.08em;color:var(--ink)}
+  .st{margin-top:10px;padding:10px 12px;border-radius:10px;font-weight:600}.st.wait{background:#efede8;color:var(--ink)}.st.ok{background:var(--green-bg);color:var(--green)}.st.bad{background:var(--red-bg);color:var(--red)}
+  dl{margin:12px 0 0;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px}dt{color:var(--muted)}dd{margin:0;color:var(--ink)}
+  ol{margin:6px 0 0;padding-left:20px}
+  .line{display:flex;justify-content:space-between;margin-top:6px;font-size:14px;color:var(--muted)}.total{display:flex;justify-content:space-between;margin-top:8px;font-weight:600;color:var(--ink)}
+  .rule{font-size:12.5px;color:var(--muted);border-top:1px dashed var(--line);margin-top:14px;padding-top:10px}
+  .btn{display:block;text-align:center;margin-top:12px;padding:12px;border-radius:10px;background:var(--ink);color:#fff;text-decoration:none;font-weight:600}
+  .foot{text-align:center;color:var(--muted);font-size:12px;margin-top:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><b id="bName">AUDACE</b><i id="bSub">JOIAS</i></div>
+  <div id="box"><div class="card"><p class="sub">Carregando…</p></div></div>
+  <p class="foot">Este link é o comprovante de que você deixou a peça na loja. Guarde-o para retirar.</p>
+</div>
+<script>
+(async () => {
+  const $ = id => document.getElementById(id);
+  const safe = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const brl = c => 'R$ ' + ((Number(c) || 0) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const br = d => d ? String(d).slice(0, 10).split('-').reverse().join('/') : '';
+  const code = location.pathname.split('/').pop();
+  const r = await fetch('/api/public/services/' + encodeURIComponent(code), { cache: 'no-store' });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { $('box').innerHTML = '<div class="card"><h1>Ordem de serviço não encontrada</h1><p class="sub">Confira o link recebido pelo WhatsApp.</p></div>'; return; }
+  const [first, ...rest] = String(d.brand || '').trim().split(/\s+/); $('bName').textContent = (first || '').toUpperCase(); $('bSub').textContent = rest.join(' ').toUpperCase();
+  document.title = 'Ordem de serviço nº ' + d.number + ' · ' + d.brand;
+  const st = { aguardando: ['wait', 'Sua peça está no serviço' + (d.due_on ? ': previsão de entrega ' + br(d.due_on) : '')], pronta: ['ok', 'Sua peça está pronta para retirar na loja'],
+    entregue: ['ok', 'Peça entregue' + (d.delivered_at ? ' em ' + new Date(d.delivered_at).toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' }) : '')], cancelada: ['bad', 'Ordem de serviço cancelada'] }[d.status_code] || ['wait', d.status];
+  const wa = String(d.whatsapp || '').replace(/\D/g, '');
+  $('box').innerHTML = '<div class="card"><h1>' + (d.customer ? 'Olá, ' + safe(d.customer) + '!' : 'Ordem de serviço') + '</h1>'
+    + '<p class="sub">' + safe(d.brand) + ' · ' + safe(d.unit) + (d.phone ? ' · ' + safe(d.phone) : '') + '</p>'
+    + '<div class="rc"><span>Ordem de serviço</span><b>Nº ' + safe(d.number) + '</b></div>'
+    + '<div class="st ' + st[0] + '">' + safe(st[1]) + '</div>'
+    + '<dl><dt>Serviço</dt><dd>' + safe(d.kind) + '</dd><dt>Deixada em</dt><dd>' + br(d.received_on) + '</dd>' + (d.due_on ? '<dt>Entrega</dt><dd>' + br(d.due_on) + '</dd>' : '') + '</dl>'
+    + (d.description ? '<p style="margin:12px 0 0">' + safe(d.description) + '</p>' : '')
+    + ((d.items || []).length ? '<ol>' + d.items.map(i => '<li>' + safe(i) + '</li>').join('') + '</ol>' : '')
+    + (d.price_cents ? '<div class="line"><span>Valor do serviço</span><span>' + brl(d.price_cents) + '</span></div>'
+      + (d.deposit_cents ? '<div class="line"><span>Sinal pago</span><span>− ' + brl(d.deposit_cents) + '</span></div>' : '')
+      + (d.paid_cents ? '<div class="line"><span>Pago na retirada</span><span>− ' + brl(d.paid_cents) + '</span></div>' : '')
+      + '<div class="total"><span>' + (d.remaining_cents ? 'Falta pagar' : 'Pago') + '</span><span>' + brl(d.remaining_cents || d.price_cents) + '</span></div>' : '')
+    + '<p class="rule">Mercadorias não retiradas dentro de ' + d.pickup_days + ' dias da data de entrega serão colocadas à venda.</p></div>'
+    + ((d.address || d.opening_hours || wa) ? '<div class="card"><b style="color:var(--ink)">' + safe(d.unit) + '</b>' + (d.address ? '<p class="sub">' + safe(d.address) + '</p>' : '') + (d.opening_hours ? '<p class="sub">' + safe(d.opening_hours) + '</p>' : '')
+      + (wa ? '<a class="btn" href="https://wa.me/' + wa + '" target="_blank" rel="noopener">Falar com a loja no WhatsApp</a>' : '') + '</div>' : '');
+})();
+</script>
+</body>
+</html>

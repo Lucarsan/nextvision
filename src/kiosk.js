@@ -110,7 +110,7 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
     if (!s || !(await pinOk({ query: q }, bcrypt, s.id, v.pin))) return bad(res, 401, 'PIN incorreto');
     const today = `(x.created_at AT TIME ZONE '${tz}')::date = (now() AT TIME ZONE '${tz}')::date`;
     const month = `x.created_at >= (date_trunc('month', now() AT TIME ZONE '${tz}') AT TIME ZONE '${tz}')`;
-    const mine = await q(`SELECT to_char(x.created_at AT TIME ZONE '${tz}', 'HH24:MI') hora, c.name cliente, x.total_cents, x.payment_method, x.payments
+    const mine = await q(`SELECT to_char(x.created_at AT TIME ZONE '${tz}', 'HH24:MI') hora, x.customer_id, c.name cliente, x.total_cents, x.payment_method, x.payments
       FROM sales x LEFT JOIN customers c ON c.id = x.customer_id WHERE x.tenant_id = $1 AND x.seller_id = $2 AND x.canceled_at IS NULL AND ${today}
       ORDER BY x.created_at DESC`, [tenant, s.id]);
     const store = (await q(`SELECT count(*)::int n, coalesce(sum(total_cents), 0)::bigint total FROM sales x WHERE x.tenant_id = $1 AND x.canceled_at IS NULL AND ${today}`, [tenant])).rows[0];
@@ -130,7 +130,7 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
         AND (x.created_at AT TIME ZONE '${tz}')::date BETWEEN $2::date AND $3::date`, [tenant, v.from, v.to])).rows[0];
       const days = await q(`SELECT to_char((x.created_at AT TIME ZONE '${tz}')::date, 'YYYY-MM-DD') dia, count(*)::int n, sum(total_cents)::bigint total
         FROM sales x WHERE ${where} GROUP BY 1 ORDER BY 1 DESC`, [tenant, s.id, v.from, v.to]);
-      const list = await q(`SELECT to_char(x.created_at AT TIME ZONE '${tz}', 'DD/MM HH24:MI') quando, c.name cliente, x.total_cents, x.payment_method
+      const list = await q(`SELECT to_char(x.created_at AT TIME ZONE '${tz}', 'DD/MM HH24:MI') quando, x.customer_id, c.name cliente, x.total_cents, x.payment_method
         FROM sales x LEFT JOIN customers c ON c.id = x.customer_id WHERE ${where} ORDER BY x.created_at DESC LIMIT 200`, [tenant, s.id, v.from, v.to]);
       period = { from: v.from, to: v.to, total_cents: Number(tot.total), count: tot.n, store: { total_cents: Number(shop.total), count: shop.n },
         days: days.rows.map(d => ({ day: d.dia, count: d.n, total_cents: Number(d.total) })), sales: list.rows, truncated: tot.n > list.rowCount };

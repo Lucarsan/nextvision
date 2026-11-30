@@ -7,6 +7,7 @@
 //   as unidades, com o nome da unidade em cada venda.
 import { z } from 'zod';
 import { linkLocal } from './network-customers.js';
+import { servicesForCustomers } from './jewelry-services.js';
 
 const digits = v => typeof v === 'string' ? v.replace(/\D/g, '') : v;
 const trim = v => typeof v === 'string' ? v.trim() : v == null ? '' : v;
@@ -55,7 +56,7 @@ export async function saveNewCustomer(client, tenantId, nc) {
   return { id, created: true };
 }
 
-export function registerKioskCustomers(app, { q, db, route, bad, valid, audit, staff, tid, uuid, cashbackFor }) {
+export function registerKioskCustomers(app, { q, db, route, bad, valid, audit, staff, network, tid, uuid, cashbackFor }) {
   // Unidades cujas clientes esta loja enxerga: a rede inteira, ou só ela mesma.
   const SCOPE = `(SELECT CASE WHEN t.network_id IS NULL THEN ARRAY[t.id] ELSE (SELECT array_agg(o.id) FROM tenants o WHERE o.network_id=t.network_id) END FROM tenants t WHERE t.id=$1)`;
   // Fichas da mesma pessoa dentro do escopo (inclui a própria).
@@ -86,14 +87,14 @@ export function registerKioskCustomers(app, { q, db, route, bad, valid, audit, s
     res.json({ total: Number(r.rows[0]?.total || 0), offset, customers: r.rows.map(({ total, ...x }) => ({ ...x, spent_cents: Number(x.spent_cents) })) });
   }));
 
-  app.get('/api/store/kiosk/customers/:id', ...staff, route(async (req, res) => {
-    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Cliente inválida');
-    const list = await fichas({ query: q }, tid(req), req.params.id);
-    if (!list.length) return bad(res, 404, 'Cliente não encontrada');
+  // Ficha com o histórico de compras e de serviços (OS) de todas as unidades da rede.
+  async function history(tenantId, id) {
+    const list = await fichas({ query: q }, tenantId, id);
+    if (!list.length) return null;
     const ids = list.map(x => x.id), main = list[0];
     const c = (await q(`SELECT c.id,c.name,c.phone,c.cpf,c.email,to_char(c.birth_date,'YYYY-MM-DD') birth_date,c.postal_code,c.address,c.offers_opt_out,
         c.created_at,c.source,c.tenant_id=$2 local,coalesce(t.unit_label,t.name) unit
-      FROM customers c JOIN tenants t ON t.id=c.tenant_id WHERE c.id=$1`, [main.id, tid(req)])).rows[0];
+      FROM customers c JOIN tenants t ON t.id=c.tenant_id WHERE c.id=$1`, [main.id, tenantId])).rows[0];
     const sales = (await q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.cashback_used_cents,x.cashback_earned_cents,x.payment_method,x.payments,
         x.receipt_code,x.created_at,x.canceled_at,x.cancel_reason,coalesce(t.unit_label,t.name) unit,coalesce(sl.name,u.name) seller_name,
         coalesce((SELECT json_agg(json_build_object('name',i.name,'code',i.barcode,'variant',i.variant_name,'quantity',i.quantity,'total_cents',i.total_cents,'gift',i.gift) ORDER BY i.position)
@@ -104,13 +105,27 @@ export function registerKioskCustomers(app, { q, db, route, bad, valid, audit, s
     const byUnit = {};
     for (const x of ok) { const u = byUnit[x.unit] ||= { count: 0, total_cents: 0 }; u.count++; u.total_cents += x.total_cents; }
     const spent = ok.reduce((s, x) => s + x.total_cents, 0);
-    const cbTenant = list.find(x => x.tenant_id === tid(req)) || main;
+    const cbTenant = list.find(x => x.tenant_id === tenantId) || main;
     const cashback = await cashbackFor(cbTenant.tenant_id, [cbTenant.id]).then(m => m.get(cbTenant.id)).catch(() => null);
-    res.set('Cache-Control', 'no-store');
-    res.json({ customer: c, sales,
+    const services = await servicesForCustomers(q, ids).catch(() => []);
+    return { customer: c, sales, services,
       totals: { spent_cents: spent, sales: ok.length, ticket_cents: ok.length ? Math.round(spent / ok.length) : 0,
         first_at: ok.length ? ok[ok.length - 1].created_at : null, last_at: ok[0]?.created_at || null, by_unit: byUnit },
-      cashback });
+      cashback };
+  }
+  app.get('/api/store/kiosk/customers/:id', ...staff, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Cliente inválida');
+    const h = await history(tid(req), req.params.id);
+    if (!h) return bad(res, 404, 'Cliente não encontrada');
+    res.set('Cache-Control', 'no-store').json(h);
+  }));
+  // Painel da rede: a mesma ficha, ao clicar no nome da cliente em qualquer lista.
+  if (network) app.get('/api/network/customers/:id/history', ...network, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Cliente inválida');
+    const c = (await q('SELECT c.tenant_id FROM customers c JOIN tenants t ON t.id=c.tenant_id WHERE c.id=$1 AND t.network_id=$2', [req.params.id, req.user.network_id])).rows[0];
+    const h = c && await history(c.tenant_id, req.params.id);
+    if (!h) return bad(res, 404, 'Cliente não encontrada');
+    res.set('Cache-Control', 'no-store').json(h);
   }));
 
   // Cadastro avulso pela aba Clientes (sem venda).

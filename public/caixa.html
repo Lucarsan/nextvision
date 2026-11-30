@@ -58,7 +58,7 @@
   .dmode{display:inline-flex;border:1px solid #dcd8cd;border-radius:6px;overflow:hidden}.dmode button{border:0;background:#fff;padding:4px 9px;font-size:12px;cursor:pointer;color:var(--ink)}.dmode button.on{background:var(--ink);color:#fff}
   .pay button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:12px 4px;font-weight:600;cursor:pointer;color:var(--ink)}
   .pay button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
-  .who{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:12px}
+  .who{margin-top:0}
   .who .people{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
   .who .people button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:7px 12px;font-weight:600;cursor:pointer}
   .who .people button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -137,6 +137,22 @@
   .mgact button.mgSend{background:#15803D;border-color:#15803D;color:#fff}.mgact button.mgSend:hover{background:#116c33}.mgact button:disabled{opacity:.5;cursor:default}
   .mgok{color:var(--green);font-weight:700;font-size:13px}
   @media (max-width:760px){.mg{flex-direction:column}.mgact{justify-content:flex-start}}
+  /* Bloco de pagamento (opção A): uma linha por ajuste, resumo da conta antes de finalizar */
+  .prow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}.prow>label{font-weight:500;color:var(--ink)}
+  .prow select{width:auto;min-width:150px;height:40px;padding:0 10px}
+  .pctl{display:inline-flex;gap:6px;align-items:center}.pctl .dmode{height:40px;border-radius:8px}.pctl .dmode button{width:40px;font-weight:600}
+  .money{display:inline-flex;align-items:center;gap:6px;width:150px;height:40px;box-sizing:border-box;border:1px solid #dcd8cd;border-radius:8px;padding:0 10px;background:#fff}
+  .money:focus-within{border-color:var(--ink)}.money.sm{width:84px}.money>span{color:var(--muted);font-size:13px}
+  .money input{flex:1;min-width:0;width:100%;border:0;outline:0;background:none;text-align:right;font:600 14px Inter,sans-serif;color:var(--ink);padding:0;-moz-appearance:textfield}
+  .money input::-webkit-outer-spin-button,.money input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  #discQuick{display:flex;justify-content:flex-end;gap:4px;flex-wrap:wrap;margin-top:8px}#discQuick button{height:30px;padding:0 8px;flex:0 0 auto}
+  .pdiv{border-top:1px solid var(--line);margin:16px 0}
+  #sellers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:8px}#sellers button{height:40px;padding:0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#sellers .sub{grid-column:1/-1}
+  .sumbox{background:#faf9f6;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:16px;font-size:13px}
+  .sumbox .r{display:flex;justify-content:space-between;gap:10px;padding:2px 0;color:var(--ink)}.sumbox .r>span:first-child{color:var(--muted)}.sumbox .neg{color:var(--red)}
+  .sumbox .total{margin:8px 0 0;padding-top:10px;border-top:1px solid #e3e0d8}.sumbox #totalLabel{color:var(--ink);font-weight:600}
+  .opts{display:flex;flex-direction:column;gap:6px;margin-top:4px}.opts .disc{margin:0;color:var(--muted)}.opts .backwarn{margin:0}
+  .steps{margin-top:14px}
   [hidden]{display:none!important}
   @media (max-width:1100px){.grid{grid-template-columns:1fr}}
   @media (max-width:760px){.shell{display:block}.side{position:static;height:auto;width:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;padding:14px}.wm{margin:0;flex:1}.unitbox{margin:0}.nav{display:flex;width:100%}.foot{display:none}main{padding:16px 12px}.kpis{grid-template-columns:1fr}}
@@ -204,33 +220,47 @@
           <div class="card">
             <div class="tefpend" id="tefPend" hidden></div>
             <p class="label">Pagamento</p>
-            <label class="disc backrow" id="backRow"><input type="checkbox" id="backOn"> Venda de outro dia (boleta) <input class="field" type="date" id="backDate" hidden style="width:auto;padding:4px 8px"></label>
-            <div class="backwarn" id="backWarn" hidden></div>
             <div class="pay" id="pay"><button type="button" data-m="credit">Crédito</button><button type="button" data-m="debit">Débito</button><button type="button" data-m="pix">Pix</button><button type="button" data-m="cash">Dinheiro</button><button type="button" data-m="split">Dividir</button></div>
             <div class="split" id="splitBox" hidden><div id="splitRows"></div>
               <div class="splitfoot"><button type="button" class="linkbtn" id="splitAdd">+ outra forma</button><span id="splitInfo"></span></div></div>
-            <div class="disc" id="discRow">Desconto <span class="dmode" id="discMode"><button type="button" data-d="pct" class="on">%</button><button type="button" data-d="brl">R$</button></span>
-              <input class="field" id="discPct" type="number" min="0" max="50" step="1" inputmode="numeric" placeholder="0" style="width:64px;padding:5px 8px"><span id="discPctSign">%</span>
-              <input class="field" id="discBrl" inputmode="decimal" placeholder="0,00" hidden style="width:90px;padding:5px 8px">
-              <span class="discq" id="discQuick"><button type="button" data-p="5">5%</button><button type="button" data-p="10">10%</button><button type="button" data-p="20">20%</button><button type="button" data-p="25">25%</button><button type="button" data-p="30">30%</button><button type="button" data-p="40">40%</button><button type="button" data-p="50">50%</button><button type="button" data-p="0">Sem</button></span>
-              <span class="sub" id="discInfo" style="margin:0"></span></div>
-            <div class="disc" id="extraRow">Acréscimo <input class="field" id="addBrl" inputmode="decimal" autocomplete="off" placeholder="0,00" style="width:90px;padding:5px 8px">
-              Frete <input class="field" id="shipBrl" inputmode="decimal" autocomplete="off" placeholder="0,00" style="width:90px;padding:5px 8px">
-              <span class="sub" id="extraInfo" style="margin:0">somam ao valor da venda</span></div>
-            <label class="disc" id="instRow" hidden><span id="instLabel">Parcelas no crédito</span> <select class="field" id="inst" style="width:auto;margin-left:6px"></select></label>
-            <div id="offRow" hidden><label class="disc"><input type="checkbox" id="offline"> Pinpad fora do ar: cobrei na maquininha avulsa</label>
-              <input class="field" id="offAuth" maxlength="40" placeholder="Autorização do comprovante (AUT/NSU)" hidden style="margin-top:6px"></div>
-            <div class="who"><div style="display:flex;align-items:center"><span style="font-size:13px;font-weight:600;color:var(--ink)">Quem está vendendo?</span><span class="pinok" id="pinOk" hidden>✓ PIN confirmado</span></div><div class="people" id="sellers"></div></div>
-            <div class="total"><span id="totalLabel">Total</span><strong id="total">R$ 0,00</strong></div>
-            <div class="steps">
-              <div class="step" id="st1"><i>1</i><div><b>Cobrar no pinpad Stone</b><small>Enquanto o TEF não é ligado, digite o valor na maquininha</small></div></div>
-              <div class="step" id="st2"><i>2</i><div><b>Cupom fiscal (NFC-e)</b><small>Em implantação: emita o cupom no sistema atual</small></div></div>
-              <div class="step" id="st3"><i>3</i><div><b id="st3t">Cashback pelo WhatsApp</b><small>Junto com a garantia, depois de finalizar</small></div></div>
+            <div class="prow" id="instRow" hidden><label for="inst" id="instLabel">Parcelas</label><select class="field" id="inst"></select></div>
+            <div class="pdiv"></div>
+            <div id="discRow">
+              <div class="prow"><label for="discPct">Desconto</label>
+                <span class="pctl"><span class="dmode" id="discMode"><button type="button" data-d="pct" class="on">%</button><button type="button" data-d="brl">R$</button></span>
+                  <span class="money sm" id="discPctBox"><input id="discPct" type="number" min="0" max="50" step="1" inputmode="numeric" placeholder="0" autocomplete="off"><span>%</span></span>
+                  <span class="money sm" id="discBrlBox" hidden><span>R$</span><input id="discBrl" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-label="Desconto em reais"></span></span></div>
+              <div class="discq" id="discQuick"><button type="button" data-p="5">5%</button><button type="button" data-p="10">10%</button><button type="button" data-p="20">20%</button><button type="button" data-p="25">25%</button><button type="button" data-p="30">30%</button><button type="button" data-p="40">40%</button><button type="button" data-p="50">50%</button></div>
+            </div>
+            <div class="prow"><label for="addBrl">Acréscimo</label><span class="money"><span>R$</span><input id="addBrl" inputmode="decimal" autocomplete="off" placeholder="0,00"></span></div>
+            <div class="prow"><label for="shipBrl">Frete</label><span class="money"><span>R$</span><input id="shipBrl" inputmode="decimal" autocomplete="off" placeholder="0,00"></span></div>
+            <div class="pdiv"></div>
+            <div class="who"><div style="display:flex;align-items:center"><span style="font-weight:500;color:var(--ink)">Quem está vendendo?</span><span class="pinok" id="pinOk" hidden>✓ PIN confirmado</span></div><div class="people" id="sellers"></div></div>
+            <div class="sumbox" id="sumBox">
+              <div class="r"><span id="sumPiecesL">Peças</span><span id="sumPieces">R$ 0,00</span></div>
+              <div class="r" id="sumIdiscR" hidden><span>Desconto nas peças</span><span class="neg" id="sumIdisc"></span></div>
+              <div class="r" id="sumDiscR" hidden><span id="sumDiscL">Desconto da venda</span><span class="neg" id="discInfo"></span></div>
+              <div class="r" id="sumCbR" hidden><span>Cashback usado</span><span class="neg" id="sumCb"></span></div>
+              <div class="r" id="sumCrR" hidden><span>Crédito de troca</span><span class="neg" id="sumCr"></span></div>
+              <div class="r" id="sumAddR" hidden><span>Acréscimo</span><span id="sumAdd"></span></div>
+              <div class="r" id="sumShipR" hidden><span>Frete</span><span id="sumShip"></span></div>
+              <div class="total"><span id="totalLabel">Total</span><strong id="total">R$ 0,00</strong></div>
             </div>
             <div class="tefbox" id="tefBox" hidden></div>
             <button type="button" class="go" id="finish" disabled>Finalizar venda</button>
             <p class="msg" id="saleMsg"></p>
             <div class="done" id="doneBox" hidden></div>
+            <div class="opts">
+              <div id="offRow" hidden><label class="disc"><input type="checkbox" id="offline"> Pinpad fora do ar: cobrei na maquininha avulsa</label>
+                <input class="field" id="offAuth" maxlength="40" placeholder="Autorização do comprovante (AUT/NSU)" hidden style="margin-top:6px"></div>
+              <label class="disc" id="backRow"><input type="checkbox" id="backOn"> Venda de outro dia (boleta) <input class="field" type="date" id="backDate" hidden style="width:auto;padding:4px 8px"></label>
+              <div class="backwarn" id="backWarn" hidden></div>
+            </div>
+            <div class="steps">
+              <div class="step" id="st1"><i>1</i><div><b>Cobrar no pinpad Stone</b><small>Enquanto o TEF não é ligado, digite o valor na maquininha</small></div></div>
+              <div class="step" id="st2"><i>2</i><div><b>Cupom fiscal (NFC-e)</b><small>Em implantação: emita o cupom no sistema atual</small></div></div>
+              <div class="step" id="st3"><i>3</i><div><b id="st3t">Cashback pelo WhatsApp</b><small>Junto com a garantia, depois de finalizar</small></div></div>
+            </div>
           </div>
         </div>
       </div>
@@ -514,13 +544,20 @@
     document.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => { const x = items[+b.dataset.dec]; if (x.qty > 1) x.qty--; else items.splice(+b.dataset.dec, 1); draw(); });
     $('pay').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === method));
     if (Number($('discPct').value) > DISC_MAX) $('discPct').value = DISC_MAX;
-    $('discPct').hidden = discMode !== 'pct'; $('discPctSign').hidden = discMode !== 'pct'; $('discBrl').hidden = discMode !== 'brl';
+    $('discPctBox').hidden = discMode !== 'pct'; $('discBrlBox').hidden = discMode !== 'brl';
     $('splitAdd').onclick = () => { if (splitRows.length < 6) { splitRows.push({ method: 'credit', cents: 0 }); draw(); } };
   $('discMode').querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === discMode));
     const over = (discMode === 'brl' ? discBrlCents() : Math.floor(net() * discPct() / 100)) > discMax();
-    $('discInfo').textContent = over ? 'Máximo de ' + DISC_MAX + '%: ' + brl(discMax()) : discountCents() ? '− ' + brl(discountCents()) + (discMode === 'brl' && net() ? ' (' + (Math.round(discountCents() * 1000 / net()) / 10).toString().replace('.', ',') + '%)' : '') + ' · de ' + brl(net()) + ' para ' + brl(net() - discountCents()) : itemsDisc() ? (discMax() ? 'até ' + brl(discMax()) + ' (junto com o das peças, até ' + DISC_MAX + '% da venda)' : 'as peças já estão com o máximo de ' + DISC_MAX + '%') : 'até ' + DISC_MAX + '%';
-    $('discInfo').style.color = over ? 'var(--red)' : '';
-    $('discQuick').querySelectorAll('[data-p]').forEach(b => b.classList.toggle('on', Number(b.dataset.p) === discPct() && (discPct() > 0 || $('discPct').value !== '')));
+    // Resumo da conta (cada valor aparece uma vez, aqui). Passou do máximo: a linha do desconto avisa em vermelho.
+    const showRow = (id, cents, sign) => { $(id + 'R').hidden = !cents; $(id).textContent = cents ? sign + ' ' + brl(cents) : ''; };
+    const nPieces = items.reduce((a, x) => a + x.qty, 0);
+    $('sumPiecesL').textContent = 'Peças' + (nPieces ? ' (' + nPieces + ')' : ''); $('sumPieces').textContent = brl(subtotal());
+    showRow('sumIdisc', itemsDisc(), '−');
+    $('sumDiscR').hidden = !discountCents() && !over;
+    $('sumDiscL').textContent = 'Desconto da venda' + (discountCents() && net() ? ' (' + (discMode === 'pct' ? discPct() : (Math.round(discountCents() * 1000 / net()) / 10).toString().replace('.', ',')) + '%)' : '');
+    $('discInfo').textContent = over ? 'Máximo de ' + DISC_MAX + '%: − ' + brl(discMax()) : discountCents() ? '− ' + brl(discountCents()) : '';
+    $('discInfo').style.fontWeight = over ? '600' : '';
+    $('discQuick').querySelectorAll('[data-p]').forEach(b => b.classList.toggle('on', discMode === 'pct' && Number(b.dataset.p) === discPct() && discPct() > 0));
     const back = $('backOn').checked;
     $('backDate').hidden = !back;
     if (back) { const now = new Date(); $('backDate').max = ymd(new Date(now.getTime() - 86400000)); $('backDate').min = ymd(new Date(now.getTime() - 60 * 86400000)); }
@@ -541,14 +578,15 @@
       : 'Enquanto o TEF não é ligado, digite o valor na maquininha';
     // Parcelas: com o pinpad vão para a cobrança; na maquininha avulsa, ficam registradas na venda (digite as mesmas na maquininha).
     $('instRow').hidden = method === 'split' || !payMethods().includes('credit');
-    $('instLabel').textContent = tef && !$('offline').checked ? 'Parcelas no crédito' : 'Parcelas (as mesmas da maquininha)';
+    $('instLabel').textContent = tef && !$('offline').checked ? 'Parcelas' : 'Parcelas (iguais à maquininha)';
     $('sellers').innerHTML = sellers.map(s => '<button type="button" data-s="' + safe(s.id) + '"' + (seller?.id === s.id ? ' class="on"' : '') + '>' + safe(s.name.split(' ')[0]) + '</button>').join('') || '<span class="sub">Nenhuma vendedora cadastrada nesta unidade.</span>';
     $('sellers').querySelectorAll('[data-s]').forEach(b => b.onclick = () => askPin(sellers.find(s => s.id === b.dataset.s), pin => { seller = sellers.find(s => s.id === b.dataset.s); sellerPin = pin; draw(); }));
     $('pinOk').hidden = !seller;
     const cbu = cbUseCents();
+    showRow('sumCb', cbu, '−'); showRow('sumCr', crUseCents(), '−'); showRow('sumAdd', addCents(), '+'); showRow('sumShip', shipCents(), '+');
     $('cbUseInfo').textContent = cbu ? '(− ' + brl(cbu) + ')' : '';
-    $('totalLabel').textContent = (paidByCredit() ? 'Pago com crédito de troca' : method === 'split' ? 'Dividido' : METHOD[method]) + (crUseCents() && !paidByCredit() ? ' · crédito ' + brl(crUseCents()) : '') + (discountCents() + itemsDisc() ? ' · desconto ' + brl(discountCents() + itemsDisc()) : '') + (cbu ? ' · cashback ' + brl(cbu) : '') + (addCents() ? ' · acréscimo ' + brl(addCents()) : '') + (shipCents() ? ' · frete ' + brl(shipCents()) : '');
-    $('extraInfo').textContent = extrasCents() ? '+ ' + brl(extrasCents()) + ' · peças ' + brl(piecesTotal()) + ' → total ' + brl(total()) : 'somam ao valor da venda';
+    const instN = method !== 'split' && payMethods().includes('credit') ? Number($('inst').value) || 1 : 1;
+    $('totalLabel').textContent = paidByCredit() ? 'Pago com crédito de troca' : 'Total · ' + (method === 'split' ? 'Dividido' : METHOD[method]) + (instN > 1 ? ' ' + instN + 'x' : '');
     $('total').textContent = brl(total());
     const earn = customer && cfg.cashback_enabled ? Math.round(piecesTotal() * (Number(cfg.cashback_percent) || 0) / 100) : 0;
     $('st3t').textContent = earn ? 'Cashback de ' + brl(earn) + ' no WhatsApp' : 'Cashback pelo WhatsApp';
@@ -635,8 +673,8 @@
   }
   function cfFill(p, c = {}) { CF.forEach(([k]) => { $(p + '_' + k).value = c[k] || ''; }); $(p + '_offers_opt_out').checked = !!c.offers_opt_out; }
   $('newCustBtn').onclick = () => { $('newCust').hidden = !$('newCust').hidden; if (!$('newCust').hidden) $('nc_name').focus(); };
-  $('cbUse').onchange = draw; $('crUse').onchange = draw; $('discPct').oninput = draw; $('discBrl').oninput = draw; $('addBrl').oninput = draw; $('shipBrl').oninput = draw;
-  $('discMode').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { discMode = b.dataset.d; $('discPct').value = ''; $('discBrl').value = ''; draw(); (discMode === 'brl' ? $('discBrl') : $('discPct')).focus(); }); $('backOn').onchange = draw; $('backDate').onchange = draw; $('discQuick').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = b.dataset.p === '0' ? '' : b.dataset.p; draw(); }); $('offline').onchange = draw;
+  $('cbUse').onchange = draw; $('crUse').onchange = draw; $('discPct').oninput = draw; $('discBrl').oninput = draw; $('addBrl').oninput = draw; $('shipBrl').oninput = draw; $('inst').onchange = draw;
+  $('discMode').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { discMode = b.dataset.d; $('discPct').value = ''; $('discBrl').value = ''; draw(); (discMode === 'brl' ? $('discBrl') : $('discPct')).focus(); }); $('backOn').onchange = draw; $('backDate').onchange = draw; $('discQuick').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = discPct() === Number(b.dataset.p) ? '' : b.dataset.p; draw(); }); $('offline').onchange = draw;
   $('pay').querySelectorAll('button').forEach(b => b.onclick = () => { method = b.dataset.m; draw(); });
 
   // ---------- PIN ----------

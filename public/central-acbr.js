@@ -55,7 +55,13 @@
         + (s.tests.length ? '<div class="ct-table-wrap"><table class="ct-table"><thead><tr><th>Quando</th><th>Nº</th><th>Pagamento</th><th>Situação</th><th>Chave / motivo</th><th></th></tr></thead><tbody>'
           + s.tests.map(t => '<tr><td>' + when(t.created_at) + '</td><td>' + t.number + '</td><td>' + (PAY[t.tpag] || safe(t.tpag)) + '</td><td>' + (ST[t.status] || safe(t.status)) + '</td><td style="max-width:420px;word-break:break-all">' + safe(t.access_key || t.error || '') + '</td><td>' + (['processing', 'error'].includes(t.status) ? '<button type="button" class="ct-btn ghost acSync" data-id="' + safe(t.id) + '" style="height:30px">Consultar</button>' : '') + '</td></tr>').join('')
           + '</tbody></table></div>' : '<p class="ct-muted">Nenhum cupom de teste ainda.</p>')
-        + '</details><p id="acbrMsg" class="ct-muted" style="min-height:1.2em;margin-top:8px"></p>';
+        + '</details>'
+        // 6. Emissão nas vendas do caixa: liga/desliga por unidade, no ambiente escolhido no passo 4.
+        + '<details open><summary><b>6. Emitir NFC-e nas vendas do caixa</b></summary><p class="ct-muted">'
+        + (f.fiscal_enabled ? '<b>Ligada</b> em ' + safe(AMB[f.fiscal_env] || f.fiscal_env) + ': cada venda finalizada no caixa emite o cupom sozinha.' : '<b>Desligada</b>: as vendas não emitem cupom.')
+        + (f.fiscal_env === 'producao' ? ' Em produção o cupom tem valor fiscal e gasta crédito.' : ' Em homologação o cupom não tem valor fiscal nem gasta crédito.') + '</p>'
+        + '<button type="button" class="ct-btn' + (f.fiscal_enabled ? ' ghost' : '') + '" id="acOn">' + (f.fiscal_enabled ? 'Desligar emissão' : 'Ligar emissão nas vendas') + '</button></details>'
+        + '<p id="acbrMsg" class="ct-muted" style="min-height:1.2em;margin-top:8px"></p>';
 
       el('acbrUnit').onchange = e => { unitId = e.target.value; sessionStorage.setItem('acbr_unit', unitId); load(); };
       const reload = async t => { await load(); return t; };
@@ -76,6 +82,12 @@
       const amb = () => { const v = el('acAmb').value; if (v === 'producao' && !confirm('Configurar esta unidade em PRODUÇÃO? Os cupons passam a ter valor fiscal e gastar crédito.')) throw Error('Cancelado.'); return v; };
       el('acV3').onclick = run(async () => { const ambiente = amb(); await api('/master/tenants/' + unitId + '/acbr/nfce-config', 'PUT', { id_csc: 0, csc: '', ambiente }); return reload('NFC-e configurada em ' + AMB[ambiente] + ' com QR Code v3.'); });
       el('acV2').onclick = run(async () => { const ambiente = amb(); await api('/master/tenants/' + unitId + '/acbr/nfce-config', 'PUT', { id_csc: Number(el('acCscId').value), csc: el('acCsc').value.trim(), ambiente }); el('acCsc').value = ''; return reload('NFC-e configurada em ' + AMB[ambiente] + ' com CSC.'); });
+      el('acOn').onclick = run(async () => {
+        const on = !f.fiscal_enabled;
+        if (on && !confirm('Ligar a emissão de NFC-e nas vendas desta unidade, em ' + (AMB[f.fiscal_env] || f.fiscal_env) + '?' + (f.fiscal_env === 'producao' ? '\nOs cupons terão valor fiscal e gastam crédito.' : ''))) throw Error('Cancelado.');
+        await api('/master/tenants/' + unitId + '/fiscal', 'PATCH', { fiscal_enabled: on });
+        return reload(on ? 'Emissão ligada: a próxima venda do caixa já emite o cupom.' : 'Emissão desligada.');
+      });
       el('acTest').onclick = run(async () => {
         const r = await api('/master/tenants/' + unitId + '/acbr/test-nfce', 'POST', { method: el('acPay').value });
         return reload('Cupom nº ' + r.number + ': ' + (ST[r.status] || r.status) + (r.error ? ' — ' + r.error : ''));

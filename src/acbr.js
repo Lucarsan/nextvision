@@ -25,7 +25,7 @@ const money = c => Number((c / 100).toFixed(2));
 // ACBR_API_URL / ACBR_AUTH_URL só para os testes apontarem para um servidor falso.
 const apiBase = () => process.env.ACBR_API_URL || BASES[env()];
 const authUrl = () => process.env.ACBR_AUTH_URL || AUTH_URL;
-const env = () => (process.env.ACBR_AMBIENTE || 'sandbox').trim().toLowerCase() === 'producao' ? 'producao' : 'sandbox';
+export const env = () => (process.env.ACBR_AMBIENTE || 'sandbox').trim().toLowerCase() === 'producao' ? 'producao' : 'sandbox';
 export const acbrConfigured = () => Boolean(process.env.ACBR_CLIENT_ID && process.env.ACBR_CLIENT_SECRET);
 
 export class AcbrError extends Error {
@@ -65,6 +65,15 @@ export async function acbr(path, { method = 'GET', body, fetchFn = globalThis.fe
     throw new AcbrError(`ACBr ${r.status}: ${e.message || e.title || e.raw || 'erro'}${detail ? ' (' + detail + ')' : ''}`, { status: r.status, body: j });
   }
   return j;
+}
+
+// Arquivo binário (DANFE em PDF): GET /nfce/{id}/pdf. Devolve { type, buffer }.
+export async function acbrFile(path, { fetchFn = globalThis.fetch, ms = 30000 } = {}) {
+  const tk = await token(fetchFn);
+  const r = await timed(fetchFn, apiBase() + path, { headers: { Authorization: 'Bearer ' + tk, Accept: 'application/pdf' } }, ms);
+  if (r.status === 401) cached = null;
+  if (!r.ok) throw new AcbrError(`ACBr ${r.status}: arquivo indisponível`, { status: r.status });
+  return { type: r.headers.get('content-type') || 'application/pdf', buffer: Buffer.from(await r.arrayBuffer()) };
 }
 
 // "2026-11-25T10:30:00-03:00" (Fortaleza não tem horário de verão).
@@ -132,7 +141,7 @@ export function fromAcbr(r) {
   return { status, provider_ref: r?.id || null, access_key: /^\d{44}$/.test(r?.chave || '') ? r.chave : null, protocol: a.numero_protocolo || null, error: status === 'authorized' ? null : reason || null };
 }
 
-function addressProblems(a) {
+export function addressProblems(a) {
   const p = [];
   if (!a) return ['Unidade sem endereço fiscal'];
   if (!a.street) p.push('Endereço sem logradouro');
@@ -174,7 +183,7 @@ export function registerAcbr(app, { q, db, auth, roles, route, bad, valid, audit
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'ID inválido');
     const t = await loadTenant(req.params.id); if (!t) return bad(res, 404, 'Loja não encontrada');
     const out = { configured: acbrConfigured(), environment: env(), cities: CITIES,
-      fiscal: { cnpj: t.cnpj, legal_name: t.legal_name, state_registration: t.state_registration, tax_regime: t.tax_regime, nfce_series: t.nfce_series, nfce_hom_next_number: t.nfce_hom_next_number, fiscal_env: t.fiscal_env, payment_terminal_id: t.payment_terminal_id, fiscal_address: t.fiscal_address, fiscal_email: t.fiscal_email },
+      fiscal: { cnpj: t.cnpj, legal_name: t.legal_name, state_registration: t.state_registration, tax_regime: t.tax_regime, nfce_series: t.nfce_series, nfce_hom_next_number: t.nfce_hom_next_number, fiscal_env: t.fiscal_env, fiscal_enabled: t.fiscal_enabled, payment_terminal_id: t.payment_terminal_id, fiscal_address: t.fiscal_address, fiscal_email: t.fiscal_email },
       problems: [...(t.cnpj ? [] : ['Unidade sem CNPJ']), ...(t.legal_name ? [] : ['Unidade sem razão social']), ...(t.state_registration ? [] : ['Unidade sem inscrição estadual (IE)']), ...addressProblems(t.fiscal_address)],
       company: null, certificate: null, nfce: null, error: null };
     out.tests = (await q("SELECT id,number,status,access_key,error,created_at,payload->'infNFe'->'pag'->'detPag'->0->>'tPag' tpag FROM fiscal_documents WHERE tenant_id=$1 AND is_test ORDER BY created_at DESC LIMIT 10", [t.id])).rows;

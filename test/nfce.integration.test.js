@@ -20,7 +20,7 @@ test('NFC-e: regras do contador, desconto rateado e pagamentos da IN 87', () => 
   assert.equal(doc.series, 10); assert.equal(doc.number, 1); assert.equal(doc.items.length, 2, 'brinde fora');
   assert.deepEqual(doc.items.map(d => [d.cfop, d.csosn, d.cest, d.origin, d.pis_cofins_cst]), [['5102', '102', '2805800', 0, '08'], ['5102', '102', '2805800', 0, '08']]);
   assert.deepEqual(doc.items.map(d => d.discount_cents), [1000, 1000]);
-  assert.deepEqual(doc.totals, { gross_cents: 20000, discount_cents: 2000, total_cents: 18000 });
+  assert.deepEqual(doc.totals, { gross_cents: 20000, discount_cents: 2000, freight_cents: 0, other_cents: 0, total_cents: 18000 });
   assert.deepEqual(doc.payments[0], { tpag: '01', amount_cents: 3000, method: 'cash' });
   assert.deepEqual(doc.payments[1], { tpag: '03', amount_cents: 15000, method: 'credit', cnpj_receb: '46383376000123', integration: 1, acquirer_cnpj: '16501555000157', brand: '02', auth: '123456', terminal_id: 'PPC930-01' });
   const f = toFocus(doc);

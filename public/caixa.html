@@ -63,7 +63,7 @@
   .who .people button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:7px 12px;font-weight:600;cursor:pointer}
   .who .people button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
   .pinok{color:var(--green);font-size:12px;font-weight:600;margin-left:auto}
-  .total{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 10px}.total span{color:var(--muted)}.total strong{font-size:26px;color:var(--ink);letter-spacing:-.5px}
+  .total{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:14px 0 10px}.total span{color:var(--muted)}.total strong{font-size:26px;color:var(--ink);letter-spacing:-.5px;white-space:nowrap}
   .steps{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:9px}
   .step{display:flex;gap:10px;align-items:flex-start;font-size:13px}.step i{flex:0 0 22px;height:22px;border-radius:50%;border:1.5px solid #cfcbc0;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;color:var(--muted)}
   .step.done i{background:var(--green);border-color:var(--green);color:#fff}
@@ -214,6 +214,9 @@
               <input class="field" id="discBrl" inputmode="decimal" placeholder="0,00" hidden style="width:90px;padding:5px 8px">
               <span class="discq" id="discQuick"><button type="button" data-p="5">5%</button><button type="button" data-p="10">10%</button><button type="button" data-p="20">20%</button><button type="button" data-p="25">25%</button><button type="button" data-p="30">30%</button><button type="button" data-p="40">40%</button><button type="button" data-p="50">50%</button><button type="button" data-p="0">Sem</button></span>
               <span class="sub" id="discInfo" style="margin:0"></span></div>
+            <div class="disc" id="extraRow">Acréscimo <input class="field" id="addBrl" inputmode="decimal" autocomplete="off" placeholder="0,00" style="width:90px;padding:5px 8px">
+              Frete <input class="field" id="shipBrl" inputmode="decimal" autocomplete="off" placeholder="0,00" style="width:90px;padding:5px 8px">
+              <span class="sub" id="extraInfo" style="margin:0">somam ao valor da venda</span></div>
             <label class="disc" id="instRow" hidden><span id="instLabel">Parcelas no crédito</span> <select class="field" id="inst" style="width:auto;margin-left:6px"></select></label>
             <div id="offRow" hidden><label class="disc"><input type="checkbox" id="offline"> Pinpad fora do ar: cobrei na maquininha avulsa</label>
               <input class="field" id="offAuth" maxlength="40" placeholder="Autorização do comprovante (AUT/NSU)" hidden style="margin-top:6px"></div>
@@ -444,7 +447,12 @@
   // Crédito de troca (separado do cashback): sem limite por compra; pode pagar a venda inteira.
   const crAvailable = () => customer?.cashback?.credit_cents || 0;
   const crUseCents = () => !$('crUse').checked || !crAvailable() ? 0 : Math.max(0, Math.min(crAvailable(), net() - discountCents() - cbUseCents()));
-  const total = () => net() - discountCents() - cbUseCents() - crUseCents();
+  // Acréscimo (valor à parte) e frete: qualquer valor em R$, somado depois do desconto, do cashback e do crédito de troca.
+  const addCents = () => toCents($('addBrl').value) > 0 ? Math.min(toCents($('addBrl').value), 100000000) : 0;
+  const shipCents = () => toCents($('shipBrl').value) > 0 ? Math.min(toCents($('shipBrl').value), 100000000) : 0;
+  const extrasCents = () => addCents() + shipCents();
+  const piecesTotal = () => net() - discountCents() - cbUseCents() - crUseCents();
+  const total = () => piecesTotal() + extrasCents();
   const paidByCredit = () => crUseCents() > 0 && total() === 0;
   // Pagamento dividido: várias formas que somam o total. A mesma forma em duas linhas é somada ao gravar.
   let splitRows = [];
@@ -539,9 +547,10 @@
     $('pinOk').hidden = !seller;
     const cbu = cbUseCents();
     $('cbUseInfo').textContent = cbu ? '(− ' + brl(cbu) + ')' : '';
-    $('totalLabel').textContent = (paidByCredit() ? 'Pago com crédito de troca' : method === 'split' ? 'Dividido' : METHOD[method]) + (crUseCents() && !paidByCredit() ? ' · crédito ' + brl(crUseCents()) : '') + (discountCents() + itemsDisc() ? ' · desconto ' + brl(discountCents() + itemsDisc()) : '') + (cbu ? ' · cashback ' + brl(cbu) : '');
+    $('totalLabel').textContent = (paidByCredit() ? 'Pago com crédito de troca' : method === 'split' ? 'Dividido' : METHOD[method]) + (crUseCents() && !paidByCredit() ? ' · crédito ' + brl(crUseCents()) : '') + (discountCents() + itemsDisc() ? ' · desconto ' + brl(discountCents() + itemsDisc()) : '') + (cbu ? ' · cashback ' + brl(cbu) : '') + (addCents() ? ' · acréscimo ' + brl(addCents()) : '') + (shipCents() ? ' · frete ' + brl(shipCents()) : '');
+    $('extraInfo').textContent = extrasCents() ? '+ ' + brl(extrasCents()) + ' · peças ' + brl(piecesTotal()) + ' → total ' + brl(total()) : 'somam ao valor da venda';
     $('total').textContent = brl(total());
-    const earn = customer && cfg.cashback_enabled ? Math.round(total() * (Number(cfg.cashback_percent) || 0) / 100) : 0;
+    const earn = customer && cfg.cashback_enabled ? Math.round(piecesTotal() * (Number(cfg.cashback_percent) || 0) / 100) : 0;
     $('st3t').textContent = earn ? 'Cashback de ' + brl(earn) + ' no WhatsApp' : 'Cashback pelo WhatsApp';
     drawFinish();
     $('finish').textContent = backOn() ? 'Lançar venda do dia ' + dmyS($('backDate').value) : 'Finalizar venda';
@@ -626,7 +635,7 @@
   }
   function cfFill(p, c = {}) { CF.forEach(([k]) => { $(p + '_' + k).value = c[k] || ''; }); $(p + '_offers_opt_out').checked = !!c.offers_opt_out; }
   $('newCustBtn').onclick = () => { $('newCust').hidden = !$('newCust').hidden; if (!$('newCust').hidden) $('nc_name').focus(); };
-  $('cbUse').onchange = draw; $('crUse').onchange = draw; $('discPct').oninput = draw; $('discBrl').oninput = draw;
+  $('cbUse').onchange = draw; $('crUse').onchange = draw; $('discPct').oninput = draw; $('discBrl').oninput = draw; $('addBrl').oninput = draw; $('shipBrl').oninput = draw;
   $('discMode').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { discMode = b.dataset.d; $('discPct').value = ''; $('discBrl').value = ''; draw(); (discMode === 'brl' ? $('discBrl') : $('discPct')).focus(); }); $('backOn').onchange = draw; $('backDate').onchange = draw; $('discQuick').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = b.dataset.p === '0' ? '' : b.dataset.p; draw(); }); $('offline').onchange = draw;
   $('pay').querySelectorAll('button').forEach(b => b.onclick = () => { method = b.dataset.m; draw(); });
 
@@ -658,7 +667,8 @@
   function reviewHtml() {
     const rows = items.map(x => { const d = itemDisc(x); return '<tr><td>' + safe(x.name) + (x.qty > 1 ? ' <span class="q">× ' + x.qty + '</span>' : '') + (d ? '<span class="d">desconto nesta peça: − ' + brl(d) + '</span>' : '') + '</td><td class="n">' + brl(lineGross(x) - d) + '</td></tr>'; }).join('');
     const extra = [[discountCents(), 'Desconto da venda'], [cbUseCents(), 'Cashback usado'], [crUseCents(), 'Crédito de troca usado']].filter(([c]) => c > 0)
-      .map(([c, l]) => '<tr><td>' + l + '</td><td class="n" style="color:var(--red)">− ' + brl(c) + '</td></tr>').join('');
+      .map(([c, l]) => '<tr><td>' + l + '</td><td class="n" style="color:var(--red)">− ' + brl(c) + '</td></tr>').join('')
+      + [[addCents(), 'Acréscimo'], [shipCents(), 'Frete']].filter(([c]) => c > 0).map(([c, l]) => '<tr><td>' + l + '</td><td class="n">+ ' + brl(c) + '</td></tr>').join('');
     const inst = payMethods().includes('credit') && Number($('inst').value) > 1 ? ' em ' + Number($('inst').value) + 'x' : '';
     const pay = paidByCredit() ? 'Pago todo com crédito de troca'
       : method === 'split' ? 'Dividido: ' + splitMerged().map(p => METHOD[p.method] + ' ' + brl(p.amount_cents) + instTxt(p)).join(' + ')
@@ -684,6 +694,8 @@
     const body = { items: items.map(x => ({ product_id: x.id, quantity: x.qty, ...(itemDisc(x) ? { discount_cents: itemDisc(x) } : {}) })), payment_method: method, seller_id: seller.id, seller_pin: sellerPin };
     if (method === 'split') { const m = splitMerged(); delete body.payment_method; if (m.length === 1) { body.payment_method = m[0].method; if (m[0].installments) body.installments = m[0].installments; } else body.payments = m; }
     if (discountCents()) body.discount_cents = discountCents();
+    if (addCents()) body.surcharge_cents = addCents();
+    if (shipCents()) body.shipping_cents = shipCents();
     if (cbUseCents()) body.cashback_use_cents = cbUseCents();
     if (method !== 'split' && payMethods().includes('credit') && Number($('inst').value) > 1) body.installments = Number($('inst').value);
     if (crUseCents()) body.credit_use_cents = crUseCents();
@@ -747,7 +759,7 @@
       }
       if (r.sale.nfce) { $('doneBox').insertAdjacentHTML('beforeend', '<div class="nfline" id="nfLine">Cupom fiscal (NFC-e): emitindo…</div>'); watchNfce(r.sale.id); }
       $('printRc').onclick = () => printSale(r.sale.id); $('newSale').onclick = resetSale; if (soldTx) $('tefRcBtn').onclick = () => showTefReceipt(soldTx.id);
-      items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; $('tefBox').hidden = true;
+      items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; $('tefBox').hidden = true;
       draw(); $('finish').disabled = true;
     } catch (e) {
       $('saleMsg').textContent = (paidTx ? 'O pagamento foi APROVADO no pinpad, mas a venda não gravou: ' : '') + e.message + (paidTx ? ' Corrija e toque em Finalizar de novo (não cobra outra vez).' : '');
@@ -789,7 +801,7 @@
   }
   function resetSale() {
     nfWatch++;
-    items = []; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('inst').value = '1'; $('doneBox').hidden = true; $('st1').classList.remove('done');
+    items = []; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('doneBox').hidden = true; $('st1').classList.remove('done');
     $('custClear').onclick(); cfFill('nc'); $('newCust').hidden = true; draw(); $('scan').focus();
   }
 
@@ -947,6 +959,7 @@
       + '<div class="s">Venda nº ' + d.sale_number + ' · ' + safe(d.sold_at) + (d.seller ? '<br>Vendedora: ' + safe(d.seller) : '') + (d.customer ? '<br>Cliente: ' + safe(d.customer) : '') + '</div><hr>'
       + '<table>' + d.items.map(i => '<tr><td colspan="2">' + safe(i.name) + (i.code ? ' <span class="s">(' + safe(i.code) + ')</span>' : '') + '</td></tr>' + row('<span class="s">' + i.quantity + ' x ' + brl(i.unit_price_cents) + '</span>', brl(i.unit_price_cents * i.quantity))).join('') + '</table><hr>'
       + '<table>' + row('Subtotal', brl(d.subtotal_cents)) + (d.discount_cents ? row('Desconto (' + Math.round(d.discount_cents * 100 / d.subtotal_cents) + '%)', '− ' + brl(d.discount_cents)) : '') + (d.cashback_used_cents ? row('Cashback usado', '− ' + brl(d.cashback_used_cents)) : '')
+      + (d.surcharge_cents ? row('Acréscimo', '+ ' + brl(d.surcharge_cents)) : '') + (d.shipping_cents ? row('Frete', '+ ' + brl(d.shipping_cents)) : '')
       + row('TOTAL', brl(d.total_cents), true) + row('Pagamento', safe(pay)) + (d.cashback_earned_cents ? row('Cashback ganho', brl(d.cashback_earned_cents)) : '') + '</table>'
       + (d.warranties.length ? '<hr><div class="s"><b>Garantia</b><br>' + d.warranties.map(w => safe(w.label) + ': até ' + fd(w.until)).join('<br>') + '</div>' : '')
       + (d.qr ? '<hr><div class="c s">Comprovante digital e garantia:</div><img src="' + d.qr + '" alt=""><div class="c s">Código ' + safe(d.receipt_code) + '</div>' : '')

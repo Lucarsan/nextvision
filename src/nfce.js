@@ -48,6 +48,18 @@ export function buildNfce({ tenant, network = null, sale, items, products = new 
     });
   }
   if (!det.length) problems.push('Venda sem itens de produto');
+  // Frete (vFrete) e acréscimo (vOutro) da venda: rateados entre os itens pelo valor de cada um, e somados ao total do item.
+  const shipping = Number(sale.shipping_cents) || 0, surcharge = Number(sale.surcharge_cents) || 0;
+  for (const [key, amount] of [['freight_cents', shipping], ['other_cents', surcharge]]) {
+    det.forEach(d => { d[key] = 0; });
+    if (!amount || !det.length) continue;
+    // Peso de cada item: o valor dele (ou o bruto, se a venda saiu toda com crédito/cashback; ou 1 cada).
+    const by = det.some(d => d.total_cents) ? d => d.total_cents : det.some(d => d.gross_cents) ? d => d.gross_cents : () => 1;
+    const base = det.reduce((a, d) => a + by(d), 0);
+    let left = amount;
+    det.forEach((d, i) => { const cut = i === det.length - 1 ? left : Math.min(left, Math.round(amount * by(d) / base)); d[key] = cut; left -= cut; });
+  }
+  for (const d of det) d.total_cents += d.freight_cents + d.other_cents;
   const itemsTotal = det.reduce((a, d) => a + d.total_cents, 0);
   if (det.length && itemsTotal !== sale.total_cents) problems.push('Soma dos itens diferente do total da venda');
 
@@ -85,11 +97,13 @@ export function buildNfce({ tenant, network = null, sale, items, products = new 
   const issued = sale.created_at ? new Date(sale.created_at) : new Date();
   const doc = {
     model: 65, env: tenant.fiscal_env || 'homologacao', series: tenant.nfce_series ?? 10, number,
-    issued_at: issued.toISOString(), timezone: TZ, nature: 'Venda de mercadoria', presence: 1,
+    // Com frete, a SEFAZ exige "entrega a domicílio" (indPres 4) e modalidade de frete diferente de 9 (rejeição 753).
+    issued_at: issued.toISOString(), timezone: TZ, nature: 'Venda de mercadoria', presence: shipping ? 4 : 1, freight_mode: shipping ? 0 : 9,
     issuer: { cnpj: tenant.cnpj || null, ie: tenant.state_registration || null, legal_name: tenant.legal_name || null, trade_name: tenant.unit_label || tenant.name, tax_regime: tenant.tax_regime ?? 1 },
     consumer: cpf ? { cpf, name: customer.name || null } : null,
     items: det,
-    totals: { gross_cents: det.reduce((a, d) => a + d.gross_cents, 0), discount_cents: det.reduce((a, d) => a + d.discount_cents, 0), total_cents: sale.total_cents },
+    totals: { gross_cents: det.reduce((a, d) => a + d.gross_cents, 0), discount_cents: det.reduce((a, d) => a + d.discount_cents, 0),
+      freight_cents: det.reduce((a, d) => a + d.freight_cents, 0), other_cents: det.reduce((a, d) => a + d.other_cents, 0), total_cents: sale.total_cents },
     payments: pays, change_cents: 0, sale_ref: { id: sale.id, number: sale.sale_number },
     econf_pending: pays.some(p => p.econf),
   };
@@ -105,7 +119,7 @@ export function toFocus(doc) {
     tipo_documento: 1,
     presenca_comprador: doc.presence,
     consumidor_final: 1,
-    modalidade_frete: 9,
+    modalidade_frete: doc.freight_mode ?? 9,
     local_destino: 1,
     cnpj_emitente: doc.issuer.cnpj,
     serie: doc.series,
@@ -116,6 +130,7 @@ export function toFocus(doc) {
       unidade_comercial: d.unit, quantidade_comercial: d.quantity, valor_unitario_comercial: money(d.unit_cents),
       unidade_tributavel: d.unit, quantidade_tributavel: d.quantity, valor_unitario_tributavel: money(d.unit_cents),
       valor_bruto: money(d.gross_cents), ...(d.discount_cents ? { valor_desconto: money(d.discount_cents) } : {}),
+      ...(d.freight_cents ? { valor_frete: money(d.freight_cents) } : {}), ...(d.other_cents ? { valor_outras_despesas: money(d.other_cents) } : {}),
       icms_origem: d.origin, icms_situacao_tributaria: d.csosn, pis_situacao_tributaria: d.pis_cofins_cst, cofins_situacao_tributaria: d.pis_cofins_cst,
     })),
     formas_pagamento: doc.payments.map(p => ({

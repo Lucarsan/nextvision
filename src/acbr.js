@@ -88,7 +88,8 @@ export function toAcbr(doc, { address, referencia = null, uf = 'CE' }) {
     prod: {
       cProd: String(d.code).slice(0, 60), cEAN: 'SEM GTIN', xProd: hom && i === 0 ? HOM_ITEM : d.name, NCM: d.ncm, CEST: d.cest || undefined, CFOP: d.cfop,
       uCom: d.unit, qCom: d.quantity, vUnCom: money(d.unit_cents), vProd: money(d.gross_cents), cEANTrib: 'SEM GTIN', uTrib: d.unit, qTrib: d.quantity, vUnTrib: money(d.unit_cents),
-      ...(d.discount_cents ? { vDesc: money(d.discount_cents) } : {}), indTot: 1,
+      ...(d.freight_cents ? { vFrete: money(d.freight_cents) } : {}), ...(d.discount_cents ? { vDesc: money(d.discount_cents) } : {}),
+      ...(d.other_cents ? { vOutro: money(d.other_cents) } : {}), indTot: 1,
     },
     imposto: {
       ICMS: { ICMSSN102: { orig: d.origin, CSOSN: d.csosn } },
@@ -124,9 +125,9 @@ export function toAcbr(doc, { address, referencia = null, uf = 'CE' }) {
       det: items,
       total: { ICMSTot: {
         vBC: zero, vICMS: zero, vICMSDeson: zero, vFCP: zero, vBCST: zero, vST: zero, vFCPST: zero, vFCPSTRet: zero,
-        vProd: money(t.gross_cents), vFrete: zero, vSeg: zero, vDesc: money(t.discount_cents), vII: zero, vIPI: zero, vIPIDevol: zero, vPIS: zero, vCOFINS: zero, vOutro: zero, vNF: money(t.total_cents),
+        vProd: money(t.gross_cents), vFrete: money(t.freight_cents || 0), vSeg: zero, vDesc: money(t.discount_cents), vII: zero, vIPI: zero, vIPIDevol: zero, vPIS: zero, vCOFINS: zero, vOutro: money(t.other_cents || 0), vNF: money(t.total_cents),
       } },
-      transp: { modFrete: 9 },
+      transp: { modFrete: doc.freight_mode ?? 9 },
       pag: { detPag, ...(doc.change_cents ? { vTroco: money(doc.change_cents) } : {}) },
       ...(infRespTec ? { infRespTec } : {}),
     },

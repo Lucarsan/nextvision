@@ -23,6 +23,7 @@ import { issueInBackground } from './nfce-issue.js';
 export const KIOSK_MAX_DISCOUNT_PCT = 50;
 import { linkedIds, linkLocal, searchNetwork, adopt } from './network-customers.js';
 import { newReceiptCode } from './warranty.js';
+import { wholesaleForSale, classify, lineDiscount, networkRules } from './wholesale.js';
 import { newCustomerSchema, saveNewCustomer, registerKioskCustomers } from './kiosk-customers.js';
 
 const TZ = process.env.STORE_TIMEZONE || 'America/Fortaleza';
@@ -175,7 +176,8 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     if (!t.sales_enabled) return res.json({ enabled: false });
     const { sales_enabled, ...rest } = t;
     const loyalty_unit = await loyaltyUnit({ query: q }, tid(req));
-    res.json({ enabled: true, infinitepay: await infinitePayOn(tid(req)), timezone: TZ, today_weekday: weekdayNow(), role: req.user.role, access_level: req.user.access_level, admin_free: !!req.user.admin_free, ...rest, loyalty_unit, cashback_percent: Number(rest.cashback_percent), review_link_base: reviewLinkBase() });
+    const wholesale_rules = await networkRules(q, tid(req));
+    res.json({ enabled: true, wholesale_rules, infinitepay: await infinitePayOn(tid(req)), timezone: TZ, today_weekday: weekdayNow(), role: req.user.role, access_level: req.user.access_level, admin_free: !!req.user.admin_free, ...rest, loyalty_unit, cashback_percent: Number(rest.cashback_percent), review_link_base: reviewLinkBase() });
   }));
   // Cashback: só o dono liga e define as regras (percentual, validade, limite de uso por compra, valor mínimo).
   app.patch('/api/store/sales/cashback', ...owner, route(async (req, res) => {
@@ -284,7 +286,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // Quiosque: vendas e lançamentos do caixa aberto, sem custo das peças (para cancelar e conferir).
   // Vendas de outro dia lançadas na unidade (últimas 100), para conferir, imprimir ou cancelar.
   app.get('/api/store/sales/backdated', ...guard, route(async (req, res) => {
-    const r = await q(`SELECT x.id, x.sale_number, x.total_cents, x.discount_cents, x.surcharge_cents, x.shipping_cents, x.payment_method, x.installments, x.canceled_at, x.cancel_reason,
+    const r = await q(`SELECT x.id, x.sale_number, x.total_cents, x.discount_cents, x.surcharge_cents, x.shipping_cents, x.wholesale_cnpj, x.wholesale_name, x.payment_method, x.installments, x.canceled_at, x.cancel_reason,
         to_char(x.created_at AT TIME ZONE $2, 'YYYY-MM-DD') sold_on, x.backdated_at, sl.name seller_name, c.name customer_name, bu.name backdated_by_name,
         coalesce((SELECT sum(i.quantity) FROM sale_items i WHERE i.sale_id = x.id), 0)::int pieces
       FROM sales x LEFT JOIN users sl ON sl.id = x.seller_id LEFT JOIN customers c ON c.id = x.customer_id LEFT JOIN users bu ON bu.id = x.backdated_by
@@ -420,7 +422,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     const isOwner = req.user.role === 'owner';
     const pets = (await q(`SELECT id,name,species,breed,sex,birth_date,color,weight_kg,size,coat,temperament,neutered,notes FROM customer_pets WHERE tenant_id=$1 AND customer_id=$2 AND deleted_at IS NULL ORDER BY lower(name)`, [tid(req), req.params.id])).rows;
     const [sales, orders, t] = await Promise.all([
-      q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.surcharge_cents,x.shipping_cents,x.cashback_used_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,
+      q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.surcharge_cents,x.shipping_cents,x.wholesale_cnpj,x.wholesale_name,x.cashback_used_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,
           COALESCE(sl.name,u.name) seller_name,o.order_number,
           COALESCE((SELECT json_agg(json_build_object('name',i.name,'variant',i.variant_name,'quantity',i.quantity,'total_cents',i.total_cents,'service',i.service,'gift',i.gift,
             'device_model',i.device_model,'warranty_days',i.warranty_days,
@@ -487,7 +489,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
 
   // ---------- Produtos (código de barras) ----------
   // O leitor USB funciona como teclado: digita o código e Enter. O painel procura aqui.
-  const productFields = 'id,name,barcode,price_cents,cost_cents,stock_qty,generated_barcode,ask_variant,variant_stock,restock_pending,labels_pending,active,updated_at,kind,cashback,restock,supplier_id,device_model,location,counted_at,(SELECT s.name FROM suppliers s WHERE s.id=products.supplier_id) supplier_name,(SELECT a.base_cents FROM price_rule_applied a WHERE a.product_id=products.id) seasonal_base_cents';
+  const productFields = 'id,name,family,barcode,price_cents,cost_cents,stock_qty,generated_barcode,ask_variant,variant_stock,restock_pending,labels_pending,active,updated_at,kind,cashback,restock,supplier_id,device_model,location,counted_at,(SELECT s.name FROM suppliers s WHERE s.id=products.supplier_id) supplier_name,(SELECT a.base_cents FROM price_rule_applied a WHERE a.product_id=products.id) seasonal_base_cents';
   // Fornecedor e modelo de aparelho: acha pelo nome (sem diferenciar maiúsculas) ou cria; cada uso sobe na lista de sugestões.
   const cleanName = v => String(v || '').trim().replace(/\s+/g, ' ').slice(0, 80);
   const touchName = async (cq, table, tenant, name, use = true) => {
@@ -1107,6 +1109,9 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
           ride_cost_cents: cents.max(10000000).nullable().optional() }).strict()
       ])).min(1).max(200).optional(),
       discount_cents: cents.optional(),
+      // Desconto lojista: CNPJ já consultado (ATIVO) em /api/store/wholesale/cnpj. O servidor calcula o desconto de cada
+      // peça pela categoria da rede; não vai junto com desconto manual (por peça ou da venda).
+      wholesale_cnpj: z.string().trim().max(30).optional(),
       // Acréscimo (valor à parte) e frete: valores livres somados ao total da venda (o contrário do desconto).
       surcharge_cents: cents.optional(),
       shipping_cents: cents.optional(),
@@ -1146,7 +1151,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // ---------- Vendas a receber ----------
   // O cliente deixa o pet (ou leva algo) e paga depois: a venda fica guardada com itens, cliente, vendedor e
   // pedido; ao receber, vira uma venda normal no caixa aberto (cashback, fidelidade e estoque nesse momento).
-  const pendingSchema = saleSchema.omit({ payment_method: true, payments: true, cashback_use_cents: true, change_to_cashback_cents: true, credit_use_cents: true, anonymous: true, surcharge_cents: true, shipping_cents: true });
+  const pendingSchema = saleSchema.omit({ payment_method: true, payments: true, cashback_use_cents: true, change_to_cashback_cents: true, credit_use_cents: true, anonymous: true, surcharge_cents: true, shipping_cents: true, wholesale_cnpj: true });
   const PENDING_SELECT = `SELECT p.id,p.number,p.customer_id,p.order_id,p.seller_id,p.total_cents,p.description,p.payload,p.created_at,
       c.name customer_name,c.phone customer_phone,o.order_number,o.status order_status,o.details->>'pet_name' pet_name,
       s.name seller_name,u.name created_by_name
@@ -1394,6 +1399,10 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     // Acréscimo e frete: somam ao total depois do desconto, do cashback e do crédito de troca (que valem só sobre as peças).
     const surcharge = v.surcharge_cents || 0, shipping = v.shipping_cents || 0, extras = surcharge + shipping;
     if (extras && !v.items) return bad(res, 400, 'Acréscimo e frete são só para venda com produtos; sem produtos, digite o valor final');
+    if (v.wholesale_cnpj) {
+      if (!v.items || pendingId) return bad(res, 400, 'Desconto lojista só em venda com peças, no caixa');
+      if (v.discount_cents || v.items.some(it => it.discount_cents)) return bad(res, 400, 'Desconto lojista não soma com outro desconto: tire o desconto manual');
+    }
     if (req.user.access_level === 'basic' && (v.discount_cents || v.items?.some(it => it.discount_cents))) return bad(res, 403, 'Operador novato não pode dar desconto. Peça a um operador livre ou ao dono.');
     // Venda de outro dia: fora do caixa de hoje, sem pinpad, sem maquininha pendente, sem cashback e sem NFC-e.
     const back = !!v.sold_on;
@@ -1435,10 +1444,10 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       // Itens: nome, código e custo vêm do cadastro; o preço é o do cadastro, a não ser que o vendedor
       // tenha mudado (unit_price_cents). O mesmo produto com o mesmo preço soma. O desconto geral é
       // distribuído entre os itens, para cada linha mostrar o valor de fato cobrado.
-      let items = [], total = v.total_cents, description = v.description, saleDisc = 0;
+      let items = [], total = v.total_cents, description = v.description, saleDisc = 0, ws = null;
       if (v.items) {
         const ids = [...new Set(v.items.filter(it => it.product_id).map(it => it.product_id))];
-        const p = ids.length ? await c.query('SELECT id,name,barcode,price_cents,cost_cents,ask_variant,variant_stock,cashback FROM products WHERE tenant_id=$1 AND active AND id=ANY($2::uuid[])', [tid(req), ids]) : { rows: [], rowCount: 0 };
+        const p = ids.length ? await c.query('SELECT id,name,barcode,price_cents,cost_cents,ask_variant,variant_stock,cashback,family FROM products WHERE tenant_id=$1 AND active AND id=ANY($2::uuid[])', [tid(req), ids]) : { rows: [], rowCount: 0 };
         if (p.rowCount !== ids.length) { await c.query('ROLLBACK'); return bad(res, 400, 'Produto não encontrado ou excluído. Atualize a venda.'); }
         const byId = new Map(p.rows.map(x => [x.id, x])), merged = new Map();
         const partIds = [...new Set(v.items.filter(it => it.part_id).map(it => it.part_id))];
@@ -1483,10 +1492,16 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
           const lineDisc = it.gift ? 0 : it.discount_cents || 0;
           if (it.gift && it.discount_cents) { await c.query('ROLLBACK'); return bad(res, 400, 'Brinde já sai de graça: tire o desconto dele.'); }
           if (cur) { cur.quantity += it.quantity; cur.item_disc = (cur.item_disc || 0) + lineDisc; }
-          else merged.set(key, prod ? { id: prod.id, name: prod.name, variant, barcode: prod.barcode, cost_cents: prod.cost_cents, list_price_cents: prod.price_cents, unit_price_cents: unit, quantity: it.quantity, gift: !!it.gift, total_stock: prod.ask_variant && prod.variant_stock === 'total', no_cb: !prod.cashback, item_disc: lineDisc }
+          else merged.set(key, prod ? { id: prod.id, name: prod.name, variant, barcode: prod.barcode, cost_cents: prod.cost_cents, list_price_cents: prod.price_cents, unit_price_cents: unit, quantity: it.quantity, gift: !!it.gift, total_stock: prod.ask_variant && prod.variant_stock === 'total', no_cb: !prod.cashback, item_disc: lineDisc, family: prod.family }
             : { id: null, name: it.name, barcode: null, cost_cents: null, list_price_cents: null, unit_price_cents: unit, quantity: it.quantity });
         }
         items = [...merged.values()].map((x, position) => ({ ...x, total_cents: x.unit_price_cents * x.quantity, position }));
+        // Desconto lojista: % da categoria de cada peça (pela tabela da rede), calculado aqui.
+        if (v.wholesale_cnpj) {
+          ws = await wholesaleForSale(c, tid(req), v.wholesale_cnpj);
+          if (ws.error) { await c.query('ROLLBACK'); return bad(res, ws.status, ws.error); }
+          for (const x of items) if (x.id && !x.service && !x.gift) x.item_disc = lineDiscount(classify(ws.rules, x), x.total_cents);
+        }
         // Desconto por peça (ex.: só no brinco) sai da linha dela; o desconto da venda vale sobre o que sobrou.
         // sales.discount_cents guarda os dois somados, para relatórios, comprovante e NFC-e seguirem iguais.
         const gross = items.reduce((a, x) => a + x.total_cents, 0), disc = v.discount_cents || 0;
@@ -1577,6 +1592,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
         [tid(req), s.rows[0].id, n, customerId, v.order_id || null, total, v.items ? saleDisc : 0, v.payments ? 'mixed' : v.payment_method, description, req.user.id, sellerId, cbUsed, back ? v.sold_on : null, TZ, crUsed])).rows[0];
       if (v.payments) { sale.payments = v.payments; await c.query('UPDATE sales SET payments=$2 WHERE id=$1', [sale.id, JSON.stringify(v.payments)]); }
       if (extras) { await c.query('UPDATE sales SET surcharge_cents=$2,shipping_cents=$3 WHERE id=$1', [sale.id, surcharge, shipping]); sale.surcharge_cents = surcharge; sale.shipping_cents = shipping; }
+      if (ws) { await c.query('UPDATE sales SET wholesale_cnpj=$2,wholesale_name=$3 WHERE id=$1', [sale.id, ws.cnpj, ws.name]); sale.wholesale_cnpj = ws.cnpj; sale.wholesale_name = ws.name; }
       sale.receipt_code = (await c.query('UPDATE sales SET receipt_code=$2 WHERE id=$1 RETURNING receipt_code', [sale.id, newReceiptCode()])).rows[0].receipt_code;
       if (tefRows.length) {
         await c.query('UPDATE tef_transactions SET sale_id=$1 WHERE id=ANY($2::uuid[]) AND tenant_id=$3', [sale.id, tefRows.map(t => t.id), tid(req)]);
@@ -1678,7 +1694,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // Comprovante de uma venda (impressora térmica 80 mm). Não é documento fiscal.
   app.get('/api/store/sales/:id/receipt', ...guard, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Venda inválida');
-    const r = await q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.surcharge_cents,x.shipping_cents,x.cashback_used_cents,x.cashback_earned_cents,x.change_cashback_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,x.customer_id,
+    const r = await q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.surcharge_cents,x.shipping_cents,x.wholesale_cnpj,x.wholesale_name,x.cashback_used_cents,x.cashback_earned_cents,x.change_cashback_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,x.customer_id,
         c.name customer_name,c.phone customer_phone,o.order_number,u.name created_by_name,COALESCE(sl.name,u.name) seller_name,
         t.name store_name,t.city,t.state,t.whatsapp,
         COALESCE((SELECT json_agg(json_build_object('name',i.name || COALESCE(' ' || i.variant_name,'') || CASE WHEN i.service AND i.device_model IS NOT NULL THEN ' · ' || i.device_model ELSE '' END,

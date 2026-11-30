@@ -91,6 +91,17 @@
   .rvpay{background:#f6f3ec;border:1px solid #e8dfcc;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}.rvpay b{font-size:16px}
   .rvsub{font-size:13px;color:var(--muted);margin:4px 0}.rvwarn{background:#fff6df;border:1px solid #f0d58a;color:#7a5a00;border-radius:8px;padding:8px 10px;font-size:12.5px;margin:8px 0}
   .rvbtns{display:flex;gap:8px;margin-top:12px}.rvbtns .go{margin:0}.rvbtns .back{flex:0 0 auto;padding:14px 16px;border:1px solid var(--line,#dcd8cd);border-radius:10px;background:#fff;font-weight:600;cursor:pointer;font-size:14px}
+  /* Desconto lojista (CNPJ consultado na Receita) */
+  .wsbtn{width:100%;margin-top:12px;padding:10px 12px;border:1.5px dashed #cbbf9f;border-radius:10px;background:#fffdf7;color:var(--ink);font-weight:600;font-size:13px;cursor:pointer;text-align:left}
+  .wsbtn:hover{border-color:var(--gold);background:var(--gold-soft)}
+  .wsbox{margin-top:12px;border:1px solid #cfe3d5;background:var(--green-bg);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--ink)}
+  .wsbox .h{display:flex;justify-content:space-between;align-items:center;gap:8px}.wsbox .h b{color:var(--green)}.wsbox p{margin:3px 0 0;color:var(--text)}.wsbox small{color:var(--muted)}
+  .wsl{display:block;margin-top:3px;font-size:12px;color:var(--green);font-weight:600}
+  #wsDlg{width:460px;max-width:94vw;max-height:92vh;overflow:auto}
+  #wsDlg .cn{display:flex;gap:8px;margin-top:12px}#wsDlg .cn input{flex:1;font-size:18px;letter-spacing:.04em;padding:12px}#wsDlg .cn .go{margin:0;width:auto;padding:0 16px;font-size:14px}
+  .wsres{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px}.wsres b{display:block;font-size:15px;color:var(--ink)}.wsres .sit{display:inline-block;margin-top:6px;padding:3px 10px;border-radius:999px;font-weight:700;font-size:12px}
+  .wsres .sit.ok{background:var(--green-bg);color:var(--green)}.wsres .sit.no{background:var(--red-bg);color:var(--red)}
+  .wsrates{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;margin:12px 0 0;font-size:13px}.wsrates span{display:flex;justify-content:space-between;border-bottom:1px dotted #e3dfd5;padding:2px 0}.wsrates em{font-style:normal;font-weight:600;color:var(--ink)}
   .nfline{margin:8px 0 0;font-size:13px;color:var(--muted)}.nfline.ok{color:#1f7a3d}.nfline.err{color:var(--red)}.nfline button{margin-left:6px}
   .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.keys button{padding:14px;border:1px solid var(--line);border-radius:10px;background:#faf9f6;font-size:20px;font-weight:600;cursor:pointer}
   /* Meu dia */
@@ -225,6 +236,8 @@
               <div class="splitfoot"><button type="button" class="linkbtn" id="splitAdd">+ outra forma</button><span id="splitInfo"></span></div></div>
             <div class="prow" id="instRow" hidden><label for="inst" id="instLabel">Parcelas</label><select class="field" id="inst"></select></div>
             <div class="pdiv"></div>
+            <button type="button" class="wsbtn" id="wsBtn" hidden>Aplicar desconto para lojista (CNPJ)</button>
+            <div class="wsbox" id="wsBox" hidden></div>
             <div id="discRow">
               <div class="prow"><label for="discPct">Desconto</label>
                 <span class="pctl"><span class="dmode" id="discMode"><button type="button" data-d="pct" class="on">%</button><button type="button" data-d="brl">R$</button></span>
@@ -238,7 +251,7 @@
             <div class="who"><div style="display:flex;align-items:center"><span style="font-weight:500;color:var(--ink)">Quem está vendendo?</span><span class="pinok" id="pinOk" hidden>✓ PIN confirmado</span></div><div class="people" id="sellers"></div></div>
             <div class="sumbox" id="sumBox">
               <div class="r"><span id="sumPiecesL">Peças</span><span id="sumPieces">R$ 0,00</span></div>
-              <div class="r" id="sumIdiscR" hidden><span>Desconto nas peças</span><span class="neg" id="sumIdisc"></span></div>
+              <div class="r" id="sumIdiscR" hidden><span id="sumIdiscL">Desconto nas peças</span><span class="neg" id="sumIdisc"></span></div>
               <div class="r" id="sumDiscR" hidden><span id="sumDiscL">Desconto da venda</span><span class="neg" id="discInfo"></span></div>
               <div class="r" id="sumCbR" hidden><span>Cashback usado</span><span class="neg" id="sumCb"></span></div>
               <div class="r" id="sumCrR" hidden><span>Crédito de troca</span><span class="neg" id="sumCr"></span></div>
@@ -414,6 +427,16 @@
   <div id="rvBody"></div>
   <div class="rvbtns"><button type="button" class="back" id="rvBack">Voltar e corrigir</button><button type="button" class="go" id="rvOk">Está tudo certo, finalizar</button></div>
 </dialog>
+<dialog id="wsDlg">
+  <h2 style="margin:0;font-size:18px;color:var(--ink)">Desconto para lojista</h2>
+  <p class="sub" style="margin:4px 0 0">Digite o CNPJ da empresa. O sistema consulta na hora, na Receita, se ele é válido e está ativo.</p>
+  <div class="cn"><input class="field" id="wsCnpj" inputmode="numeric" maxlength="18" placeholder="00.000.000/0000-00" autocomplete="off"><button type="button" class="go" id="wsFind">Consultar</button></div>
+  <p class="msg err" id="wsMsg"></p>
+  <div id="wsRes" hidden></div>
+  <div class="wsrates" id="wsRates"></div>
+  <p class="sub" id="wsNote" style="margin:10px 0 0"></p>
+  <div class="rvbtns"><button type="button" class="back" id="wsCancel">Cancelar</button><button type="button" class="go" id="wsApply" disabled>Aplicar desconto</button></div>
+</dialog>
 <dialog id="pinDlg">
   <h2 style="margin:0;font-size:18px;color:var(--ink)" id="pinTitle">PIN</h2>
   <p class="sub" style="margin:4px 0 0">Digite o seu PIN de 4 dígitos</p>
@@ -461,7 +484,14 @@
   const lineGross = x => x.price_cents * x.qty;
   const itemDiscRaw = x => { const t = String(x.dVal || '').trim(); if (!t) return 0; const n = Number(t.replace(/\./g, '').replace(',', '.')) || 0; return Math.max(0, x.dMode === 'brl' ? Math.round(n * 100) : Math.floor(lineGross(x) * Math.floor(n) / 100)); };
   const itemDiscMax = x => Math.floor(lineGross(x) * DISC_MAX / 100);
-  const itemDisc = x => Math.min(itemDiscRaw(x), itemDiscMax(x));
+  // Desconto lojista: CNPJ consultado e ATIVO; cada peça leva o % da categoria (tabela da rede, a mesma do servidor).
+  // Não soma com desconto manual: enquanto está ligado, os descontos por peça e da venda ficam escondidos.
+  let ws = null;
+  const wsRules = () => Array.isArray(cfg.wholesale_rules) && cfg.wholesale_rules.length ? cfg.wholesale_rules : null;
+  const fold = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  const wsRule = x => { const rules = wsRules() || [], n = fold(x.name), f = fold(x.family); for (const r of rules) { if (r.family && f === fold(r.family)) return r; if (r.match && new RegExp(r.match).test(n)) return r; } return rules.find(r => r.default) || null; };
+  const wsDisc = x => { const r = wsRule(x); return r ? Math.floor(lineGross(x) * r.percent / 100) : 0; };
+  const itemDisc = x => ws ? wsDisc(x) : Math.min(itemDiscRaw(x), itemDiscMax(x));
   const itemsDisc = () => items.reduce((a, x) => a + itemDisc(x), 0);
   const net = () => subtotal() - itemsDisc();
   const discPct = () => Math.max(0, Math.min(DISC_MAX, Math.floor(Number($('discPct').value) || 0)));
@@ -469,7 +499,7 @@
   const discMax = () => Math.max(0, Math.floor(subtotal() * DISC_MAX / 100) - itemsDisc());
   const discBrlCents = () => Math.max(0, Math.round((Number(String($('discBrl').value).replace(/\./g, '').replace(',', '.')) || 0) * 100));
   // Em R$: até 50% da venda (passou disso, vale o máximo e a tela avisa).
-  const discountCents = () => Math.min(discMode === 'brl' ? discBrlCents() : Math.floor(net() * discPct() / 100), discMax());
+  const discountCents = () => ws ? 0 : Math.min(discMode === 'brl' ? discBrlCents() : Math.floor(net() * discPct() / 100), discMax());
   const cbAvailable = () => customer?.cashback?.balance_cents || 0;
   const cbUseCents = () => {
     if (!$('cbUse').checked || !cbAvailable()) return 0;
@@ -524,8 +554,10 @@
 
   function draw() {
     $('items').innerHTML = items.map((x, i) => {
-      const d = itemDisc(x), over = itemDiscRaw(x) > itemDiscMax(x);
-      const box = x.dOpen ? '<div class="idisc">Desconto nesta peça <span class="dmode"><button type="button" data-dm="' + i + '" data-d="pct"' + (x.dMode !== 'brl' ? ' class="on"' : '') + '>%</button><button type="button" data-dm="' + i + '" data-d="brl"' + (x.dMode === 'brl' ? ' class="on"' : '') + '>R$</button></span>'
+      const d = itemDisc(x), over = !ws && itemDiscRaw(x) > itemDiscMax(x);
+      const wr = ws && wsRule(x);
+      const box = ws ? '<span class="wsl">Lojista · ' + safe(wr ? wr.label + ' ' + wr.percent + '%' : 'sem desconto') + (d ? ' · − ' + brl(d) : '') + '</span>'
+        : x.dOpen ? '<div class="idisc">Desconto nesta peça <span class="dmode"><button type="button" data-dm="' + i + '" data-d="pct"' + (x.dMode !== 'brl' ? ' class="on"' : '') + '>%</button><button type="button" data-dm="' + i + '" data-d="brl"' + (x.dMode === 'brl' ? ' class="on"' : '') + '>R$</button></span>'
         + '<input data-di="' + i + '" inputmode="decimal" autocomplete="off" placeholder="' + (x.dMode === 'brl' ? '0,00' : '0') + '" value="' + safe(x.dVal || '') + '">'
         + (over ? '<span class="bad">máx. ' + DISC_MAX + '%: ' + brl(itemDiscMax(x)) + '</span>' : d ? '<span>− ' + brl(d) + '</span>' : '') + '<button type="button" class="x" data-dx="' + i + '" aria-label="Tirar desconto da peça">×</button></div>'
         : '<button type="button" class="dlink" data-do="' + i + '">+ desconto nesta peça</button>';
@@ -539,7 +571,7 @@
       e.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); e.blur(); $('scan').focus(); } };
     });
     const n = items.reduce((a, x) => a + x.qty, 0);
-    $('itemsInfo').textContent = n ? n + (n === 1 ? ' peça' : ' peças') + (itemsDisc() ? ' · desconto nas peças − ' + brl(itemsDisc()) : ' · baixa automática no estoque da unidade') : 'Nenhuma peça na venda';
+    $('itemsInfo').textContent = n ? n + (n === 1 ? ' peça' : ' peças') + (itemsDisc() ? (ws ? ' · desconto lojista − ' : ' · desconto nas peças − ') + brl(itemsDisc()) : ' · baixa automática no estoque da unidade') : 'Nenhuma peça na venda';
     $('subtotal').textContent = brl(net());
     document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { items.splice(+b.dataset.del, 1); draw(); });
     document.querySelectorAll('[data-inc]').forEach(b => b.onclick = () => { items[+b.dataset.inc].qty++; draw(); });
@@ -549,12 +581,13 @@
     $('discPctBox').hidden = discMode !== 'pct'; $('discBrlBox').hidden = discMode !== 'brl';
     $('splitAdd').onclick = () => { if (splitRows.length < 6) { splitRows.push({ method: 'credit', cents: 0 }); draw(); } };
   $('discMode').querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === discMode));
-    const over = (discMode === 'brl' ? discBrlCents() : Math.floor(net() * discPct() / 100)) > discMax();
+    const over = !ws && (discMode === 'brl' ? discBrlCents() : Math.floor(net() * discPct() / 100)) > discMax();
     // Resumo da conta (cada valor aparece uma vez, aqui). Passou do máximo: a linha do desconto avisa em vermelho.
     const showRow = (id, cents, sign) => { $(id + 'R').hidden = !cents; $(id).textContent = cents ? sign + ' ' + brl(cents) : ''; };
     const nPieces = items.reduce((a, x) => a + x.qty, 0);
     $('sumPiecesL').textContent = 'Peças' + (nPieces ? ' (' + nPieces + ')' : ''); $('sumPieces').textContent = brl(subtotal());
-    showRow('sumIdisc', itemsDisc(), '−');
+    showRow('sumIdisc', itemsDisc(), '−'); $('sumIdiscL').textContent = ws ? 'Desconto lojista' : 'Desconto nas peças';
+    drawWs();
     $('sumDiscR').hidden = !discountCents() && !over;
     $('sumDiscL').textContent = 'Desconto da venda' + (discountCents() && net() ? ' (' + (discMode === 'pct' ? discPct() : (Math.round(discountCents() * 1000 / net()) / 10).toString().replace('.', ',')) + '%)' : '');
     $('discInfo').textContent = over ? 'Máximo de ' + DISC_MAX + '%: − ' + brl(discMax()) : discountCents() ? '− ' + brl(discountCents()) : '';
@@ -612,7 +645,7 @@
   function addProduct(p) {
     clearTimeout(st); $('results').hidden = true;
     const cur = items.find(x => x.id === p.id);
-    if (cur) cur.qty++; else items.push({ id: p.id, name: p.name, barcode: p.barcode, price_cents: p.price_cents, qty: 1 });
+    if (cur) cur.qty++; else items.push({ id: p.id, name: p.name, family: p.family, barcode: p.barcode, price_cents: p.price_cents, qty: 1 });
     $('doneBox').hidden = true; $('saleMsg').textContent = ''; draw(); $('scan').focus();
   }
   async function search(term, fromEnter) {
@@ -679,6 +712,56 @@
   $('discMode').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { discMode = b.dataset.d; $('discPct').value = ''; $('discBrl').value = ''; draw(); (discMode === 'brl' ? $('discBrl') : $('discPct')).focus(); }); $('backOn').onchange = draw; $('backDate').onchange = draw; $('discQuick').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = discPct() === Number(b.dataset.p) ? '' : b.dataset.p; draw(); }); $('offline').onchange = draw;
   $('pay').querySelectorAll('button').forEach(b => b.onclick = () => { method = b.dataset.m; draw(); });
 
+  // ---------- Desconto lojista ----------
+  // Botão "Aplicar desconto para lojista" → pop-up com o CNPJ → consulta na Receita (servidor) → aplica por categoria.
+  let wsFound = null;
+  const maskCnpj = v => { const d = v.replace(/\D/g, '').slice(0, 14); return d.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2'); };
+  function drawWs() {
+    const on = !!wsRules();
+    $('wsBtn').hidden = !on || !!ws || backOn(); $('wsBox').hidden = !ws; $('discRow').hidden = !!ws;
+    if (ws) $('wsBox').innerHTML = '<div class="h"><b>Desconto lojista aplicado</b><button type="button" class="linkbtn" id="wsOff">Tirar</button></div><p>' + safe(ws.name || '') + (ws.trade_name ? ' <small>(' + safe(ws.trade_name) + ')</small>' : '') + '</p><small>CNPJ ' + safe(ws.formatted) + ' · ' + safe(ws.status || 'ATIVA') + (ws.city ? ' · ' + safe(ws.city) + (ws.uf ? '/' + safe(ws.uf) : '') : '') + '</small>';
+    if (ws) $('wsOff').onclick = () => { ws = null; draw(); };
+  }
+  function wsShow(r) {
+    wsFound = r && r.active ? r : null; $('wsApply').disabled = !wsFound;
+    $('wsRes').hidden = !r;
+    if (r) $('wsRes').innerHTML = '<div class="wsres"><b>' + safe(r.name || 'Empresa sem razão social') + '</b>' + (r.trade_name ? '<div class="sub" style="margin:0">' + safe(r.trade_name) + '</div>' : '')
+      + '<div class="sub" style="margin:2px 0 0">CNPJ ' + safe(r.formatted) + (r.city ? ' · ' + safe(r.city) + (r.uf ? '/' + safe(r.uf) : '') : '') + '</div>'
+      + '<span class="sit ' + (r.active ? 'ok' : 'no') + '">' + (r.active ? '✓ CNPJ válido · situação ATIVA' : '✗ Situação na Receita: ' + safe(r.status || 'não ativa') + ' · sem desconto') + '</span>'
+      + (r.cached_at ? '<div class="sub" style="margin:6px 0 0">A Receita não respondeu agora; vale a consulta de ' + new Date(r.cached_at).toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' }) + '.</div>' : '') + '</div>';
+  }
+  async function wsLookup() {
+    const d = $('wsCnpj').value.replace(/\D/g, '');
+    $('wsMsg').textContent = ''; wsShow(null);
+    if (d.length !== 14) { $('wsMsg').textContent = 'O CNPJ tem 14 números.'; return; }
+    $('wsFind').disabled = true; $('wsFind').textContent = 'Consultando…';
+    try { wsShow(await api('/store/wholesale/cnpj', 'POST', { cnpj: d })); }
+    catch (e) { $('wsMsg').textContent = e.message; }
+    finally { $('wsFind').disabled = false; $('wsFind').textContent = 'Consultar'; }
+  }
+  $('wsBtn').onclick = () => {
+    $('wsCnpj').value = ''; wsLast = ''; $('wsMsg').textContent = ''; wsShow(null);
+    $('wsRates').innerHTML = (wsRules() || []).filter(r => r.percent > 0).slice().sort((a, b) => b.percent - a.percent).map(r => '<span>' + safe(r.label) + ' <em>' + r.percent + '%</em></span>').join('');
+    const manual = items.some(x => x.dVal) || discPct() || discBrlCents();
+    $('wsNote').textContent = (items.length ? 'O desconto sai em cada peça, pela categoria.' : 'Bipe as peças: o desconto sai em cada uma, pela categoria.') + (manual ? ' Os descontos manuais desta venda serão tirados.' : '');
+    $('wsDlg').showModal(); $('wsCnpj').focus();
+  };
+  // Ao completar os 14 números, já consulta; mudou o número, a consulta anterior deixa de valer.
+  let wsLast = '';
+  $('wsCnpj').oninput = () => {
+    $('wsCnpj').value = maskCnpj($('wsCnpj').value); const d = $('wsCnpj').value.replace(/\D/g, '');
+    if (d !== wsLast) { wsLast = ''; wsShow(null); $('wsMsg').textContent = ''; }
+    if (d.length === 14 && !wsLast && !$('wsFind').disabled) { wsLast = d; wsLookup(); }
+  };
+  $('wsCnpj').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (wsFound) $('wsApply').click(); else wsLookup(); } };
+  $('wsFind').onclick = wsLookup;
+  $('wsCancel').onclick = () => $('wsDlg').close();
+  $('wsApply').onclick = () => {
+    if (!wsFound) return;
+    ws = wsFound; items.forEach(x => { x.dOpen = false; x.dVal = ''; }); $('discPct').value = ''; $('discBrl').value = '';
+    $('wsDlg').close(); draw(); $('scan').focus();
+  };
+
   // ---------- PIN ----------
   let pinBuf = '', pinCb = null, pinCheck = null;
   $('keys').innerHTML = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map(k => k ? '<button type="button" data-k="' + k + '">' + k + '</button>' : '<span></span>').join('');
@@ -705,7 +788,7 @@
   // Janela por cima do caixa com peças, descontos, total e pagamento. A venda só segue depois de "Está tudo certo".
   // Não abre de novo quando o pinpad já aprovou e a venda só falhou ao gravar (a vendedora já conferiu).
   function reviewHtml() {
-    const rows = items.map(x => { const d = itemDisc(x); return '<tr><td>' + safe(x.name) + (x.qty > 1 ? ' <span class="q">× ' + x.qty + '</span>' : '') + (d ? '<span class="d">desconto nesta peça: − ' + brl(d) + '</span>' : '') + '</td><td class="n">' + brl(lineGross(x) - d) + '</td></tr>'; }).join('');
+    const rows = items.map(x => { const d = itemDisc(x), wr = ws && wsRule(x); return '<tr><td>' + safe(x.name) + (x.qty > 1 ? ' <span class="q">× ' + x.qty + '</span>' : '') + (d ? '<span class="d">' + (wr ? 'lojista ' + safe(wr.label) + ' ' + wr.percent + '%' : 'desconto nesta peça') + ': − ' + brl(d) + '</span>' : '') + '</td><td class="n">' + brl(lineGross(x) - d) + '</td></tr>'; }).join('');
     const extra = [[discountCents(), 'Desconto da venda'], [cbUseCents(), 'Cashback usado'], [crUseCents(), 'Crédito de troca usado']].filter(([c]) => c > 0)
       .map(([c, l]) => '<tr><td>' + l + '</td><td class="n" style="color:var(--red)">− ' + brl(c) + '</td></tr>').join('')
       + [[addCents(), 'Acréscimo'], [shipCents(), 'Frete']].filter(([c]) => c > 0).map(([c, l]) => '<tr><td>' + l + '</td><td class="n">+ ' + brl(c) + '</td></tr>').join('');
@@ -719,6 +802,7 @@
       + '<div class="rvtot"><span>' + n + (n === 1 ? ' peça' : ' peças') + '</span><strong>' + brl(total()) + '</strong></div>'
       + '<div class="rvpay">Pagamento: <b>' + safe(pay) + '</b>' + (offline ? '<div class="rvsub">Maquininha sem TEF (passa fora do sistema)</div>' : '') + '</div>'
       + '<p class="rvsub">Cliente: <b>' + safe(customer ? customer.name : (!$('newCust').hidden && $('nc_name').value.trim() ? $('nc_name').value.trim() + ' (cadastro novo)' : 'sem cadastro')) + '</b> · Vendedora: <b>' + safe(seller ? seller.name.split(' ')[0] : '—') + '</b></p>'
+      + (ws ? '<div class="rvpay">Desconto lojista: <b>' + safe(ws.name || '') + '</b><div class="rvsub">CNPJ ' + safe(ws.formatted) + ' · ' + safe(ws.status || 'ATIVA') + '</div></div>' : '')
       + (backOn() ? '<div class="rvwarn">Venda lançada no dia ' + dmyS($('backDate').value) + ' (fora da data de hoje).</div>' : '');
   }
   $('rvBack').onclick = () => $('rvDlg').close();
@@ -731,7 +815,8 @@
   // ---------- Finalizar ----------
   async function finishSale() {
     $('finish').disabled = true; $('saleMsg').textContent = ''; $('saleMsg').className = 'msg';
-    const body = { items: items.map(x => ({ product_id: x.id, quantity: x.qty, ...(itemDisc(x) ? { discount_cents: itemDisc(x) } : {}) })), payment_method: method, seller_id: seller.id, seller_pin: sellerPin };
+    const body = { items: items.map(x => ({ product_id: x.id, quantity: x.qty, ...(!ws && itemDisc(x) ? { discount_cents: itemDisc(x) } : {}) })), payment_method: method, seller_id: seller.id, seller_pin: sellerPin };
+    if (ws) body.wholesale_cnpj = ws.cnpj;
     if (method === 'split') { const m = splitMerged(); delete body.payment_method; if (m.length === 1) { body.payment_method = m[0].method; if (m[0].installments) body.installments = m[0].installments; } else body.payments = m; }
     if (discountCents()) body.discount_cents = discountCents();
     if (addCents()) body.surcharge_cents = addCents();
@@ -786,7 +871,7 @@
           + (r.sale.receipt_code ? ' Seu comprovante e a garantia da joia: ' + location.origin + '/g/' + r.sale.receipt_code : '');
         wa = 'https://wa.me/' + (ph.length <= 11 ? '55' + ph : ph) + '?text=' + encodeURIComponent(text);
       }
-      $('doneBox').innerHTML = '<strong>Venda nº ' + r.sale.sale_number + (body.sold_on ? ' lançada no dia ' + dmyS(body.sold_on) : ' registrada') + ' · ' + brl(r.sale.total_cents) + '</strong><div class="sub" style="margin:2px 0 0">Vendida por ' + safe(seller.name.split(' ')[0]) + (earned ? ' · cashback de ' + brl(earned) : '') + '</div>'
+      $('doneBox').innerHTML = '<strong>Venda nº ' + r.sale.sale_number + (body.sold_on ? ' lançada no dia ' + dmyS(body.sold_on) : ' registrada') + ' · ' + brl(r.sale.total_cents) + '</strong><div class="sub" style="margin:2px 0 0">Vendida por ' + safe(seller.name.split(' ')[0]) + (r.sale.wholesale_cnpj ? ' · desconto lojista: ' + safe(r.sale.wholesale_name || r.sale.wholesale_cnpj) : '') + (earned ? ' · cashback de ' + brl(earned) : '') + '</div>'
         + (wa ? '<a href="' + wa + '" target="_blank" rel="noopener">Enviar comprovante e cashback pelo WhatsApp</a>' : '') + (r.sale.receipt_code ? '<a href="/g/' + r.sale.receipt_code + '" target="_blank" rel="noopener">Ver comprovante (' + r.sale.receipt_code + ')</a>' : '') + '<button type="button" id="printRc">Imprimir comprovante</button>' + (soldTx ? '<button type="button" id="tefRcBtn">Comprovante do cartão</button>' : '') + '<button type="button" id="newSale">Nova venda</button>';
       $('doneBox').hidden = false; $('st1').classList.add('done');
       if (wa && c?.id) {
@@ -841,7 +926,7 @@
   }
   function resetSale() {
     nfWatch++;
-    items = []; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('doneBox').hidden = true; $('st1').classList.remove('done');
+    items = []; ws = null; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('doneBox').hidden = true; $('st1').classList.remove('done');
     $('custClear').onclick(); cfFill('nc'); $('newCust').hidden = true; draw(); $('scan').focus();
   }
 
@@ -1450,7 +1535,7 @@
       + (Object.keys(t.by_unit).length > 1 ? '<p class="sub">Por unidade: ' + Object.entries(t.by_unit).map(([u, v]) => safe(u) + ' ' + brl(v.total_cents) + ' (' + v.count + ')').join(' · ') + '</p>' : '')
       + '<p class="label" style="margin-top:12px">Histórico de compras</p>'
       + (h.sales.map(x => '<div class="hsale' + (x.canceled_at ? ' cx' : '') + '"><b>Venda nº ' + x.sale_number + '</b> · ' + safe(x.unit) + ' · ' + new Date(x.created_at).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + '<span class="r"><b>' + brl(x.total_cents) + '</b></span>'
-        + '<br><span class="sub">' + safe(pay(x)) + (x.seller_name ? ' · ' + safe(x.seller_name) : '') + (x.discount_cents ? ' · desconto ' + brl(x.discount_cents) : '') + (x.cashback_used_cents ? ' · cashback usado ' + brl(x.cashback_used_cents) : '') + (x.cashback_earned_cents ? ' · ganhou ' + brl(x.cashback_earned_cents) : '') + (x.receipt_code ? ' · comprovante ' + safe(x.receipt_code) : '') + (x.canceled_at ? ' · <b>cancelada</b>' + (x.cancel_reason ? ': ' + safe(x.cancel_reason) : '') : '') + '</span>'
+        + '<br><span class="sub">' + safe(pay(x)) + (x.seller_name ? ' · ' + safe(x.seller_name) : '') + (x.discount_cents ? ' · desconto ' + brl(x.discount_cents) : '') + (x.wholesale_cnpj ? ' · lojista ' + safe(x.wholesale_name || x.wholesale_cnpj) : '') + (x.cashback_used_cents ? ' · cashback usado ' + brl(x.cashback_used_cents) : '') + (x.cashback_earned_cents ? ' · ganhou ' + brl(x.cashback_earned_cents) : '') + (x.receipt_code ? ' · comprovante ' + safe(x.receipt_code) : '') + (x.canceled_at ? ' · <b>cancelada</b>' + (x.cancel_reason ? ': ' + safe(x.cancel_reason) : '') : '') + '</span>'
         + (x.items.length ? '<ul>' + x.items.map(i => '<li>' + (i.quantity > 1 ? i.quantity + 'x ' : '') + safe(i.name) + (i.variant ? ' ' + safe(i.variant) : '') + (i.code ? ' <span class="sub">(' + safe(i.code) + ')</span>' : '') + (i.gift ? ' · brinde' : '') + '<span class="r">' + brl(i.total_cents) + '</span></li>').join('') + '</ul>' : '') + '</div>').join('')
         || '<p class="sub">Nenhuma compra registrada ainda.</p>');
     $('chX').onclick = () => $('chDlg').close();

@@ -31,21 +31,20 @@ test('mensagens do quiosque: obrigado, avaliação em 2 dias, cashback vencendo,
     const th = qd.items.find(x => x.type === 'thanks');
     assert.ok(th); assert.equal(th.name, 'Maria Souza'); assert.match(th.text, /Olá, Maria!/); assert.match(th.text, /R\$\s?20,00 de cashback/); assert.match(th.text, /\/nossas-lojas\/aud-msg/);
     assert.equal(qd.review_link_missing, false);
+    // Uma mensagem só: o pedido de avaliação vai no fim do obrigado, com o link do Google da unidade.
+    assert.match(th.text, /\nSua opinião ajuda muito: avalie a .* no Google, leva 1 minutinho: https:\/\/g\.page\/r\/abc\/review$/);
+    assert.doesNotMatch(th.text, /\/a\/[0-9a-f]{10}/);
     // Outra unidade não vê; enviar tira da fila.
     assert.equal((await api('/store/kiosk/messages', { token: foreignToken })).items.length, 0);
     await api('/store/kiosk/messages/log', { method: 'POST', body: { type: 'thanks', customer_id: th.customer_id, sale_id: th.sale_id } }, 201);
     assert.equal((await api('/store/kiosk/messages')).items.filter(x => x.type === 'thanks').length, 0);
 
-    // Avaliação: aparece 2 dias depois (não antes) e conta como enviada com link.
-    assert.equal((await api('/store/kiosk/messages')).items.filter(x => x.type === 'review').length, 0);
+    // Não existe mais a mensagem de avaliação separada (nem 2 dias depois), e o obrigado conta como enviado com link.
     const saleId = sale.id || sale.sale?.id;
     await db.query("UPDATE sales SET created_at=now()-interval '2 days' WHERE id=$1", [saleId]);
-    qd = await api('/store/kiosk/messages');
-    const rv = qd.items.find(x => x.type === 'review'); assert.ok(rv); assert.match(rv.text, /\/a\/[0-9a-f]{10}/);
-    await api('/store/kiosk/messages/log', { method: 'POST', body: { type: 'review', customer_id: rv.customer_id } }, 201);
     assert.equal((await api('/store/kiosk/messages')).items.filter(x => x.type === 'review').length, 0);
-    assert.equal((await db.query("SELECT count(*)::int n FROM customer_messages WHERE campaign='review' AND review_link")).rows[0].n, 1);
-
+    assert.equal((await db.query("SELECT count(*)::int n FROM customer_messages WHERE campaign='thanks' AND review_link")).rows[0].n, 1);
+    const rv = th;
     // Cashback vencendo em 3 dias.
     await db.query("UPDATE cashback_lots SET expires_on=(now() AT TIME ZONE 'America/Fortaleza')::date + 3 WHERE customer_id=$1", [rv.customer_id]);
     qd = await api('/store/kiosk/messages'); const ex = qd.items.find(x => x.type === 'expiring');
@@ -70,7 +69,14 @@ test('mensagens do quiosque: obrigado, avaliação em 2 dias, cashback vencendo,
     // Relatório do mês.
     const month = day.slice(0, 7);
     const sm = await api('/network/messages/summary?month=' + month, { token: sup });
-    assert.deepEqual(sm.map(x => [x.unit, x.thanks, x.review]), [['Grand Shopping', 1, 1]]);
+    assert.deepEqual(sm.map(x => [x.unit, x.thanks, x.review]), [['Grand Shopping', 1, 0]]);
     assert.equal((await request('/store/kiosk/messages/log', { method: 'POST', token: foreignToken, body: { type: 'review', customer_id: rv.customer_id } })).status, 404);
+    // Sem o link do Google na unidade, o obrigado vai sem o pedido de avaliação.
+    await db.query('UPDATE tenants SET google_review_url=NULL WHERE id=$1', [tenant]);
+    const s2 = await api('/store/sales', { method: 'POST', body: { new_customer: { name: 'Ana Lima', phone: '85988886666' }, total_cents: 1000, payment_method: 'pix' } }, 201);
+    const th2 = (await api('/store/kiosk/messages')).items.find(x => x.type === 'thanks' && x.sale_id === (s2.id || s2.sale?.id));
+    assert.ok(th2); assert.doesNotMatch(th2.text, /Google/); assert.match(th2.text, /Nossas lojas: \S+$/);
+    await api('/store/kiosk/messages/log', { method: 'POST', body: { type: 'thanks', customer_id: th2.customer_id, sale_id: th2.sale_id, skip: true } }, 201);
+    await db.query("UPDATE tenants SET google_review_url='https://g.page/r/abc/review' WHERE id=$1", [tenant]);
   } finally { await f.cleanup(); }
 });

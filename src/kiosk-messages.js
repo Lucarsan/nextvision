@@ -1,10 +1,10 @@
 // Mensagens do quiosque (rede): fila do dia de cada unidade, enviada pela vendedora pelo WhatsApp do
 // próprio quiosque (wa.me, sem custo de envio). Tipos: obrigado (cashback, garantia, "Nossas lojas"),
-// pedido de avaliação no Google (N dias depois da compra), cashback vencendo, aniversário e campanhas da rede.
+// pedido de avaliação no Google (dentro do obrigado), cashback vencendo, aniversário e campanhas da rede.
 // Cada cliente fica com a unidade da última compra (ou da ficha mais antiga), para não receber duas vezes.
 // Dono e supervisor ajustam as regras do cashback e das mensagens no painel da rede.
 import { z } from 'zod';
-import { reviewLinkBase, reviewStatsByTenant } from './review-links.js';
+import { reviewStatsByTenant } from './review-links.js';
 
 const TZ = 'America/Fortaleza';
 export const MESSAGE_DEFAULTS = {
@@ -12,8 +12,9 @@ export const MESSAGE_DEFAULTS = {
   expiring_enabled: true, expiring_days: 7,
   birthday_enabled: true,
   texts: {
-    thanks: 'Olá, {nome}! Obrigada pela compra na {loja}. {cashback}Seu comprovante e a garantia da joia: {comprovante}\nNossas lojas: {lojas}',
-    review: 'Oi, {nome}! Gostou da sua compra na {loja}? Sua avaliação no Google ajuda muito a gente, leva 1 minutinho: {link_avaliacao}',
+    thanks: 'Olá, {nome}! Obrigada pela compra na {loja}. {cashback}Seu comprovante e a garantia da joia: {comprovante}\nNossas lojas: {lojas}\n{avaliacao}',
+    // Vai no fim do "obrigado" (no lugar de {avaliacao}), quando a unidade tem o link do Google.
+    review: 'Sua opinião ajuda muito: avalie a {loja} no Google, leva 1 minutinho: {link_avaliacao}',
     expiring: 'Oi, {nome}! Você tem {saldo} de cashback na {marca} que vence em {validade}. Dá para usar em qualquer uma das nossas lojas: {lojas}',
     birthday: 'Feliz aniversário, {nome}! A {marca} deseja um dia lindo pra você.{saldo_frase} Nossas lojas: {lojas}',
   },
@@ -72,19 +73,14 @@ export async function messageQueue(q, tenantId, { limit = 40 } = {}) {
     WHERE s.tenant_id = $1 AND s.canceled_at IS NULL AND s.backdated_at IS NULL AND (s.created_at AT TIME ZONE '${TZ}')::date >= $2::date - 1 AND ${PHONE}
       AND NOT EXISTS (SELECT 1 FROM customer_messages m WHERE m.sale_id = s.id AND m.campaign IN ('thanks','skip:thanks'))
     ORDER BY s.created_at DESC`, [tenantId, today])).rows;
-  push('thanks', thanks, r => ({ sale_id: r.sale_id, ref: 'Venda nº ' + r.sale_number, text: fill(cfg.texts.thanks, { ...common(r),
+  // Pedido de avaliação junto do obrigado (uma mensagem só), com o link do próprio Google cadastrado na unidade.
+  const withReview = !!(cfg.review_enabled && t.google_review_url);
+  const thanksTpl = withReview && !cfg.texts.thanks.includes('{avaliacao}') ? cfg.texts.thanks + '\n{avaliacao}' : cfg.texts.thanks;
+  push('thanks', thanks, r => ({ sale_id: r.sale_id, ref: 'Venda nº ' + r.sale_number, review_link: withReview, text: fill(thanksTpl, { ...common(r),
+    avaliacao: withReview ? fill(cfg.texts.review, { ...common(r), link_avaliacao: t.google_review_url }) : '',
     cashback: r.cashback_earned_cents ? `Você ganhou ${brl(r.cashback_earned_cents)} de cashback${r.exp ? ', válido até ' + dmy(r.exp) : ''}, para usar em qualquer unidade. Seu saldo: ${brl(r.balance)}. ` : '',
     comprovante: r.receipt_code ? root + '/g/' + r.receipt_code : '' }) }));
 
-  // 2. Avaliação no Google: compras de N a N+5 dias atrás nesta unidade, uma vez a cada 180 dias por cliente.
-  if (cfg.review_enabled && t.google_review_url) {
-    const d = Math.max(0, Number(cfg.review_delay_days) || 0);
-    const rows = (await q(`SELECT DISTINCT ON (c.id) c.id, c.name, c.phone, c.review_code FROM sales s JOIN customers c ON c.id = s.customer_id
-      WHERE s.tenant_id = $1 AND s.canceled_at IS NULL AND s.backdated_at IS NULL AND c.deleted_at IS NULL AND ${PHONE}
-        AND (s.created_at AT TIME ZONE '${TZ}')::date BETWEEN $2::date - ${d + 5} AND $2::date - ${d}
-        AND NOT ${SENT("'review'", 180)} ORDER BY c.id`, [tenantId, today])).rows;
-    push('review', rows, r => ({ text: fill(cfg.texts.review, { ...common(r), link_avaliacao: reviewLinkBase() + r.review_code }) }));
-  }
   // 3. Cashback vencendo nos próximos dias (lotes desta unidade).
   if (cfg.expiring_enabled) {
     const days = Math.max(1, Number(cfg.expiring_days) || 7);
@@ -135,8 +131,11 @@ export function registerKioskMessages(app, { q, auth, roles, route, bad, valid, 
     if (v.sale_id && !(await q('SELECT 1 FROM sales WHERE id=$1 AND tenant_id=$2 AND customer_id=$3', [v.sale_id, req.user.tenant_id, v.customer_id])).rowCount) return bad(res, 404, 'Venda não encontrada');
     if (['birthday', 'campaign'].includes(v.type) && !v.campaign) return bad(res, 400, 'Informe a campanha');
     const label = { thanks: 'thanks', review: 'review', expiring: 'expiring' }[v.type] || v.campaign;
+    // O obrigado leva o pedido de avaliação quando a unidade tem o link do Google (conta nos relatórios).
+    const ro = v.type === 'thanks' && !v.skip ? (await q('SELECT t.google_review_url, n.message_settings FROM tenants t LEFT JOIN store_networks n ON n.id=t.network_id WHERE t.id=$1', [req.user.tenant_id])).rows[0] : null;
+    const reviewOn = !!(ro?.google_review_url && settingsOf(ro).review_enabled);
     await q('INSERT INTO customer_messages(tenant_id,customer_id,kind,sale_id,campaign,created_by,review_link) VALUES($1,$2,$3,$4,$5,$6,$7)',
-      [req.user.tenant_id, v.customer_id, KIND[v.type], v.sale_id || null, (v.skip ? 'skip:' : '') + label, req.user.id, v.type === 'review' && !v.skip]);
+      [req.user.tenant_id, v.customer_id, KIND[v.type], v.sale_id || null, (v.skip ? 'skip:' : '') + label, req.user.id, !v.skip && (v.type === 'review' || (v.type === 'thanks' && reviewOn))]);
     res.status(201).json({ ok: true });
   }));
 

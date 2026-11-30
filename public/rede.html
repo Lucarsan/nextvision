@@ -246,13 +246,13 @@
           <label>Compra mínima para ganhar (R$)<input id="cbMin" inputmode="decimal"></label></div>
         <p class="soft" id="cbNote"></p><div class="actions"><button type="button" class="btn" id="cbSave">Salvar cashback</button><span class="soft" id="cbMsg"></span></div></div></section>
       <section class="card block" id="cmMsgs"><header class="bh"><button type="button" class="btog" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><h2>Mensagens automáticas</h2><span class="hint">Fila da aba Mensagens do quiosque</span></header><div class="bb"><div class="form4">
-          <label class="ck"><input type="checkbox" id="mgRev"> Pedir avaliação no Google</label>
-          <label>Dias depois da compra<input id="mgRevD" type="number" min="0" max="30"></label>
+          <label class="ck"><input type="checkbox" id="mgRev"> Pedir avaliação no Google (no fim do obrigado)</label>
+          <input id="mgRevD" type="hidden">
           <label class="ck"><input type="checkbox" id="mgExp"> Avisar cashback vencendo</label>
           <label>Dias antes de vencer<input id="mgExpD" type="number" min="1" max="30"></label>
           <label class="ck"><input type="checkbox" id="mgBday"> Aniversariantes</label></div>
-        <p class="soft">Nos textos dá para usar {nome}, {loja}, {marca}, {lojas} (link das lojas), {saldo}, {validade}, {cashback}, {comprovante}, {link_avaliacao} e {saldo_frase}.</p>
-        <div class="form2"><label>Obrigado pela compra<textarea id="txThanks" rows="4"></textarea></label><label>Pedido de avaliação<textarea id="txReview" rows="4"></textarea></label>
+        <p class="soft">Nos textos dá para usar {nome}, {loja}, {marca}, {lojas} (link das lojas), {saldo}, {validade}, {cashback}, {comprovante}, {avaliacao} (o pedido de avaliação, no obrigado), {link_avaliacao} e {saldo_frase}. O pedido de avaliação vai dentro da mensagem de obrigado, com o link do Google de cada unidade.</p>
+        <div class="form2"><label>Obrigado pela compra<textarea id="txThanks" rows="4"></textarea></label><label>Pedido de avaliação (vai no fim do obrigado)<textarea id="txReview" rows="4"></textarea></label>
           <label>Cashback vencendo<textarea id="txExp" rows="4"></textarea></label><label>Aniversário<textarea id="txBday" rows="4"></textarea></label></div>
         <div class="actions"><button type="button" class="btn" id="mgSave">Salvar mensagens</button><span class="soft" id="mgMsg"></span></div></div></section>
       <section class="card block" id="cmUnits"><header class="bh"><button type="button" class="btog" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><h2>Contato das unidades</h2><span class="hint">WhatsApp, horário e link de avaliação do Google</span></header><div class="bb"><p class="soft">O link do Google é o de "Pedir avaliações" do perfil da unidade (g.page/r/…/review). Não é preciso senha.</p><div class="wrap"><table class="inputs"><thead><tr><th>Unidade</th><th>WhatsApp</th><th>Horário</th><th>Link de avaliação do Google</th><th></th></tr></thead><tbody id="ucRows"></tbody></table></div><p class="soft" id="ucMsg"></p></div></section>

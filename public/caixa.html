@@ -121,6 +121,21 @@
   .ckpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}.ckpis div{background:#faf9f6;border-radius:10px;padding:10px}.ckpis small{display:block;color:var(--muted);font-size:11px}.ckpis b{font-size:17px;color:var(--ink)}
   .hsale{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;font-size:13px}.hsale.cx{opacity:.55}.hsale ul{margin:6px 0 0;padding-left:18px}.hsale .r{float:right}
   #cuDlg,#chDlg,#clDlg{width:min(620px,94vw)}#chDlg{max-height:90vh}
+  /* Mensagens (mesmo modelo do painel da loja: lista, "Ver mensagem", Enviar próximo) */
+  .mgbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--line)}.mggrow{flex:1}.mgbar b{color:var(--ink);font-size:14px}
+  .mgwa{border:0;border-radius:10px;background:#15803D;color:#fff;font-weight:700;font-size:15px;padding:12px 20px;cursor:pointer}.mgwa:hover{background:#116c33}.mgwa:disabled{opacity:.5;cursor:default}
+  .mg{display:flex;gap:14px;align-items:flex-start;padding:14px 0;border-bottom:1px solid var(--line)}.mg:last-child{border-bottom:0}.mg.sent{opacity:.55}.mg .mgmain{flex:1;min-width:0}
+  .mg .mgname{font-size:15px;font-weight:700;color:var(--ink)}.mg .mgphone{color:var(--muted);font-size:12px;margin-left:6px}
+  .mgtag{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;background:#efede8;color:var(--muted);vertical-align:1px}
+  .mgtag.thanks{background:var(--gold-soft);color:#7a5a12}.mgtag.review{background:var(--blue-bg);color:var(--blue)}.mgtag.expiring{background:var(--red-bg);color:var(--red)}.mgtag.birthday,.mgtag.campaign{background:var(--green-bg);color:var(--green)}
+  .mg .mgref{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+  .mg details{margin-top:6px}.mg summary{cursor:pointer;font-size:13px;color:var(--ink);font-weight:500}.mg summary:hover{color:var(--gold)}
+  .mg textarea{margin-top:8px;width:100%;min-height:128px;font:13px/1.45 Inter,sans-serif;padding:10px 12px;border:1px solid #dcd8cd;border-radius:8px;resize:vertical;color:var(--ink);background:#faf9f6}
+  .mgact{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+  .mgact button{border:1px solid #dcd8cd;background:#fff;color:var(--ink);border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer}.mgact button:hover{border-color:var(--ink)}
+  .mgact button.mgSend{background:#15803D;border-color:#15803D;color:#fff}.mgact button.mgSend:hover{background:#116c33}.mgact button:disabled{opacity:.5;cursor:default}
+  .mgok{color:var(--green);font-weight:700;font-size:13px}
+  @media (max-width:760px){.mg{flex-direction:column}.mgact{justify-content:flex-start}}
   [hidden]{display:none!important}
   @media (max-width:1100px){.grid{grid-template-columns:1fr}}
   @media (max-width:760px){.shell{display:block}.side{position:static;height:auto;width:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;padding:14px}.wm{margin:0;flex:1}.unitbox{margin:0}.nav{display:flex;width:100%}.foot{display:none}main{padding:16px 12px}.kpis{grid-template-columns:1fr}}
@@ -262,7 +277,8 @@
       <div class="top"><div><h1>Mensagens</h1><p class="sub" id="mgSub">Mensagens do dia para as clientes desta unidade. Confira o texto e envie pelo WhatsApp do quiosque.</p></div>
         <div class="chips" id="mgTabs"></div></div>
       <div class="card" id="mgWarn" hidden style="margin-bottom:12px"></div>
-      <div class="card"><div id="mgList"></div></div>
+      <div class="card"><div class="mgbar"><span class="sub" id="mgHelp">"Enviar" abre o WhatsApp do quiosque com a mensagem pronta. Depois de enviar, volte aqui e toque em "Enviar próximo".</span><span class="mggrow"></span><b id="mgCount"></b><button type="button" class="mgwa" id="mgNext" hidden>Enviar próximo</button></div>
+        <div id="mgList"></div></div>
     </section>
 
     <!-- ===== Garantia (proposta p. 15) ===== -->
@@ -1247,28 +1263,51 @@
   const MSG_LABEL = { thanks: 'Obrigado pela compra', review: 'Avaliação no Google', expiring: 'Cashback vencendo', birthday: 'Aniversário', campaign: 'Campanha' };
   let msgData = null, msgTab = 'all';
   const waLink = (phone, text) => { const ph = String(phone || '').replace(/\D/g, ''); return 'https://wa.me/' + (ph.length <= 11 ? '55' + ph : ph) + '?text=' + encodeURIComponent(text); };
+  // Enviadas nesta sessão continuam na lista (apagadas) para o contador "X de N enviadas" fazer sentido.
+  const mgSent = new Map();
+  const mgKey = x => [x.type, x.customer_id, x.sale_id || '', x.campaign || ''].join('|');
+  const mgPhone = p => String(p || '').replace(/\D/g, '').length >= 10;
   async function loadMsgs() {
     msgData = await api('/store/kiosk/messages');
-    const n = msgData.items.length; $('msgN').textContent = n; $('msgN').style.display = n ? '' : 'none';
-    const types = Object.keys(MSG_LABEL).filter(t => msgData.counts[t]);
+    const fresh = msgData.items.length; $('msgN').textContent = fresh; $('msgN').style.display = fresh ? '' : 'none';
+    const keys = new Set(msgData.items.map(mgKey));
+    const all = msgData.items.concat([...mgSent.values()].filter(x => !keys.has(mgKey(x))));
+    const count = t => all.filter(x => t === 'all' || x.type === t).length;
+    const types = Object.keys(MSG_LABEL).filter(t => count(t));
     if (msgTab !== 'all' && !types.includes(msgTab)) msgTab = 'all';
-    $('mgTabs').innerHTML = '<button type="button" class="chip' + (msgTab === 'all' ? ' ok' : '') + '" data-t="all">Todas (' + n + ')</button>' + types.map(t => '<button type="button" class="chip' + (msgTab === t ? ' ok' : '') + '" data-t="' + t + '">' + MSG_LABEL[t] + ' (' + msgData.counts[t] + ')</button>').join('');
-    $('mgTabs').querySelectorAll('button').forEach(b => b.onclick = () => { msgTab = b.dataset.t; loadMsgs().catch(() => {}); });
+    $('mgTabs').innerHTML = '<button type="button" class="chip' + (msgTab === 'all' ? ' ok' : '') + '" data-t="all">Todas (' + all.length + ')</button>' + types.map(t => '<button type="button" class="chip' + (msgTab === t ? ' ok' : '') + '" data-t="' + t + '">' + MSG_LABEL[t] + ' (' + count(t) + ')</button>').join('');
+    $('mgTabs').querySelectorAll('button').forEach(b => { b.style.border = '0'; b.style.cursor = 'pointer'; b.onclick = () => { msgTab = b.dataset.t; drawMsgs(); }; });
     $('mgWarn').hidden = !msgData.review_link_missing;
-    $('mgWarn').innerHTML = '<b>Falta o link de avaliação do Google desta unidade.</b> <span class="sub">Sem ele, os pedidos de avaliação não aparecem. A gestão cadastra no painel da rede.</span>';
-    const list = msgData.items.filter(x => msgTab === 'all' || x.type === msgTab);
-    $('mgList').innerHTML = list.length ? list.map((x, i) => '<div class="mg" data-i="' + msgData.items.indexOf(x) + '" style="border-bottom:1px solid var(--line);padding:12px 0">'
-      + '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>' + safe(x.name) + '</b><span class="sub" style="margin:0">' + MSG_LABEL[x.type] + (x.ref ? ' · ' + safe(x.ref) : '') + '</span></div>'
-      + '<textarea class="field mgText" rows="3" style="margin-top:6px;width:100%;font:inherit;font-size:14px">' + safe(x.text) + '</textarea>'
-      + '<div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="go mgSend" style="margin:0;width:auto;padding:10px 18px;font-size:14px;height:auto">Enviar pelo WhatsApp</button><button type="button" class="linkbtn mgSkip">Não enviar</button></div></div>').join('')
-      : '<p class="sub">Nenhuma mensagem para enviar agora.</p>';
-    const log = async (el, skip) => { const x = msgData.items[+el.dataset.i]; await api('/store/kiosk/messages/log', 'POST', { type: x.type, customer_id: x.customer_id, ...(x.sale_id ? { sale_id: x.sale_id } : {}), ...(x.campaign ? { campaign: x.campaign } : {}), skip }); };
-    document.querySelectorAll('.mgSend').forEach(b => b.onclick = async () => {
-      const el = b.closest('.mg'), x = msgData.items[+el.dataset.i];
-      window.open(waLink(x.phone, el.querySelector('.mgText').value), '_blank', 'noopener');
-      b.disabled = true; try { await log(el, false); el.style.opacity = .45; b.textContent = 'Enviada'; setTimeout(() => loadMsgs().catch(() => {}), 1500); } catch (e) { alert(e.message); b.disabled = false; }
-    });
-    document.querySelectorAll('.mgSkip').forEach(b => b.onclick = async () => { const el = b.closest('.mg'); b.disabled = true; try { await log(el, true); await loadMsgs(); } catch (e) { alert(e.message); b.disabled = false; } });
+    $('mgWarn').innerHTML = '<b>Falta o link de avaliação do Google desta unidade.</b> <span class="sub">Sem ele, a mensagem de obrigado vai sem o pedido de avaliação. A gestão cadastra no painel da rede.</span>';
+    msgAll = all; drawMsgs();
+  }
+  let msgAll = [];
+  function drawMsgs() {
+    $('mgTabs').querySelectorAll('button').forEach(b => b.classList.toggle('ok', b.dataset.t === msgTab));
+    const list = msgAll.filter(x => msgTab === 'all' || x.type === msgTab);
+    const isSent = x => mgSent.has(mgKey(x));
+    const sent = list.filter(isSent).length, left = list.filter(x => !isSent(x) && mgPhone(x.phone)).length;
+    $('mgCount').textContent = list.length ? sent + ' de ' + list.length + ' enviadas' : '';
+    $('mgNext').hidden = !left;
+    $('mgList').innerHTML = list.length ? list.map((x, i) => { const done = isSent(x);
+      return '<div class="mg' + (done ? ' sent' : '') + '" data-i="' + i + '"><div class="mgmain">'
+      + '<span class="mgname">' + safe(x.name) + '</span><span class="mgphone">' + safe(fone(x.phone) || 'sem WhatsApp') + '</span><span class="mgtag ' + x.type + '">' + MSG_LABEL[x.type] + '</span>'
+      + (x.ref ? '<span class="mgref">' + safe(x.ref) + '</span>' : '')
+      + '<details><summary>Ver mensagem</summary><textarea class="mgText" aria-label="Texto da mensagem">' + safe(x.text) + '</textarea></details></div>'
+      + '<div class="mgact">' + (done ? '<span class="mgok">✓ Enviada</span>'
+        : '<button type="button" class="mgSkip" title="Tirar da lista sem enviar">Não enviar</button><button type="button" class="mgCopy" title="Copiar para colar no WhatsApp">Copiar</button><button type="button" class="mgDone" title="Já mandei pelo WhatsApp">Já enviei</button>'
+          + (mgPhone(x.phone) ? '<button type="button" class="mgSend">Enviar</button>' : '')) + '</div></div>'; }).join('')
+      : '<p class="sub" style="padding:14px 0 0">Nenhuma mensagem para enviar agora.</p>';
+    const item = el => list[+el.dataset.i];
+    const text = el => { const t = el.querySelector('.mgText'); return t ? t.value : item(el).text; };
+    const log = (x, skip) => api('/store/kiosk/messages/log', 'POST', { type: x.type, customer_id: x.customer_id, ...(x.sale_id ? { sale_id: x.sale_id } : {}), ...(x.campaign ? { campaign: x.campaign } : {}), skip });
+    const mark = async (el, b) => { const x = item(el); b.disabled = true; try { await log(x, false); mgSent.set(mgKey(x), x); drawMsgs(); msgBadge(); } catch (e) { alert(e.message); b.disabled = false; } };
+    const send = el => { const b = el.querySelector('.mgSend'); window.open(waLink(item(el).phone, text(el)), '_blank', 'noopener'); return mark(el, b); };
+    $('mgList').querySelectorAll('.mgSend').forEach(b => b.onclick = () => send(b.closest('.mg')));
+    $('mgList').querySelectorAll('.mgDone').forEach(b => b.onclick = () => mark(b.closest('.mg'), b));
+    $('mgList').querySelectorAll('.mgCopy').forEach(b => b.onclick = async () => { const el = b.closest('.mg'); try { await navigator.clipboard.writeText(text(el)); b.textContent = 'Copiado'; setTimeout(() => { b.textContent = 'Copiar'; }, 1500); } catch { el.querySelector('details').open = true; el.querySelector('.mgText').select(); } });
+    $('mgList').querySelectorAll('.mgSkip').forEach(b => b.onclick = async () => { const el = b.closest('.mg'), x = item(el); if (!confirm('Tirar ' + x.name + ' da lista sem enviar a mensagem?')) return; b.disabled = true; try { await log(x, true); await loadMsgs(); } catch (e) { alert(e.message); b.disabled = false; } });
+    $('mgNext').onclick = () => { const el = [...$('mgList').querySelectorAll('.mg:not(.sent)')].find(e => e.querySelector('.mgSend')); if (el) send(el); };
   }
   const msgBadge = () => api('/store/kiosk/messages').then(d => { msgData = d; const n = d.items.length; $('msgN').textContent = n; $('msgN').style.display = n ? '' : 'none'; }).catch(() => {});
 

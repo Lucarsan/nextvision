@@ -60,6 +60,12 @@ export function buildNfce({ tenant, network = null, sale, items, products = new 
       Object.assign(out, { integration: 2, auth: sale.offline_auth || null, econf: true });
       return out;
     }
+    // Unidade ainda sem TEF (pinpad desligado): cobra na maquininha avulsa, pagamento não integrado (tpIntegra 2);
+    // Pix pelo QR da maquininha/loja entra como Pix estático (20).
+    if (!p.tef && (!tenant.tef_mode || tenant.tef_mode === 'off')) {
+      if (p.method === 'pix') out.tpag = '20';
+      out.integration = 2; return out;
+    }
     if (!p.tef) {
       if (p.method === 'pix') out.tpag = '20';
       problems.push(p.method === 'pix' ? 'Pix sem dados do pinpad: a IN 87 exige Pix dinâmico vinculado' : `Pagamento no ${p.method === 'credit' ? 'crédito' : 'débito'} sem dados do TEF (autorização e bandeira)`);
@@ -131,7 +137,7 @@ export async function reserveNumber(client, tenantId) {
   return r.rows[0];
 }
 
-async function loadSale(q, saleId) {
+export async function loadSale(q, saleId) {
   const sale = (await q('SELECT * FROM sales WHERE id=$1', [saleId])).rows[0]; if (!sale) return null;
   const tenant = (await q('SELECT * FROM tenants WHERE id=$1', [sale.tenant_id])).rows[0];
   const network = tenant.network_id ? (await q('SELECT id,fiscal_defaults FROM store_networks WHERE id=$1', [tenant.network_id])).rows[0] : null;
@@ -163,6 +169,7 @@ export function registerNfce(app, { q, auth, roles, route, bad, valid, audit, uu
       nfce_next_number: z.number().int().min(1).max(999999999).optional(),
       fiscal_env: z.enum(['homologacao', 'producao']).optional(),
       payment_terminal_id: z.string().trim().min(1).max(40).nullable().optional(),
+      fiscal_enabled: z.boolean().optional(),
     }).strict(), req, res); if (!v) return;
     const keys = Object.keys(v); if (!keys.length) return bad(res, 400, 'Nada para alterar');
     if (v.nfce_series !== undefined || v.nfce_next_number !== undefined) {
@@ -172,7 +179,7 @@ export function registerNfce(app, { q, auth, roles, route, bad, valid, audit, uu
     const r = await q(`UPDATE tenants SET ${keys.map((k, i) => k + '=$' + (i + 2)).join(',')} WHERE id=$1
       RETURNING id,cnpj,legal_name,state_registration,tax_regime,nfce_series,nfce_next_number,fiscal_env,fiscal_enabled,payment_terminal_id`, [req.params.id, ...keys.map(k => v[k])]);
     if (!r.rowCount) return bad(res, 404, 'Loja não encontrada');
-    await audit(req, 'update_fiscal', 'tenant', req.params.id, req.params.id);
+    await audit(req, v.fiscal_enabled === undefined ? 'update_fiscal' : v.fiscal_enabled ? 'nfce_on' : 'nfce_off', 'tenant', req.params.id, req.params.id);
     res.json(r.rows[0]);
   }));
 }

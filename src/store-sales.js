@@ -19,6 +19,7 @@ import { registerInfinitePay } from './infinitepay.js';
 import bcrypt from 'bcryptjs';
 import { pinOk, authorizerByPin } from './kiosk.js';
 import { cancelSaleFiscal, salesFiscal } from './nfce-cancel.js';
+import { issueInBackground } from './nfce-issue.js';
 export const KIOSK_MAX_DISCOUNT_PCT = 50;
 import { linkedIds, linkLocal, searchNetwork, adopt } from './network-customers.js';
 import { newReceiptCode } from './warranty.js';
@@ -167,7 +168,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // ---------- Configuração ----------
   app.get('/api/store/sales/config', ...staff, route(async (req, res) => {
     const r = await q(`SELECT sales_enabled,google_review_url,loyalty_enabled,loyalty_target,loyalty_reward,loyalty_rules,
-      loyalty_min_sale_cents,status_message,offer_message,name,slug,niche,ride_cost_enabled,${CB_CONFIG} FROM tenants WHERE id=$1`, [tid(req)]);
+      loyalty_min_sale_cents,status_message,offer_message,name,slug,niche,ride_cost_enabled,fiscal_enabled,fiscal_env,${CB_CONFIG} FROM tenants WHERE id=$1`, [tid(req)]);
     const t = r.rows[0] || {};
     if (!t.sales_enabled) return res.json({ enabled: false });
     const { sales_enabled, ...rest } = t;
@@ -1627,7 +1628,10 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       }
       await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,target_type,target_id) VALUES($1,$2,$3,$4,$5)', [tid(req), req.user.id, 'create', 'sale', sale.id]);
       if (pendingId) { await c.query('UPDATE pending_sales SET paid_sale_id=$1,paid_at=now() WHERE id=$2', [sale.id, pendingId]); sale.pending_id = pendingId; }
+      const fiscalOn = !back && (await c.query('SELECT fiscal_enabled FROM tenants WHERE id=$1', [tid(req)])).rows[0]?.fiscal_enabled;
       await c.query('COMMIT');
+      // NFC-e: emite em segundo plano (o caixa não espera); o caixa acompanha em /api/store/sales/:id/nfce.
+      if (fiscalOn) { issueInBackground(q, db, sale.id); sale.nfce = { status: 'waiting' }; }
       const progress = customerId ? (await progressFor(tid(req), [customerId])).get(customerId) : null;
       const customer = customerId ? (await q('SELECT id,name,phone,offers_opt_out,review_code FROM customers WHERE id=$1', [customerId])).rows[0] : null;
       const cashback = customerId ? (await cashbackFor(tid(req), [customerId])).get(customerId) : null;

@@ -6,7 +6,7 @@ import { buildNfce, toFocus } from '../src/nfce.js';
 const skip = !process.env.TEST_DATABASE_URL && 'Set TEST_DATABASE_URL';
 
 test('NFC-e: regras do contador, desconto rateado e pagamentos da IN 87', () => {
-  const tenant = { cnpj: '46383376000123', state_registration: '069999999', legal_name: 'GRK JOIAS E ACESSORIOS LTDA', unit_label: 'Grand Shopping', nfce_series: 10, fiscal_env: 'homologacao', payment_terminal_id: 'PPC930-01' };
+  const tenant = { cnpj: '46383376000123', state_registration: '069999999', legal_name: 'GRK JOIAS E ACESSORIOS LTDA', unit_label: 'Grand Shopping', nfce_series: 10, fiscal_env: 'homologacao', payment_terminal_id: 'PPC930-01', tef_mode: 'production' };
   const products = new Map([['p1', { id: 'p1', code: '0277', ncm: '71171900' }], ['p2', { id: 'p2', code: '62', ncm: '71131100', cest: '2805800' }]]);
   const items = [
     { product_id: 'p1', name: 'Colar', quantity: 2, unit_price_cents: 5000, total_cents: 9000 },

@@ -53,5 +53,9 @@ export async function cancelSaleFiscal(q, saleId, reason, { fetchFn } = {}) {
   }
   await q("UPDATE fiscal_documents SET status = 'canceled', canceled_at = now(), cancel_protocol = $2, cancel_response = $3, error = NULL, updated_at = now() WHERE id = $1",
     [f.id, r?.numero_protocolo || r?.autorizacao?.numero_protocolo || null, r]);
+  // Cancelamento em produção gasta 1 crédito do emissor.
+  if (f.env === 'producao') await q(`INSERT INTO fiscal_operations(network_id,tenant_id,kind,quantity,fiscal_document_id)
+    SELECT t.network_id, d.tenant_id, 'cancelamento', 1, d.id FROM fiscal_documents d JOIN tenants t ON t.id=d.tenant_id
+    WHERE d.id=$1 AND t.network_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM fiscal_operations o WHERE o.fiscal_document_id=d.id AND o.kind='cancelamento')`, [f.id]);
   return null;
 }

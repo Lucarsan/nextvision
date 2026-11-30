@@ -91,6 +91,7 @@
   .rvpay{background:#f6f3ec;border:1px solid #e8dfcc;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}.rvpay b{font-size:16px}
   .rvsub{font-size:13px;color:var(--muted);margin:4px 0}.rvwarn{background:#fff6df;border:1px solid #f0d58a;color:#7a5a00;border-radius:8px;padding:8px 10px;font-size:12.5px;margin:8px 0}
   .rvbtns{display:flex;gap:8px;margin-top:12px}.rvbtns .go{margin:0}.rvbtns .back{flex:0 0 auto;padding:14px 16px;border:1px solid var(--line,#dcd8cd);border-radius:10px;background:#fff;font-weight:600;cursor:pointer;font-size:14px}
+  .nfline{margin:8px 0 0;font-size:13px;color:var(--muted)}.nfline.ok{color:#1f7a3d}.nfline.err{color:var(--red)}.nfline button{margin-left:6px}
   .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.keys button{padding:14px;border:1px solid var(--line);border-radius:10px;background:#faf9f6;font-size:20px;font-weight:600;cursor:pointer}
   /* Meu dia */
   #dpBar[hidden],#dpCustom[hidden]{display:none!important}
@@ -744,6 +745,7 @@
           a.addEventListener('click', () => { api('/store/kiosk/messages/log', 'POST', { type: 'thanks', customer_id: m.customer_id, sale_id: m.sale_id }).then(msgBadge).catch(() => {}); }, { once: true });
         }).catch(() => {});
       }
+      if (r.sale.nfce) { $('doneBox').insertAdjacentHTML('beforeend', '<div class="nfline" id="nfLine">Cupom fiscal (NFC-e): emitindo…</div>'); watchNfce(r.sale.id); }
       $('printRc').onclick = () => printSale(r.sale.id); $('newSale').onclick = resetSale; if (soldTx) $('tefRcBtn').onclick = () => showTefReceipt(soldTx.id);
       items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; $('tefBox').hidden = true;
       draw(); $('finish').disabled = true;
@@ -752,7 +754,41 @@
       $('saleMsg').className = 'msg err'; draw();
     }
   }
+  // ---------- NFC-e da venda ----------
+  // O servidor emite em segundo plano; aqui só acompanha (até ~40 s) e mostra imprimir / tentar de novo.
+  let nfWatch = 0;
+  async function watchNfce(id) {
+    const my = ++nfWatch, line = () => $('nfLine');
+    for (let i = 0; i < 20 && my === nfWatch; i++) {
+      await new Promise(r => setTimeout(r, i ? 2000 : 1200));
+      let st; try { st = await api('/store/sales/' + id + '/nfce'); } catch { continue; }
+      if (!line() || my !== nfWatch) return;
+      if (st.status === 'authorized') {
+        line().className = 'nfline ok';
+        line().innerHTML = 'Cupom fiscal nº ' + st.number + ' autorizado' + (st.env === 'homologacao' ? ' (homologação, sem valor fiscal)' : '') + ' <button type="button" id="nfPrint">Imprimir cupom fiscal</button>';
+        $('nfPrint').onclick = () => printNfce(id); return;
+      }
+      if (['blocked', 'error', 'rejected'].includes(st.status)) {
+        line().className = 'nfline err';
+        line().innerHTML = 'Cupom fiscal não saiu: ' + safe(st.error || st.status) + ' <button type="button" id="nfRetry">Tentar de novo</button>';
+        $('nfRetry').onclick = async () => { line().className = 'nfline'; line().textContent = 'Cupom fiscal (NFC-e): emitindo…'; try { await api('/store/sales/' + id + '/nfce', 'POST'); } catch { } watchNfce(id); };
+        return;
+      }
+    }
+    if (line() && my === nfWatch) { line().className = 'nfline'; line().textContent = 'Cupom fiscal ainda em processamento (internet ou SEFAZ lenta). O sistema continua tentando sozinho; pode seguir vendendo.'; }
+  }
+  // DANFE em PDF (vem do emissor): abre numa aba para imprimir na térmica.
+  async function printNfce(id) {
+    const w = window.open('', '_blank');
+    try {
+      const r = await fetch('/api/store/sales/' + id + '/nfce/danfe', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+      if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || 'Cupom indisponível');
+      const url = URL.createObjectURL(await r.blob());
+      if (w) w.location = url; else location.href = url;
+    } catch (e) { if (w) w.close(); alert(e.message); }
+  }
   function resetSale() {
+    nfWatch++;
     items = []; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('inst').value = '1'; $('doneBox').hidden = true; $('st1').classList.remove('done');
     $('custClear').onclick(); cfFill('nc'); $('newCust').hidden = true; draw(); $('scan').focus();
   }
@@ -883,11 +919,12 @@
     if (!d.session) { $('salesSub').textContent = 'O caixa está fechado.'; $('tSales').innerHTML = ''; $('tMoves').innerHTML = ''; $('expCash').textContent = '—'; return; }
     $('salesSub').textContent = 'Caixa aberto às ' + hhmm(d.session.opened_at).replace(':', 'h') + ' · ' + d.sales.filter(x => !x.canceled_at).length + ' vendas';
     $('tSales').innerHTML = d.sales.map(x => '<tr' + (x.canceled_at ? ' class="canceled"' : '') + '><td>' + x.sale_number + '</td><td>' + hhmm(x.created_at) + '</td><td>' + safe((x.seller_name || '').split(' ')[0]) + '</td><td>' + safe(x.customer_name || '—') + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + safe(METHOD[x.payment_method] || x.payment_method) + (x.offline_payment ? ' · avulsa' : '') + '</td><td>'
-      + '<button type="button" class="linkbtn" data-pr="' + safe(x.id) + '" style="margin-right:8px">Imprimir</button>'
+      + '<button type="button" class="linkbtn" data-pr="' + safe(x.id) + '" style="margin-right:8px">Imprimir</button>' + (x.nfce?.status === 'authorized' || x.nfce?.status === 'canceled' ? '<button type="button" class="linkbtn" data-nf="' + safe(x.id) + '" style="margin-right:8px">Cupom fiscal</button>' : '')
       + (x.canceled_at ? '<span class="sub">cancelada</span>' : nfceLate(x) ? '<span class="sub" title="Passaram 30 minutos do cupom fiscal: a SEFAZ não aceita mais o cancelamento">só troca/devolução</span>'
         : '<button type="button" class="cancelbtn" data-cx="' + safe(x.id) + '"' + (x.nfce?.status === 'authorized' ? ' title="Cupom fiscal: dá para cancelar até ' + hhmm(x.nfce.cancel_until) + '"' : '') + '>Cancelar</button>' + (x.nfce?.status === 'authorized' ? '<br><span class="sub">até ' + hhmm(x.nfce.cancel_until) + '</span>' : '')) + '</td></tr>').join('') || '<tr><td colspan="7" class="sub">Nenhuma venda ainda.</td></tr>';
     $('tSales').querySelectorAll('[data-cx]').forEach(b => b.onclick = () => cancelSale(d.sales.find(x => x.id === b.dataset.cx)));
     $('tSales').querySelectorAll('[data-pr]').forEach(b => b.onclick = () => printSale(b.dataset.pr));
+    $('tSales').querySelectorAll('[data-nf]').forEach(b => b.onclick = () => printNfce(b.dataset.nf));
     $('tMoves').innerHTML = d.movements.filter(m => !m.canceled_at).map(m => '<tr><td>' + hhmm(m.created_at) + '</td><td>' + (m.kind === 'withdrawal' ? 'Sangria' : m.kind === 'deposit' ? 'Suprimento' : 'Saída') + (m.note ? ' · ' + safe(m.note) : '') + '</td><td class="n">' + brl(m.amount_cents) + '</td></tr>').join('');
     $('expCash').textContent = brl(d.expected_cash_cents);
   }
@@ -1405,6 +1442,11 @@
       try { tefCfg = await api('/store/tef/config'); if (tefCfg.mode !== 'off' && window.FpTef) tef = window.FpTef(tefCfg, api); } catch { }
       $('inst').innerHTML = Array.from({ length: 12 }, (_, i) => '<option value="' + (i + 1) + '">' + (i + 1) + 'x' + (i ? ' sem juros' : ' (à vista)') + '</option>').join('');
       if (tef) { $('st1').querySelector('b').textContent = 'Cobrar no pinpad Stone' + (tef.mode === 'simulator' ? ' · SIMULADOR' : ''); loadTefPending(); setInterval(loadTefPending, 60000); }
+      if (cfg.fiscal_enabled) {
+        const hom = cfg.fiscal_env !== 'producao';
+        $('chipNfce').textContent = 'NFC-e: ligada' + (hom ? ' (homologação)' : '');
+        $('st2').querySelector('small').textContent = hom ? 'Sai sozinho ao finalizar (homologação: sem valor fiscal)' : 'Sai sozinho ao finalizar; imprima ou envie à cliente';
+      }
       draw(); await loadCash(); refreshWho(); refreshStockWho();
       if (unit.depot) document.querySelector('[data-view="stock"]').click();
       msgBadge(); setInterval(msgBadge, 10 * 60000);

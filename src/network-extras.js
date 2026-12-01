@@ -6,6 +6,8 @@
 import { z } from 'zod';
 import { pinOk, authorizerByPin } from './kiosk.js';
 import { linkLocal } from './network-customers.js';
+import { recordCashCorrection, refreshClosedExpected, payLabel } from './cash-corrections.js';
+import { cashSummaryFor } from './store-sales.js';
 
 const TZ = 'America/Fortaleza';
 const WEEKDAY = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
@@ -39,7 +41,13 @@ export function registerNetworkExtras(app, { q, db, auth, roles, route, bad, val
       if (v.payment_method && v.payment_method !== s.payment_method) {
         if (s.payment_method === 'mixed') { await c.query('ROLLBACK'); return bad(res, 409, 'Venda com pagamento dividido: cancele e refaça'); }
         if ((await c.query("SELECT 1 FROM fiscal_documents WHERE sale_id=$1 AND status IN ('authorized','processing','contingency')", [s.id])).rowCount) { await c.query('ROLLBACK'); return bad(res, 409, 'O cupom fiscal já saiu com a forma de pagamento: cancele e refaça a venda'); }
+        // Mexe no dinheiro do caixa: recalcula o esperado (se o caixa já fechou) e registra para o dono (aba Caixas / Relatórios).
+        const sess = (await c.query('SELECT status, expected_cash_cents FROM cash_sessions WHERE id=$1 FOR UPDATE', [s.session_id])).rows[0];
+        const before = sess.status === 'closed' ? sess.expected_cash_cents : (await cashSummaryFor(s.tenant_id, s.session_id, c)).expected_cash_cents;
         await c.query('UPDATE sales SET payment_method=$2 WHERE id=$1', [s.id, v.payment_method]); await log('payment_method', s.payment_method, v.payment_method); out.payment_method = v.payment_method;
+        const after = await refreshClosedExpected(c, s.tenant_id, s.session_id);
+        await recordCashCorrection(c, { tenantId: s.tenant_id, sessionId: s.session_id, action: 'sale_payment', saleId: s.id, oldValue: 'venda nº ' + s.sale_number + ': ' + payLabel([{ method: s.payment_method }]),
+          newValue: payLabel([{ method: v.payment_method }]), before, after, reason: v.reason, user: req.user });
       }
       if (v.customer_id && v.customer_id !== s.customer_id) {
         let cust = (await c.query('SELECT id,name,tenant_id FROM customers WHERE id=$1 AND deleted_at IS NULL', [v.customer_id])).rows[0];

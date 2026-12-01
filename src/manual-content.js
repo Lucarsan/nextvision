@@ -182,6 +182,18 @@ export const MANUAL_PAGES = [
     ]
   },
   {
+    key: 's-caixas', group: 'rede', version: 1, audiences: LEAD, title: 'Aba Caixas: corrigir um caixa',
+    summary: 'Corrigir caixas abertos ou fechados, de qualquer dia. Tudo fica registrado para o dono da rede.',
+    blocks: [
+      { steps: ['Abra "Caixas" no menu.', 'Escolha o período (e a unidade, se quiser) e toque no caixa.', 'Veja a conta do dinheiro esperado: abertura + vendas em dinheiro + suprimentos − sangrias − saídas em dinheiro.'] },
+      { h: 'Caixa fechado errado', p: 'Em "Valores do caixa", corrija o valor de abertura ou o valor contado no fechamento e escreva o motivo.' },
+      { h: 'Venda na forma errada', p: 'Em "Vendas do caixa", toque em "Corrigir pagamento". Dá para escolher uma forma só ou dividir (ex.: parte em dinheiro, parte no Pix). As formas precisam somar o total da venda. Venda com cupom fiscal já emitido precisa ser cancelada e refeita no quiosque.' },
+      { h: 'Sangria ou suprimento', p: 'Adicione uma sangria ou um suprimento que não foi lançado, mude o valor de um lançamento ou cancele um lançado em dobro. O lançamento feito por você aparece como "ajuste da supervisão".' },
+      { h: 'Caixa que ficou aberto', p: 'Em "Fechar este caixa", informe o dinheiro contado na gaveta e o motivo. Depois a unidade abre um caixa novo com o valor certo.' },
+      { warn: 'Toda alteração pede o motivo e fica registrada com o seu nome, o valor de antes e o de depois. O dono da rede vê cada uma em Relatórios → "Alterações nos caixas".' }
+    ]
+  },
+  {
     key: 's-autorizar', group: 'rede', version: 3, audiences: LEAD, title: 'Autorizações no quiosque e PIN das vendedoras',
     summary: 'O que só o supervisor libera com o PIN dele e como gerar PIN novo para a vendedora.',
     blocks: [
@@ -253,13 +265,14 @@ export const MANUAL_PAGES = [
     ]
   },
   {
-    key: 'g-metas-rel', group: 'gestao', version: 1, audiences: OWNER, title: 'Meta da rede, relatórios e exportação',
+    key: 'g-metas-rel', group: 'gestao', version: 2, audiences: OWNER, title: 'Meta da rede, relatórios e exportação',
     summary: 'Meta do mês da rede, relatório para o shopping e exportação dos dados.',
     blocks: [
       { h: 'Meta da rede', p: 'Em "Metas", o quadro "Meta da rede" aparece só para a gestão. Digite a meta do mês e salve junto com as metas das unidades.' },
       { h: 'Relatório para o shopping', steps: ['Abra "Relatórios".', 'Escolha o mês.', 'Toque em "Baixar planilha": faturamento por unidade, dia a dia.'], img: 'g-relatorios.png', cap: 'Relatórios' },
       { h: 'Exportar dados', p: 'Escolha o período e baixe Vendas, Itens vendidos, Clientes ou Estoque em planilha (CSV). Só a gestão exporta.' },
-      { h: 'Valor do estoque', p: 'Em Estoque → "Valor do estoque", só para a gestão: o valor total a custo e a preço de venda, por unidade.' }
+      { h: 'Valor do estoque', p: 'Em Estoque → "Valor do estoque", só para a gestão: o valor total a custo e a preço de venda, por unidade.' },
+      { h: 'Alterações nos caixas', p: 'Em Relatórios → "Alterações nos caixas" aparece tudo o que a supervisão corrigiu na aba Caixas: quem, quando, o que mudou (antes → depois), o efeito no dinheiro esperado e o motivo. As novas aparecem também em "Precisa de atenção" até você tocar em "Marcar todas como vistas".' }
     ]
   },
   {

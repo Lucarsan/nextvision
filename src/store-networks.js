@@ -1,3 +1,4 @@
+import { unseenCashCorrections } from './cash-corrections.js';
 import { tierFor } from './commission-tiers.js';
 import { openClaims } from './warranty.js';
 import { servicesAttention } from './jewelry-services.js';
@@ -409,6 +410,8 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
       warranty_open: await openClaims(q, req.user.network_id, scope(req)),
       services: await servicesAttention(q, req.user.network_id, scope(req)),
       econf_pending: econf.rows,
+      // Dono: alterações feitas pela supervisão nos caixas, ainda não vistas (aba Caixas).
+      cash_corrections: req.user.network_access === 'supervisor' ? [] : await unseenCashCorrections(q, req.user.network_id),
       duplicates: dup.rows.map(d => ({ unit: d.unit, total_cents: d.total_cents, payment_method: d.payment_method, at: d.at, seconds: d.seconds })),
       canceled: canceled.rows.map(c => ({ unit: c.unit, sale_number: c.sale_number, seller: c.seller || '', total_cents: c.total_cents, reason: c.reason, canceled_by: c.canceled_by || '', at: c.at })),
       canceled_sellers: canceledSellers.rows.map(c => ({ unit: c.unit, seller: c.seller, seller_display: c.seller_display || null, count: c.count, total_cents: Number(c.total_cents), with_nfce: c.with_nfce })),

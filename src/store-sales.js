@@ -40,6 +40,44 @@ export const PAY_PARTS = `SELECT x.payment_method method,x.total_cents::bigint a
 // O mesmo em JS, para uma venda já lida.
 export const payParts = x => Array.isArray(x.payments) && x.payments.length ? x.payments : [{ method: x.payment_method, amount_cents: x.total_cents }];
 
+// Resumo do caixa (dinheiro esperado = abertura + dinheiro das vendas + troco no cashback + suprimentos − sangrias − saídas em dinheiro).
+// Fora do registro para a aba "Caixas" da rede recalcular com a mesma conta do fechamento.
+export async function cashSummaryFor(tenant, sessionId, client) {
+  // Venda com pagamento dividido entra em cada forma com a sua parte (e conta 1 venda em cada forma).
+  const totals = await client.query(`SELECT p.method payment_method,count(*)::int n,coalesce(sum(p.amount),0)::bigint total
+    FROM sales x CROSS JOIN LATERAL (${PAY_PARTS}) p WHERE x.session_id=$1 AND x.tenant_id=$2 AND x.canceled_at IS NULL GROUP BY p.method`, [sessionId, tenant]);
+  const nSales = (await client.query('SELECT count(*)::int n FROM sales WHERE session_id=$1 AND tenant_id=$2 AND canceled_at IS NULL', [sessionId, tenant])).rows[0].n;
+  const moves = await client.query(`SELECT kind,method,count(*)::int n,coalesce(sum(amount_cents),0)::bigint total FROM cash_movements
+    WHERE session_id=$1 AND tenant_id=$2 AND canceled_at IS NULL GROUP BY kind,method`, [sessionId, tenant]);
+  const s = await client.query('SELECT opening_cents FROM cash_sessions WHERE id=$1', [sessionId]);
+  const cb = (await client.query(`SELECT coalesce(sum(cashback_used_cents),0)::bigint used,coalesce(sum(cashback_earned_cents),0)::bigint earned,coalesce(sum(change_cashback_cents),0)::bigint change
+    FROM sales WHERE session_id=$1 AND tenant_id=$2 AND canceled_at IS NULL`, [sessionId, tenant])).rows[0];
+  // Troco deixado no cashback: o dinheiro entregue a mais ficou na gaveta.
+  const changeCb = Number(cb.change);
+  // Custos: preço de custo das mercadorias e peças vendidas (e brindes) — o que vai precisar ser reposto.
+  const cost = (await client.query(`SELECT coalesce(sum(coalesce(i.unit_cost_cents*i.quantity,0)+coalesce(i.ride_cost_cents,0)),0)::bigint cost,count(*) FILTER (WHERE i.unit_cost_cents IS NULL AND (i.product_id IS NOT NULL OR NOT i.service))::int unknown
+    FROM sale_items i JOIN sales x ON x.id=i.sale_id WHERE x.session_id=$1 AND x.tenant_id=$2 AND x.canceled_at IS NULL`, [sessionId, tenant])).rows[0];
+  const by = Object.fromEntries(totals.rows.map(r => [r.payment_method, { count: r.n, total_cents: Number(r.total) }]));
+  const sum = kind => moves.rows.filter(r => r.kind === kind).reduce((a, r) => a + Number(r.total), 0);
+  const expensesBy = Object.fromEntries(moves.rows.filter(r => r.kind === 'expense').map(r => [r.method, { count: r.n, total_cents: Number(r.total) }]));
+  const opening = s.rows[0]?.opening_cents || 0;
+  const salesTotal = totals.rows.reduce((a, r) => a + Number(r.total), 0);
+  const expenses = sum('expense');
+  return {
+    by_method: by,
+    sales_count: nSales,
+    sales_total_cents: salesTotal,
+    expenses_by_method: expensesBy,
+    expenses_count: moves.rows.filter(r => r.kind === 'expense').reduce((a, r) => a + r.n, 0),
+    expenses_total_cents: expenses,
+    balance_cents: salesTotal - expenses,
+    costs_cents: Number(cost.cost), costs_unknown_items: cost.unknown, net_cents: salesTotal - Number(cost.cost) - expenses,
+    opening_cents: opening, deposits_cents: sum('deposit'), withdrawals_cents: sum('withdrawal'),
+    cashback_used_cents: Number(cb.used), cashback_earned_cents: Number(cb.earned), change_cashback_cents: changeCb,
+    expected_cash_cents: opening + (by.cash?.total_cents || 0) + changeCb + sum('deposit') - sum('withdrawal') - (expensesBy.cash?.total_cents || 0)
+  };
+}
+
 export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid, audit, uuid, orderDetails, createLiveOrder, savePetFromOrder }) {
   const tid = req => req.user.tenant_id;
   const staff = [auth, roles('owner', 'operator')];
@@ -113,41 +151,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     for (const x of items) { if (!left) break; const cut = Math.min(left, x.total_cents); x.total_cents -= cut; left -= cut; }
   }
 
-  async function cashSummary(tenant, sessionId, client = { query: q }) {
-    // Venda com pagamento dividido entra em cada forma com a sua parte (e conta 1 venda em cada forma).
-    const totals = await client.query(`SELECT p.method payment_method,count(*)::int n,coalesce(sum(p.amount),0)::bigint total
-      FROM sales x CROSS JOIN LATERAL (${PAY_PARTS}) p WHERE x.session_id=$1 AND x.tenant_id=$2 AND x.canceled_at IS NULL GROUP BY p.method`, [sessionId, tenant]);
-    const nSales = (await client.query('SELECT count(*)::int n FROM sales WHERE session_id=$1 AND tenant_id=$2 AND canceled_at IS NULL', [sessionId, tenant])).rows[0].n;
-    const moves = await client.query(`SELECT kind,method,count(*)::int n,coalesce(sum(amount_cents),0)::bigint total FROM cash_movements
-      WHERE session_id=$1 AND tenant_id=$2 AND canceled_at IS NULL GROUP BY kind,method`, [sessionId, tenant]);
-    const s = await client.query('SELECT opening_cents FROM cash_sessions WHERE id=$1', [sessionId]);
-    const cb = (await client.query(`SELECT coalesce(sum(cashback_used_cents),0)::bigint used,coalesce(sum(cashback_earned_cents),0)::bigint earned,coalesce(sum(change_cashback_cents),0)::bigint change
-      FROM sales WHERE session_id=$1 AND tenant_id=$2 AND canceled_at IS NULL`, [sessionId, tenant])).rows[0];
-    // Troco deixado no cashback: o dinheiro entregue a mais ficou na gaveta.
-    const changeCb = Number(cb.change);
-    // Custos: preço de custo das mercadorias e peças vendidas (e brindes) — o que vai precisar ser reposto.
-    const cost = (await client.query(`SELECT coalesce(sum(coalesce(i.unit_cost_cents*i.quantity,0)+coalesce(i.ride_cost_cents,0)),0)::bigint cost,count(*) FILTER (WHERE i.unit_cost_cents IS NULL AND (i.product_id IS NOT NULL OR NOT i.service))::int unknown
-      FROM sale_items i JOIN sales x ON x.id=i.sale_id WHERE x.session_id=$1 AND x.tenant_id=$2 AND x.canceled_at IS NULL`, [sessionId, tenant])).rows[0];
-    const by = Object.fromEntries(totals.rows.map(r => [r.payment_method, { count: r.n, total_cents: Number(r.total) }]));
-    const sum = kind => moves.rows.filter(r => r.kind === kind).reduce((a, r) => a + Number(r.total), 0);
-    const expensesBy = Object.fromEntries(moves.rows.filter(r => r.kind === 'expense').map(r => [r.method, { count: r.n, total_cents: Number(r.total) }]));
-    const opening = s.rows[0]?.opening_cents || 0;
-    const salesTotal = totals.rows.reduce((a, r) => a + Number(r.total), 0);
-    const expenses = sum('expense');
-    return {
-      by_method: by,
-      sales_count: nSales,
-      sales_total_cents: salesTotal,
-      expenses_by_method: expensesBy,
-      expenses_count: moves.rows.filter(r => r.kind === 'expense').reduce((a, r) => a + r.n, 0),
-      expenses_total_cents: expenses,
-      balance_cents: salesTotal - expenses,
-      costs_cents: Number(cost.cost), costs_unknown_items: cost.unknown, net_cents: salesTotal - Number(cost.cost) - expenses,
-      opening_cents: opening, deposits_cents: sum('deposit'), withdrawals_cents: sum('withdrawal'),
-      cashback_used_cents: Number(cb.used), cashback_earned_cents: Number(cb.earned), change_cashback_cents: changeCb,
-      expected_cash_cents: opening + (by.cash?.total_cents || 0) + changeCb + sum('deposit') - sum('withdrawal') - (expensesBy.cash?.total_cents || 0)
-    };
-  }
+  const cashSummary = (tenant, sessionId, client = { query: q }) => cashSummaryFor(tenant, sessionId, client);
 
   async function sessionDetail(tenant, sessionId) {
     const sales = await q(`SELECT x.id,x.sale_number,x.total_cents,x.cashback_used_cents,x.cashback_earned_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,

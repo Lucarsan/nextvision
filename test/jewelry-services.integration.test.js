@@ -26,10 +26,11 @@ test('serviços: OS da joalheria do quiosque ao painel da rede', { skip }, async
     await api('/store/cash/open', { method: 'POST', body: { opening_cents: 0 } }, 201);
     const nx = await api('/store/services/next-number');
     assert.equal(nx.number, '1');
+    const BUY = { billing: 'paga', product_code: '1234', purchased_on: '2025-01-02', purchase_price_cents: 9900 };
     // PIN errado não abre.
-    assert.equal((await request('/store/services', { method: 'POST', body: { kind: 'banho', new_customer: { name: 'Joyce Alexandre', phone: '85985029260' }, description: 'Aliança aço', seller_id: biaId, seller_pin: '0000' } })).status, 401);
+    assert.equal((await request('/store/services', { method: 'POST', body: { kind: 'banho', new_customer: { name: 'Joyce Alexandre', phone: '85985029260' }, description: 'Aliança aço', price_cents: 5000, ...BUY, seller_id: biaId, seller_pin: '0000' } })).status, 401);
     const os = await api('/store/services', { method: 'POST', body: { number: '4580', kind: 'banho', new_customer: { name: 'Joyce Alexandre', phone: '(85) 98502-9260' },
-      items: ['Aliança aço banhada', 'Brinco'], purchased_on: '2025-03-10', price_cents: 11800, deposit_cents: 5000, deposit_method: 'cash', due_on: nx.due_on, seller_id: biaId, seller_pin: '4321' } }, 201);
+      items: ['Aliança aço banhada', 'Brinco'], billing: 'paga', product_code: '0796', purchase_price_cents: 18990, purchased_on: '2025-03-10', price_cents: 11800, deposit_cents: 5000, deposit_method: 'cash', due_on: nx.due_on, seller_id: biaId, seller_pin: '4321' } }, 201);
     assert.equal(os.number, '4580'); assert.equal(os.status, 'aguardando'); assert.equal(os.seller_name, 'Bia Souza'); assert.equal(os.remaining_cents, 6800);
     assert.equal(os.drawer, true); assert.ok(os.customer_id);
     assert.match(os.whatsapp.open, /^Olá, Joyce! Recebemos sua peça na Audace Joias Maracanaú\./);
@@ -40,8 +41,8 @@ test('serviços: OS da joalheria do quiosque ao painel da rede', { skip }, async
     const mv = (await db.query('SELECT kind, amount_cents, note FROM cash_movements WHERE service_id=$1', [os.id])).rows;
     assert.deepEqual(mv.map(m => [m.kind, m.amount_cents]), [['deposit', 5000]]); assert.match(mv[0].note, /Sinal OS nº 4580 · Joyce Alexandre/);
     // Mesmo número de novo: recusa. Sem número: o sistema numera.
-    assert.equal((await request('/store/services', { method: 'POST', body: { number: '4580', kind: 'conserto', customer_id: os.customer_id, description: 'x' } })).status, 409);
-    const os2 = await api('/store/services', { method: 'POST', body: { kind: 'conserto', customer_id: os.customer_id, description: 'Corrente prata para solda', price_cents: 6900 } }, 201);
+    assert.equal((await request('/store/services', { method: 'POST', body: { number: '4580', kind: 'conserto', customer_id: os.customer_id, description: 'x', price_cents: 100, ...BUY } })).status, 409);
+    const os2 = await api('/store/services', { method: 'POST', body: { kind: 'conserto', customer_id: os.customer_id, description: 'Corrente prata para solda', price_cents: 6900, ...BUY } }, 201);
     assert.equal(os2.number, '4581');
 
     // Página pública: sem o telefone completo.
@@ -95,7 +96,9 @@ test('serviços: OS da joalheria do quiosque ao painel da rede', { skip }, async
     assert.equal(x.status, 200); assert.match(x.headers.get('content-type'), /spreadsheetml/);
     const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(await x.arrayBuffer()));
     assert.deepEqual(wb.worksheets.map(w => w.name), ['OS em aberto', 'OS resolvidas']);
-    assert.equal(wb.getWorksheet('OS em aberto').getRow(2).getCell(4).value, '4581');
+    const ws = wb.getWorksheet('OS em aberto'), hd = ws.getRow(1).values.slice(1), cell = h => ws.getRow(2).getCell(hd.indexOf(h) + 1).value;
+    assert.equal(cell('Nº'), '4581'); assert.equal(cell('Tipo'), 'Paga'); assert.equal(cell('Código do produto'), '1234'); assert.equal(cell('Valor pago na compra'), 99);
+    assert.equal(new Date(cell('Data da compra')).toISOString().slice(0, 10), '2025-01-02');
 
     // Importação da planilha antiga (mesmo layout: título, cabeçalho, abas OS e OS RESOLVIDAS!).
     const src = new ExcelJS.Workbook();
@@ -126,5 +129,54 @@ test('serviços: OS da joalheria do quiosque ao painel da rede', { skip }, async
 
     // Garantia não abre mais conserto.
     assert.equal((await db.query('SELECT 1')).rowCount, 1);
+  } finally { await f.cleanup(); }
+});
+
+// Dados da compra em todos os tipos de OS (data, código do produto, valor pago) e OS de análise x OS paga.
+test('serviços: dados da compra obrigatórios e OS de análise x OS paga', { skip }, async () => {
+  const f = await createStoreFixture();
+  try {
+    const { api, request, tenant, masterToken, db } = f;
+    const net = await api('/master/networks', { method: 'POST', token: masterToken, body: { name: 'Audace Joias', slug: 'aud-os2', hostname: 'aud-os2.example.test' } }, 201);
+    await api(`/master/tenants/${tenant}/network`, { method: 'PATCH', token: masterToken, body: { network_id: net.id, unit_label: 'Benfica' } });
+    await api('/master/tenants/' + tenant, { method: 'PATCH', token: masterToken, body: { sales_enabled: true } });
+    await db.query("INSERT INTO products(tenant_id,name,barcode,price_cents,kind) VALUES($1,'Anel prata solitário','778899',15900,'product')", [tenant]);
+    const base = { new_customer: { name: 'Carla Lima', phone: '85988887777' }, description: 'Anel com pedra solta' };
+    const err = async (body, re) => { const r = await request('/store/services', { method: 'POST', body }); assert.equal(r.status, 400, JSON.stringify(r.data)); assert.match(r.data.error, re); };
+    // Todos os tipos de serviço pedem tipo da OS, código do produto, data da compra e valor pago.
+    for (const kind of ['conserto', 'banho', 'limpeza', 'ajuste', 'outro']) {
+      await err({ ...base, kind, product_code: '778899', purchased_on: '2025-05-01', purchase_price_cents: 15900 }, /.+/); // sem billing
+      await err({ ...base, kind, billing: 'analise', purchased_on: '2025-05-01', purchase_price_cents: 15900 }, /código do produto/);
+      await err({ ...base, kind, billing: 'analise', product_code: '778899', purchase_price_cents: 15900 }, /data da compra/);
+      await err({ ...base, kind, billing: 'analise', product_code: '778899', purchased_on: '2025-05-01' }, /pagou na peça/);
+    }
+    // OS paga precisa do valor do serviço; OS de análise não recebe sinal.
+    await err({ ...base, kind: 'conserto', billing: 'paga', product_code: '778899', purchased_on: '2025-05-01', purchase_price_cents: 15900 }, /valor do serviço/);
+    await err({ ...base, kind: 'conserto', billing: 'analise', product_code: '778899', purchased_on: '2025-05-01', purchase_price_cents: 15900, price_cents: 3000, deposit_cents: 1000, deposit_method: 'pix' }, /não recebe sinal/);
+
+    const an = await api('/store/services', { method: 'POST', body: { ...base, kind: 'conserto', billing: 'analise', product_code: '778899', product_name: 'Anel prata solitário', purchased_on: '2025-05-01', purchase_price_cents: 15900 } }, 201);
+    assert.equal(an.billing, 'analise'); assert.equal(an.product_code, '778899'); assert.equal(an.product_name, 'Anel prata solitário'); assert.equal(an.purchase_price_cents, 15900); assert.equal(an.purchased_on, '2025-05-01');
+    assert.match(an.whatsapp.open, /Conserto · OS de análise/); assert.match(an.whatsapp.open, /Código do produto: 778899 \(Anel prata solitário\)/);
+    assert.match(an.whatsapp.open, /Valor pago na compra: R\$\s?159,00/); assert.match(an.whatsapp.open, /vai para análise/);
+    assert.equal(an.events[0].note, 'análise');
+    const pub = await api('/public/services/' + an.public_code, { token: null });
+    assert.deepEqual([pub.billing, pub.billing_label, pub.product_code, pub.purchase_price_cents], ['analise', 'OS de análise', '778899', 15900]);
+
+    const pg = await api('/store/services', { method: 'POST', body: { customer_id: an.customer_id, kind: 'limpeza', billing: 'paga', product_code: 'X-1', purchased_on: '2024-12-20', purchase_price_cents: 4500, price_cents: 2000, description: 'Limpeza do colar' } }, 201);
+    assert.equal(pg.billing, 'paga'); assert.match(pg.whatsapp.open, /Limpeza · OS paga/); assert.match(pg.whatsapp.open, /Valor: R\$\s?20,00/);
+
+    // Busca pelo código do produto.
+    assert.deepEqual((await api('/store/services?q=778899')).items.map(s => s.id), [an.id]);
+    // Depois da análise: vira OS paga com valor (fica no andamento).
+    const edit = { number: an.number, kind: 'conserto', description: an.description, items: [], due_on: '', note: '', product_code: '778899', purchased_on: '2025-05-01', purchase_price_cents: 15900 };
+    assert.equal((await request('/store/services/' + an.id, { method: 'PATCH', body: { ...edit, billing: 'paga', price_cents: 0 } })).status, 400);
+    assert.equal((await request('/store/services/' + an.id, { method: 'PATCH', body: { ...edit, billing: 'paga', price_cents: 5000, product_code: '' } })).status, 400);
+    const ed = await api('/store/services/' + an.id, { method: 'PATCH', body: { ...edit, billing: 'paga', price_cents: 5000 } });
+    assert.equal(ed.billing, 'paga'); assert.equal(ed.price_cents, 5000); assert.equal(ed.product_name, 'Anel prata solitário');
+    assert.match(ed.events.find(e => e.action === 'editada').note, /os de análise→os paga/);
+    // OS antiga (sem os dados da compra) ainda pode ser editada.
+    await db.query("UPDATE jewelry_services SET product_code=NULL, purchased_on=NULL, purchase_price_cents=NULL WHERE id=$1", [pg.id]);
+    const old = await api('/store/services/' + pg.id, { method: 'PATCH', body: { number: pg.number, kind: 'limpeza', billing: 'paga', price_cents: 2500, description: 'Limpeza do colar', items: [], due_on: '', note: '' } });
+    assert.equal(old.price_cents, 2500); assert.equal(old.product_code, null);
   } finally { await f.cleanup(); }
 });

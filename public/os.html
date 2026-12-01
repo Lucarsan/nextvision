@@ -50,10 +50,13 @@
     + '<p class="sub">' + safe(d.brand) + ' · ' + safe(d.unit) + (d.phone ? ' · ' + safe(d.phone) : '') + '</p>'
     + '<div class="rc"><span>Ordem de serviço</span><b>Nº ' + safe(d.number) + '</b></div>'
     + '<div class="st ' + st[0] + '">' + safe(st[1]) + '</div>'
-    + '<dl><dt>Serviço</dt><dd>' + safe(d.kind) + '</dd>' + (d.purchased_on ? '<dt>Comprada em</dt><dd>' + br(d.purchased_on) + '</dd>' : '') + '<dt>Deixada em</dt><dd>' + br(d.received_on) + '</dd>' + (d.due_on ? '<dt>Entrega</dt><dd>' + br(d.due_on) + '</dd>' : '') + '</dl>'
+    + '<dl><dt>Serviço</dt><dd>' + safe(d.kind) + '</dd><dt>Tipo</dt><dd>' + safe(d.billing_label || 'OS paga') + '</dd>'
+    + (d.product_code ? '<dt>Produto</dt><dd>' + safe(d.product_code) + (d.product_name ? ' · ' + safe(d.product_name) : '') + '</dd>' : '')
+    + (d.purchased_on ? '<dt>Comprada em</dt><dd>' + br(d.purchased_on) + '</dd>' : '') + (d.purchase_price_cents != null ? '<dt>Valor pago na compra</dt><dd>' + brl(d.purchase_price_cents) + '</dd>' : '') + '<dt>Deixada em</dt><dd>' + br(d.received_on) + '</dd>' + (d.due_on ? '<dt>Entrega</dt><dd>' + br(d.due_on) + '</dd>' : '') + '</dl>'
     + (d.description ? '<p style="margin:12px 0 0">' + safe(d.description) + '</p>' : '')
     + ((d.items || []).length ? '<ol>' + d.items.map(i => '<li>' + safe(i) + '</li>').join('') + '</ol>' : '')
-    + (d.price_cents ? '<div class="line"><span>Valor do serviço</span><span>' + brl(d.price_cents) + '</span></div>'
+    + (d.billing === 'analise' && !d.price_cents ? '<div class="st wait" style="margin-top:12px">Sua peça vai para análise. Se houver valor a pagar, avisamos depois da análise.</div>' : '')
+    + (d.price_cents ? '<div class="line"><span>' + (d.billing === 'analise' ? 'Valor estimado (após análise)' : 'Valor do serviço') + '</span><span>' + brl(d.price_cents) + '</span></div>'
       + (d.deposit_cents ? '<div class="line"><span>Sinal pago</span><span>− ' + brl(d.deposit_cents) + '</span></div>' : '')
       + (d.paid_cents ? '<div class="line"><span>Pago na retirada</span><span>− ' + brl(d.paid_cents) + '</span></div>' : '')
       + '<div class="total"><span>' + (d.remaining_cents ? 'Falta pagar' : 'Pago') + '</span><span>' + brl(d.remaining_cents || d.price_cents) + '</span></div>' : '')

@@ -89,6 +89,21 @@ test('quiosque e rede: mensagens por consultora, nome clicável e aba Serviços'
     await page.waitForSelector('#snCustRes [data-c]'); await page.click('#snCustRes [data-c]');
     await page.fill('#snNum', '4580'); await page.fill('#snBuy', '2025-03-10');
     await page.fill('#snItems', '1. Aliança aço banhada\n2. Brinco semijoia');
+    // Sem o tipo da OS (análise ou paga) e sem os dados da compra: avisa antes de pedir o PIN.
+    await page.click(`#snWho [data-w="${ids['Bia Souza']}"]`);
+    assert.match(await page.textContent('#snMsg'), /tipo da OS/);
+    // Análise: sem sinal (os campos somem). Paga: valor obrigatório.
+    await page.click('#snBill [data-b="analise"]');
+    assert.equal(await page.isVisible('#snDep'), false); assert.match(await page.textContent('#snPriceL'), /se já souber/);
+    await page.click('#snBill [data-b="paga"]'); assert.equal(await page.isVisible('#snDep'), true);
+    await page.click(`#snWho [data-w="${ids['Bia Souza']}"]`);
+    assert.match(await page.textContent('#snMsg'), /código do produto/);
+    await page.fill('#snProd', '0796'); await page.press('#snProd', 'Enter');
+    await page.click(`#snWho [data-w="${ids['Bia Souza']}"]`);
+    assert.match(await page.textContent('#snMsg'), /pagou na peça/);
+    await page.fill('#snBuyPrice', '189,90');
+    await page.click(`#snWho [data-w="${ids['Bia Souza']}"]`);
+    assert.match(await page.textContent('#snMsg'), /OS paga: informe o valor/);
     await page.fill('#snPrice', '118,00'); await page.fill('#snDep', '50,00');
     // Sem a forma do sinal: avisa antes de pedir o PIN.
     await page.click(`#snWho [data-w="${ids['Bia Souza']}"]`);
@@ -103,7 +118,8 @@ test('quiosque e rede: mensagens por consultora, nome clicável e aba Serviços'
     assert.equal(opened.length, 2);
     assert.match(opened[1], /wa\.me\/5585985029260\?text=Olá, Joyce! Recebemos sua peça na Audace Joias Maracanaú/); assert.match(opened[1], /\/os\/[A-Za-z0-9]{10}/);
     await page.click('#snSee'); await page.waitForSelector('#svDlg[open] [data-a="pronta"]');
-    assert.match(await page.textContent('#svBody'), /comprada em 10\/03\/2025/);
+    assert.match(await page.textContent('#svBody'), /Data da compra10\/03\/2025/); assert.match(await page.textContent('#svBody'), /Código do produto0796/);
+    assert.match(await page.textContent('#svBody'), /Valor que pagou na compraR\$\s?189,90/); assert.match(await page.textContent('#svBody h2'), /PAGA/);
     await page.screenshot(shot('service-detail'));
     // Voltou para a loja (PIN da Ana) → pronta, pede para avisar a cliente.
     await page.click('#svDlg [data-a="pronta"]');

@@ -182,7 +182,8 @@
   .att{display:block;font-size:12px;margin-top:3px;font-weight:500}.att.red{color:var(--red)}.att.yellow{color:#8a6a00}
   tr.svrow{cursor:pointer}tr.svrow:hover td{background:#faf8f3}tr.svrow td{vertical-align:top}.svdesc{max-width:300px;color:var(--text)}
   #svDlg,#snDlg{width:min(700px,95vw);max-height:92vh;overflow:auto}
-  .kinds{display:flex;gap:6px;flex-wrap:wrap}.kinds button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:9px 13px;font-weight:600;cursor:pointer}.kinds button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .kinds{display:flex;gap:6px;flex-wrap:wrap}.kinds button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:9px 13px;font-weight:600;cursor:pointer}.kinds button.on{background:var(--ink);color:#fff;border-color:var(--ink)}.kinds.bill button{flex:1;text-align:left;padding:10px 13px}.kinds.bill button small{display:block;font-weight:400;font-size:11px;opacity:.8;margin-top:2px}.kinds.bill.need button{border-color:var(--red)}
+  .bill-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.02em;vertical-align:1px}.bill-tag.analise{background:#fff6df;color:#7a5a00}.bill-tag.paga{background:var(--green-bg);color:var(--green)}
   .svgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.svgrid label{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:3px}.svgrid .full{grid-column:1/-1}.svgrid textarea{resize:vertical;font:14px Inter,sans-serif}
   .svact{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.svact button{border:1px solid #dcd8cd;background:#fff;color:var(--ink);border-radius:8px;padding:9px 13px;font-weight:600;cursor:pointer;font-size:13px}.svact button.pri{background:var(--ink);color:#fff;border-color:var(--ink)}.svact button.wa{background:#15803D;color:#fff;border-color:#15803D}.svact button.dang{color:var(--red);border-color:#e6c9c2}
   .svdl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.svdl div{background:#faf9f6;border-radius:10px;padding:8px 10px}.svdl small{display:block;color:var(--muted);font-size:11px}.svdl b{color:var(--ink);font-size:14px}
@@ -458,6 +459,7 @@
   <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h2 style="margin:0;font-size:19px;color:var(--ink)" id="snTitle">Nova ordem de serviço</h2><button type="button" class="linkbtn" id="snX">Fechar</button></div>
   <div id="snForm">
     <p class="label" style="margin-top:14px">Serviço</p><div class="kinds" id="snKind"></div>
+    <p class="label" style="margin-top:14px">Tipo da OS</p><div class="kinds bill" id="snBill"></div>
     <div id="snCustBox"><p class="label" style="margin-top:14px">Cliente</p>
       <div id="snCustPick"><input class="field" id="snCustQ" placeholder="Telefone ou nome da cliente" autocomplete="off"><div class="results" id="snCustRes" hidden></div>
         <div style="margin-top:6px"><button type="button" class="linkbtn" id="snNewCustBtn">Cadastrar cliente nova</button></div><div id="snNewCust" hidden style="margin-top:8px"><div class="ncgrid" data-cf="sn"></div></div></div>
@@ -465,16 +467,18 @@
     <div class="svgrid" style="margin-top:14px">
       <label>Nº da OS (do bloco)<input class="field" id="snNum" maxlength="20" placeholder="Vazio: o sistema numera" autocomplete="off"></label>
       <label id="snRecL">Data em que deixou<input class="field" type="date" id="snRec"></label>
-      <label>Data da compra da peça<input class="field" type="date" id="snBuy"></label>
+      <label>Código do produto *<input class="field" id="snProd" maxlength="64" placeholder="Bipe a etiqueta ou digite" autocomplete="off"><span id="snProdName" style="color:var(--ink);font-size:12px"></span></label>
+      <label>Data da compra da peça *<input class="field" type="date" id="snBuy"></label>
+      <label>Valor que pagou na compra (R$) *<input class="field" id="snBuyPrice" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
       <label class="full">Descrição<input class="field" id="snDesc" maxlength="500" placeholder="Ex.: aliança aço banhada saindo o banho" autocomplete="off"></label>
       <label class="full">Peças (uma por linha, até 5)<textarea class="field" id="snItems" rows="3" placeholder="1. Corrente prata elo duplo p/ solda&#10;2. Pingente"></textarea></label>
-      <label>Valor do serviço (R$)<input class="field" id="snPrice" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+      <label id="snPriceL"><span id="snPriceT">Valor do serviço (R$)</span><input class="field" id="snPrice" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
       <label>Entrega prevista<input class="field" type="date" id="snDue"></label>
       <label id="snDepL">Sinal pago agora (R$)<input class="field" id="snDep" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
       <label id="snDepML">Forma do sinal<select class="field" id="snDepM"><option value="">—</option><option value="cash">Dinheiro</option><option value="pix">Pix</option><option value="debit">Débito</option><option value="credit">Crédito</option></select></label>
       <label class="full">Observação interna (não vai para a cliente)<input class="field" id="snNote" maxlength="500" autocomplete="off"></label>
     </div>
-    <p class="sub" style="margin:10px 0 0">Sinal em dinheiro entra na gaveta do caixa. Mercadorias não retiradas em 90 dias da data de entrega serão colocadas à venda.</p>
+    <p class="sub" style="margin:10px 0 0">* Obrigatório em todos os tipos de OS. Sinal em dinheiro entra na gaveta do caixa. Mercadorias não retiradas em 90 dias da data de entrega serão colocadas à venda.</p>
     <div class="svwho"><p class="label" style="margin:0" id="snWhoL">Quem está abrindo? (vai pedir o PIN)</p><div class="people" id="snWho"></div></div>
     <button type="button" class="go" id="snSave" hidden>Salvar</button>
     <p class="msg err" id="snMsg"></p>
@@ -1714,7 +1718,7 @@
         + '<br><span class="sub">' + safe(pay(x)) + (x.seller_name ? ' · ' + safe(x.seller_name) : '') + (x.discount_cents ? ' · desconto ' + brl(x.discount_cents) : '') + (x.wholesale_cnpj ? ' · lojista ' + safe(x.wholesale_name || x.wholesale_cnpj) : '') + (x.cashback_used_cents ? ' · cashback usado ' + brl(x.cashback_used_cents) : '') + (x.cashback_earned_cents ? ' · ganhou ' + brl(x.cashback_earned_cents) : '') + (x.receipt_code ? ' · comprovante ' + safe(x.receipt_code) : '') + (x.canceled_at ? ' · <b>cancelada</b>' + (x.cancel_reason ? ': ' + safe(x.cancel_reason) : '') : '') + '</span>'
         + (x.items.length ? '<ul>' + x.items.map(i => '<li>' + (i.quantity > 1 ? i.quantity + 'x ' : '') + safe(i.name) + (i.variant ? ' ' + safe(i.variant) : '') + (i.code ? ' <span class="sub">(' + safe(i.code) + ')</span>' : '') + (i.gift ? ' · brinde' : '') + '<span class="r">' + brl(i.total_cents) + '</span></li>').join('') + '</ul>' : '') + '</div>').join('')
         || '<p class="sub">Nenhuma compra registrada ainda.</p>')
-      + ((h.services || []).length ? '<p class="label" style="margin-top:14px">Ordens de serviço</p>' + h.services.map(x => '<div class="svhist' + (x.unit === unit?.label ? ' go2" data-sv="' + safe(x.id) + '"' : '"') + '><b>OS nº ' + safe(x.number) + '</b> · ' + safe(SKIND[x.kind] || x.kind) + ' · ' + safe(x.unit) + ' · deixou em ' + ymdBr(x.received_on)
+      + ((h.services || []).length ? '<p class="label" style="margin-top:14px">Ordens de serviço</p>' + h.services.map(x => '<div class="svhist' + (x.unit === unit?.label ? ' go2" data-sv="' + safe(x.id) + '"' : '"') + '><b>OS nº ' + safe(x.number) + '</b> · ' + safe(SKIND[x.kind] || x.kind) + billTag(x.billing) + ' · ' + safe(x.unit) + ' · deixou em ' + ymdBr(x.received_on)
         + ' <span class="svst ' + x.status + '">' + SST[x.status] + '</span>' + (x.price_cents ? '<span class="r" style="float:right"><b>' + brl(x.price_cents) + '</b></span>' : '')
         + '<br><span class="sub">' + safe([x.description, ...(x.items || [])].filter(Boolean).join(' · ')) + (x.remaining_cents && ['aguardando', 'pronta'].includes(x.status) ? ' · falta ' + brl(x.remaining_cents) : '') + '</span>' + attHtml(x) + '</div>').join('') : '');
     $('chX').onclick = () => $('chDlg').close();
@@ -1727,6 +1731,9 @@
   const SKIND = { conserto: 'Conserto', banho: 'Banho de ouro', limpeza: 'Limpeza', ajuste: 'Ajuste', outro: 'Outro' };
   const SST = { aguardando: 'Aguardando', pronta: 'Pronta na loja', entregue: 'Entregue', cancelada: 'Cancelada' };
   const SPAY = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', other: 'Outro' };
+  // Tipo da OS: análise (garantia: o valor, se houver, sai depois) ou paga (serviço cobrado da cliente).
+  const SBILL = { analise: ['OS de análise', 'Vai para análise (garantia). Sem sinal; o valor, se houver, sai depois.'], paga: ['OS paga', 'A cliente paga o serviço. Valor obrigatório.'] };
+  const billTag = b => '<span class="bill-tag ' + (b === 'analise' ? 'analise' : 'paga') + '">' + (b === 'analise' ? 'ANÁLISE' : 'PAGA') + '</span>';
   const SEV = { aberta: 'OS aberta', enviada: 'Enviada para o conserto', pronta: 'Voltou para a loja (pronta)', avisada: 'Cliente avisada no WhatsApp', entregue: 'Entregue à cliente', cancelada: 'Cancelada', reaberta: 'Reaberta (voltou para o conserto)', editada: 'Dados alterados', importada: 'Importada da planilha' };
   const ymdBr = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
   const fzTime = d => d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -1742,7 +1749,7 @@
     $('svTabs').innerHTML = tabs.map(([k, l, n]) => '<button type="button" class="chip' + (k === 'atencao' && n ? ' warn' : '') + (svTab === k ? ' ok' : '') + '" data-t="' + k + '">' + l + ' (' + n + ')</button>').join('');
     $('svTabs').querySelectorAll('[data-t]').forEach(b => b.onclick = () => { svTab = b.dataset.t; reloadServices(); });
     $('svRows').innerHTML = items.map(s => '<tr class="svrow" data-id="' + safe(s.id) + '"><td><b>' + safe(s.number) + '</b></td><td>' + ymdBr(s.received_on) + '</td><td>' + cn(s.customer_id, s.customer_name) + '<br><span class="sub">' + safe(fone(s.customer_phone) || 'sem WhatsApp') + '</span></td>'
-      + '<td>' + safe(SKIND[s.kind]) + '</td><td class="svdesc">' + safe([s.description, ...(s.items || [])].filter(Boolean).join(' · ').slice(0, 120)) + '</td><td>' + (ymdBr(s.due_on) || '<span class="sub">—</span>') + '</td>'
+      + '<td>' + safe(SKIND[s.kind]) + billTag(s.billing) + '</td><td class="svdesc">' + (s.product_code ? '<span class="sub">Cód. ' + safe(s.product_code) + '</span> ' : '') + safe([s.description, ...(s.items || [])].filter(Boolean).join(' · ').slice(0, 120)) + '</td><td>' + (ymdBr(s.due_on) || '<span class="sub">—</span>') + '</td>'
       + '<td><span class="svst ' + s.status + '">' + SST[s.status] + '</span>' + (s.status === 'aguardando' ? '<span class="att" style="color:var(--muted)">' + (s.sent_at ? 'no conserto' : 'ainda na loja') + '</span>' : '') + attHtml(s) + '</td><td class="n">' + (s.remaining_cents ? brl(s.remaining_cents) : '<span class="sub">—</span>') + '</td></tr>').join('')
       || '<tr><td colspan="8" class="sub">' + ($('svQ').value.trim() ? 'Nenhuma OS encontrada.' : 'Nenhuma OS aqui.') + '</td></tr>';
     $('svRows').querySelectorAll('.svrow').forEach(r => r.onclick = e => { if (!e.target.closest('[data-cust]')) openService(r.dataset.id); });
@@ -1777,12 +1784,14 @@
       d.status === 'pronta' ? btn('reaberta', 'Voltou para o conserto') : '',
       d.status === 'cancelada' ? btn('reaberta', 'Reabrir a OS') : '',
       open ? btn('cancelada', 'Cancelar a OS', 'dang') : ''].join('');
-    $('svBody').innerHTML = '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h2 style="margin:0;font-size:20px;color:var(--ink)">OS nº ' + safe(d.number) + ' · ' + safe(SKIND[d.kind]) + '</h2>'
+    $('svBody').innerHTML = '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h2 style="margin:0;font-size:20px;color:var(--ink)">OS nº ' + safe(d.number) + ' · ' + safe(SKIND[d.kind]) + billTag(d.billing) + '</h2>'
       + '<p class="sub">' + cn(d.customer_id, d.customer_name) + ' · ' + safe(fone(d.customer_phone) || 'sem WhatsApp') + ' · ' + safe(d.unit) + '</p></div>'
       + '<div style="display:flex;gap:10px;align-items:center"><span class="svst ' + d.status + '">' + SST[d.status] + '</span><button type="button" class="linkbtn" id="svX">Fechar</button></div></div>'
       + (d.attention || []).map(a => '<div class="attbox ' + a.level + '">' + safe(a.text) + '</div>').join('')
-      + '<div class="svdl"><div><small>Deixou em' + (d.purchased_on ? ' · comprada em ' + ymdBr(d.purchased_on) : '') + '</small><b>' + ymdBr(d.received_on) + '</b></div><div><small>Entrega prevista</small><b>' + (ymdBr(d.due_on) || '—') + '</b></div><div><small>Aberta por</small><b>' + safe(d.seller_name || d.created_by_name || (d.imported ? 'planilha antiga' : '—')) + '</b></div>'
-      + '<div><small>Valor do serviço</small><b>' + (d.price_cents ? brl(d.price_cents) : '—') + '</b></div><div><small>Sinal' + (d.deposit_method ? ' (' + SPAY[d.deposit_method] + ')' : '') + '</small><b>' + brl(d.deposit_cents) + '</b></div>'
+      + '<div class="svdl"><div><small>Código do produto</small><b>' + (d.product_code ? safe(d.product_code) + (d.product_name ? ' <span class="sub" style="font-weight:400">' + safe(d.product_name) + '</span>' : '') : '—') + '</b></div>'
+      + '<div><small>Data da compra</small><b>' + (ymdBr(d.purchased_on) || '—') + '</b></div><div><small>Valor que pagou na compra</small><b>' + (d.purchase_price_cents != null ? brl(d.purchase_price_cents) : '—') + '</b></div>'
+      + '<div><small>Deixou em</small><b>' + ymdBr(d.received_on) + '</b></div><div><small>Entrega prevista</small><b>' + (ymdBr(d.due_on) || '—') + '</b></div><div><small>Aberta por</small><b>' + safe(d.seller_name || d.created_by_name || (d.imported ? 'planilha antiga' : '—')) + '</b></div>'
+      + '<div><small>' + (d.billing === 'analise' ? 'Valor do serviço (análise)' : 'Valor do serviço') + '</small><b>' + (d.price_cents ? brl(d.price_cents) : d.billing === 'analise' ? 'depois da análise' : '—') + '</b></div><div><small>Sinal' + (d.deposit_method ? ' (' + SPAY[d.deposit_method] + ')' : '') + '</small><b>' + brl(d.deposit_cents) + '</b></div>'
       + '<div><small>' + (d.paid_cents ? 'Pago na retirada' + (d.paid_method ? ' (' + SPAY[d.paid_method] + ')' : '') + ' · falta' : 'Falta pagar') + '</small><b>' + (d.paid_cents ? brl(d.paid_cents) + ' · ' : '') + brl(d.remaining_cents) + '</b></div></div>'
       + (d.description ? '<p style="margin:0 0 4px;color:var(--ink)">' + safe(d.description) + '</p>' : '') + (items ? '<ol style="margin:4px 0 0;padding-left:20px">' + items + '</ol>' : '')
       + (d.note ? '<p class="sub">Observação: ' + safe(d.note) + '</p>' : '') + (d.cancel_reason ? '<p class="sub">Motivo do cancelamento: ' + safe(d.cancel_reason) + '</p>' : '')
@@ -1819,7 +1828,26 @@
     });
   }
   // Nova OS (ou edição dos dados de uma OS aberta).
-  let snKind = 'conserto', snCust = null, snEdit = null, snCt = null;
+  let snKind = 'conserto', snBill = '', snCust = null, snEdit = null, snCt = null, snProdT = null;
+  function snDrawBill() {
+    $('snBill').classList.remove('need');
+    $('snBill').innerHTML = Object.entries(SBILL).map(([k, [l, h]]) => '<button type="button" data-b="' + k + '"' + (snBill === k ? ' class="on"' : '') + '>' + l + '<small>' + h + '</small></button>').join('');
+    $('snBill').querySelectorAll('[data-b]').forEach(b => b.onclick = () => { snBill = b.dataset.b; snDrawBill(); });
+    const an = snBill === 'analise';
+    $('snPriceT').textContent = an ? 'Valor do serviço (R$, se já souber)' : snBill === 'paga' ? 'Valor do serviço (R$) *' : 'Valor do serviço (R$)';
+    $('snDepL').hidden = !!snEdit || an; $('snDepML').hidden = !!snEdit || an;
+    if (an) { $('snDep').value = ''; $('snDepM').value = ''; }
+  }
+  // Código do produto: procura no catálogo da unidade para mostrar o nome da peça (não é obrigatório estar cadastrada).
+  let snProdN = '';
+  async function snLookup() {
+    const code = $('snProd').value.trim(); snProdN = ''; $('snProdName').textContent = '';
+    if (!code) return;
+    try { const p = await api('/store/products/barcode/' + encodeURIComponent(code)); if ($('snProd').value.trim() !== code) return; snProdN = [p.name, p.variant].filter(Boolean).join(' '); $('snProdName').textContent = snProdN; if (!$('snBuyPrice').value && p.price_cents) $('snBuyPrice').placeholder = 'Preço hoje: ' + brl(p.price_cents); }
+    catch { if ($('snProd').value.trim() === code) $('snProdName').textContent = 'Não está no catálogo (tudo bem, fica o código).'; }
+  }
+  $('snProd').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(snProdT); snLookup(); $('snBuy').focus(); } });
+  $('snProd').addEventListener('input', () => { clearTimeout(snProdT); snProdN = ''; $('snProdName').textContent = ''; snProdT = setTimeout(snLookup, 500); });
   function snDrawKinds() { $('snKind').innerHTML = Object.entries(SKIND).map(([k, l]) => '<button type="button" data-k="' + k + '"' + (snKind === k ? ' class="on"' : '') + '>' + l + '</button>').join(''); $('snKind').querySelectorAll('[data-k]').forEach(b => b.onclick = () => { snKind = b.dataset.k; snDrawKinds(); }); }
   function snPickCust(c) {
     snCust = c; $('snCustPick').hidden = !!c; $('snCustSel').hidden = !c; $('snNewCust').hidden = true;
@@ -1843,9 +1871,11 @@
   $('snCustClear').onclick = () => { snPickCust(null); $('snCustQ').value = ''; $('snCustQ').focus(); };
   $('snX').onclick = () => $('snDlg').close();
   async function openNewService(edit) {
-    snEdit = edit || null; snKind = edit?.kind || 'conserto'; snDrawKinds(); $('snMsg').textContent = ''; $('snForm').hidden = false; $('snDone').hidden = true;
+    snEdit = edit || null; snKind = edit?.kind || 'conserto'; snBill = edit?.billing || ''; snDrawKinds(); $('snMsg').textContent = ''; $('snForm').hidden = false; $('snDone').hidden = true;
     $('snTitle').textContent = edit ? 'Editar OS nº ' + edit.number : 'Nova ordem de serviço';
-    $('snCustBox').hidden = !!edit; $('snDepL').hidden = !!edit; $('snDepML').hidden = !!edit; $('snRecL').hidden = !!edit;
+    $('snCustBox').hidden = !!edit; $('snRecL').hidden = !!edit; snDrawBill();
+    $('snProd').value = edit?.product_code || ''; snProdN = edit?.product_name || ''; $('snProdName').textContent = snProdN;
+    $('snBuyPrice').value = edit?.purchase_price_cents != null ? (edit.purchase_price_cents / 100).toFixed(2).replace('.', ',') : ''; $('snBuyPrice').placeholder = '0,00';
     snPickCust(null); $('snCustQ').value = ''; $('snCustRes').hidden = true;
     $('snNum').value = edit?.number || ''; $('snDesc').value = edit?.description || ''; $('snItems').value = (edit?.items || []).join('\n');
     $('snPrice').value = edit?.price_cents ? (edit.price_cents / 100).toFixed(2).replace('.', ',') : ''; $('snDep').value = ''; $('snDepM').value = ''; $('snNote').value = edit?.note || '';
@@ -1862,7 +1892,17 @@
   function snBody() {
     const items = $('snItems').value.split('\n').map(x => x.replace(/^\s*\d+[.)-]\s*/, '').trim()).filter(Boolean);
     if (items.length > 5) throw Error('No máximo 5 peças por OS. Abra outra OS para as demais.');
-    const b = { kind: snKind, number: $('snNum').value.trim(), description: $('snDesc').value.trim(), items, price_cents: toCents($('snPrice').value), due_on: $('snDue').value || '', purchased_on: $('snBuy').value || '', note: $('snNote').value.trim() };
+    if (!snBill) { $('snBill').classList.add('need'); throw Error('Escolha o tipo da OS: análise ou paga.'); }
+    const buyPrice = $('snBuyPrice').value.trim() ? toCents($('snBuyPrice').value) : null;
+    const b = { kind: snKind, billing: snBill, number: $('snNum').value.trim(), description: $('snDesc').value.trim(), items, price_cents: toCents($('snPrice').value), due_on: $('snDue').value || '', purchased_on: $('snBuy').value || '',
+      product_code: $('snProd').value.trim(), product_name: snProdN, purchase_price_cents: buyPrice, note: $('snNote').value.trim() };
+    const legacy = snEdit && (snEdit.imported || (!snEdit.product_code && snEdit.purchase_price_cents == null));
+    if (!legacy) {
+      if (!b.product_code) throw Error('Informe o código do produto (bipe a etiqueta ou digite).');
+      if (!b.purchased_on) throw Error('Informe a data da compra da peça.');
+      if (!buyPrice) throw Error('Informe quanto a cliente pagou na peça quando comprou.');
+    }
+    if (snBill === 'paga' && !b.price_cents) throw Error('OS paga: informe o valor do serviço.');
     if (!b.description && !items.length) throw Error('Descreva a peça e o que vai ser feito.');
     if (snEdit) return b;
     if (snCust) b.customer_id = snCust.id;

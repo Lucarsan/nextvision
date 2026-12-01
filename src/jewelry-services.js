@@ -19,6 +19,8 @@ export const STATUS = { aguardando: 'Aguardando', pronta: 'Pronta na loja', entr
 const METHODS = ['cash', 'pix', 'debit', 'credit', 'other'];
 const PAY = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', other: 'Outro' };
 export const PICKUP_DAYS = 90;
+// Tipo da OS: análise (garantia: a peça vai ser avaliada; valor, se houver, sai depois) ou paga (serviço cobrado).
+export const BILLING = { analise: 'OS de análise', paga: 'OS paga' };
 const brl = c => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const first = n => String(n || '').trim().split(/\s+/)[0] || '';
 const ymdBr = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
@@ -49,7 +51,7 @@ export function attentionOf(s, day = today()) {
 
 // Campos comuns das consultas (datas como texto AAAA-MM-DD, sem fuso).
 const COLS = `j.id, j.tenant_id, j.number, j.public_code, j.kind, j.customer_id, j.customer_name, j.customer_phone, j.description, j.items,
-  j.price_cents, j.deposit_cents, j.deposit_method, j.paid_cents, j.paid_method, to_char(j.received_on,'YYYY-MM-DD') received_on, to_char(j.purchased_on,'YYYY-MM-DD') purchased_on, to_char(j.due_on,'YYYY-MM-DD') due_on,
+  j.price_cents, j.deposit_cents, j.deposit_method, j.paid_cents, j.paid_method, to_char(j.received_on,'YYYY-MM-DD') received_on, to_char(j.purchased_on,'YYYY-MM-DD') purchased_on, j.product_code, j.product_name, j.purchase_price_cents, j.billing, to_char(j.due_on,'YYYY-MM-DD') due_on,
   j.status, j.sent_at, j.ready_at, to_char((j.ready_at AT TIME ZONE '${TZ}')::date,'YYYY-MM-DD') ready_on, j.notified_at, j.delivered_at, j.canceled_at, j.cancel_reason, j.note,
   j.imported, j.created_at, coalesce(t.unit_label,t.name) unit, sl.name seller_name, cr.name created_by_name`;
 const FROM = `FROM jewelry_services j JOIN tenants t ON t.id=j.tenant_id LEFT JOIN users sl ON sl.id=j.seller_id LEFT JOIN users cr ON cr.id=j.created_by`;
@@ -77,10 +79,13 @@ function whatsTexts(s, ctx) {
   const lines = (s.items || []).filter(Boolean);
   const rest = Math.max(0, s.price_cents - s.deposit_cents - s.paid_cents);
   const open = [`Olá, ${first(s.customer_name)}! Recebemos sua peça na ${loja}.`,
-    `Ordem de serviço nº ${s.number} · ${KINDS[s.kind] || s.kind}`,
+    `Ordem de serviço nº ${s.number} · ${KINDS[s.kind] || s.kind} · ${BILLING[s.billing] || BILLING.paga}`,
     ...(s.description ? [s.description] : []), ...lines.map((l, i) => (i + 1) + '. ' + l),
-    s.price_cents ? `Valor: ${brl(s.price_cents)}` + (s.deposit_cents ? ` · Sinal pago: ${brl(s.deposit_cents)} · Falta: ${brl(rest)}` : '') : '',
+    s.product_code ? `Código do produto: ${s.product_code}` + (s.product_name ? ` (${s.product_name})` : '') : '',
     s.purchased_on ? `Data da compra da peça: ${ymdBr(s.purchased_on)}` : '',
+    s.purchase_price_cents != null ? `Valor pago na compra: ${brl(s.purchase_price_cents)}` : '',
+    s.billing === 'analise' ? 'A peça vai para análise. ' + (s.price_cents ? `Valor estimado do serviço: ${brl(s.price_cents)} (confirmamos depois da análise).` : 'Se houver valor a pagar, avisamos depois da análise.')
+      : s.price_cents ? `Valor: ${brl(s.price_cents)}` + (s.deposit_cents ? ` · Sinal pago: ${brl(s.deposit_cents)} · Falta: ${brl(rest)}` : '') : '',
     s.due_on ? `Previsão de entrega: ${ymdBr(s.due_on)}` : '',
     `Sua OS (guarde este link): ${link}`,
     `Mercadorias não retiradas dentro de ${PICKUP_DAYS} dias da data de entrega serão colocadas à venda.`].filter(Boolean).join('\n');
@@ -105,8 +110,22 @@ const baseFields = {
   price_cents: z.number().int().min(0).max(100000000).default(0),
   due_on: z.union([z.literal(''), ymd]).default(''),
   purchased_on: z.union([z.literal(''), ymd]).default(''),
+  product_code: z.string().trim().max(64).regex(/^[!-~ ]*$/, 'Código do produto inválido').default(''),
+  product_name: z.string().trim().max(200).default(''),
+  purchase_price_cents: z.number().int().min(0).max(100000000).nullable().default(null),
+  billing: z.enum(Object.keys(BILLING)),
   note: z.string().trim().max(500).default('')
 };
+// Dados da compra (data, código do produto e valor pago) valem para todos os tipos de OS.
+// OS paga precisa do valor do serviço; OS de análise não recebe sinal (o valor sai depois da análise).
+function purchaseError(v, { required = true, deposit = 0 } = {}) {
+  if (required && !v.product_code) return 'Informe o código do produto (etiqueta da peça)';
+  if (required && !v.purchased_on) return 'Informe a data da compra da peça';
+  if (required && (v.purchase_price_cents == null || v.purchase_price_cents <= 0)) return 'Informe quanto a cliente pagou na peça';
+  if (v.billing === 'paga' && !v.price_cents) return 'OS paga: informe o valor do serviço';
+  if (v.billing === 'analise' && deposit) return 'OS de análise não recebe sinal: o valor sai depois da análise';
+  return '';
+}
 const pinFields = { seller_id: z.string().uuid().optional(), seller_pin: z.string().regex(/^\d{4}$/).optional() };
 
 export function registerJewelryServices(app, { q, db, auth, roles, route, bad, valid, audit, uuid, bcrypt }) {
@@ -144,7 +163,7 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
     const t = String(term || '').trim().slice(0, 80), d = digits(t);
     const n = args.length;
     const r = await q(`SELECT ${COLS} ${FROM} WHERE ${where} AND ${st}
-        AND ($${n + 1}='' OR fp_fold(j.customer_name) LIKE '%'||fp_fold($${n + 1})||'%' OR j.number=$${n + 1} OR fp_fold(j.description || ' ' || j.items::text) LIKE '%'||fp_fold($${n + 1})||'%'
+        AND ($${n + 1}='' OR fp_fold(j.customer_name) LIKE '%'||fp_fold($${n + 1})||'%' OR j.number=$${n + 1} OR j.product_code=$${n + 1} OR fp_fold(j.description || ' ' || j.items::text || ' ' || coalesce(j.product_name,'')) LIKE '%'||fp_fold($${n + 1})||'%'
           OR (length($${n + 2})>=4 AND regexp_replace(coalesce(j.customer_phone,''),'\\D','','g') LIKE '%'||$${n + 2}||'%'))
       ORDER BY (j.status IN ('aguardando','pronta')) DESC, j.received_on DESC, j.created_at DESC LIMIT ${limit}`, [...args, t, d]);
     const day = today();
@@ -181,6 +200,7 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
     if (received > day) return bad(res, 400, 'A data de recebimento não pode ser no futuro');
     if (v.due_on && v.due_on < received) return bad(res, 400, 'A entrega é antes do recebimento');
     if (v.purchased_on && v.purchased_on > received) return bad(res, 400, 'A data da compra é depois do dia em que a cliente deixou a peça');
+    const pe = purchaseError(v, { deposit: v.deposit_cents }); if (pe) return bad(res, 400, pe);
     const w = await who(req, res, v); if (!w) return;
     const c = await db.connect(); let s, drawer = false;
     try {
@@ -192,11 +212,11 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
       let number = v.number;
       if (!number) number = String((await c.query(`SELECT coalesce(max(number::bigint),0)+1 n FROM jewelry_services WHERE tenant_id=$1 AND number ~ '^[0-9]{1,12}$'`, [tid(req)])).rows[0].n);
       else if ((await c.query("SELECT 1 FROM jewelry_services WHERE tenant_id=$1 AND number=$2 AND status<>'cancelada' AND NOT imported", [tid(req), number])).rowCount) { await c.query('ROLLBACK'); return bad(res, 409, 'Já existe a OS nº ' + number + ' nesta unidade'); }
-      s = (await c.query(`INSERT INTO jewelry_services(tenant_id,number,public_code,kind,customer_id,customer_name,customer_phone,description,items,price_cents,deposit_cents,deposit_method,received_on,due_on,note,seller_id,created_by,purchased_on)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::date,nullif($14,'')::date,$15,$16,$17,nullif($18,'')::date) RETURNING *`,
+      s = (await c.query(`INSERT INTO jewelry_services(tenant_id,number,public_code,kind,customer_id,customer_name,customer_phone,description,items,price_cents,deposit_cents,deposit_method,received_on,due_on,note,seller_id,created_by,purchased_on,product_code,product_name,purchase_price_cents,billing)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::date,nullif($14,'')::date,$15,$16,$17,nullif($18,'')::date,nullif($19,''),nullif($20,''),$21,$22) RETURNING *`,
         [tid(req), number, newCode(), v.kind, custId, cu.name, cu.phone, v.description, JSON.stringify(v.items), v.price_cents, v.deposit_cents, v.deposit_cents ? v.deposit_method : null,
-          received, v.due_on, v.note, w.seller, req.user.id, v.purchased_on])).rows[0];
-      await event(c, s.id, 'aberta', w.id, v.deposit_cents ? 'sinal ' + brl(v.deposit_cents) + ' (' + PAY[v.deposit_method] + ')' : '');
+          received, v.due_on, v.note, w.seller, req.user.id, v.purchased_on, v.product_code, v.product_code ? v.product_name : '', v.purchase_price_cents, v.billing])).rows[0];
+      await event(c, s.id, 'aberta', w.id, (v.billing === 'analise' ? 'análise' : '') + (v.deposit_cents ? 'sinal ' + brl(v.deposit_cents) + ' (' + PAY[v.deposit_method] + ')' : ''));
       if (v.deposit_cents && v.deposit_method === 'cash') drawer = await toDrawer(c, tid(req), s, v.deposit_cents, 'Sinal', req.user.id);
       await c.query('COMMIT');
     } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
@@ -214,9 +234,17 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
     if (v.price_cents && v.price_cents < s.deposit_cents + s.paid_cents) return bad(res, 400, 'O valor ficou menor que o já pago');
     const w = await who(req, res, v); if (!w) return;
     if (v.purchased_on && v.purchased_on > s.received_on) return bad(res, 400, 'A data da compra é depois do dia em que a cliente deixou a peça');
-    await q(`UPDATE jewelry_services SET number=$2,kind=$3,description=$4,items=$5::jsonb,price_cents=$6,due_on=nullif($7,'')::date,note=$8,purchased_on=nullif($9,'')::date,updated_at=now() WHERE id=$1`,
-      [s.id, v.number, v.kind, v.description, JSON.stringify(v.items), v.price_cents, v.due_on, v.note, v.purchased_on]);
-    const diff = [s.number !== v.number && 'nº ' + s.number + '→' + v.number, s.price_cents !== v.price_cents && 'valor ' + brl(s.price_cents) + '→' + brl(v.price_cents),
+    // OS antigas (planilha ou abertas antes destes campos) podem ser editadas sem os dados da compra.
+    const pe = purchaseError(v, { required: !s.imported && !!(s.product_code || s.purchase_price_cents != null), deposit: s.deposit_cents }); if (pe) return bad(res, 400, pe);
+    const pname = !v.product_code ? '' : v.product_code === s.product_code && !v.product_name ? (s.product_name || '') : v.product_name;
+    await q(`UPDATE jewelry_services SET number=$2,kind=$3,description=$4,items=$5::jsonb,price_cents=$6,due_on=nullif($7,'')::date,note=$8,purchased_on=nullif($9,'')::date,
+        product_code=nullif($10,''),product_name=nullif($11,''),purchase_price_cents=$12,billing=$13,updated_at=now() WHERE id=$1`,
+      [s.id, v.number, v.kind, v.description, JSON.stringify(v.items), v.price_cents, v.due_on, v.note, v.purchased_on, v.product_code, pname, v.purchase_price_cents, v.billing]);
+    const diff = [s.number !== v.number && 'nº ' + s.number + '→' + v.number, s.billing !== v.billing && (BILLING[s.billing] + '→' + BILLING[v.billing]).toLowerCase(),
+      s.price_cents !== v.price_cents && 'valor ' + brl(s.price_cents) + '→' + brl(v.price_cents),
+      (s.product_code || '') !== v.product_code && 'código ' + (s.product_code || '—') + '→' + (v.product_code || '—'),
+      (s.purchased_on || '') !== v.purchased_on && 'compra ' + (ymdBr(s.purchased_on) || '—') + '→' + (ymdBr(v.purchased_on) || '—'),
+      s.purchase_price_cents !== v.purchase_price_cents && 'pago na compra ' + (s.purchase_price_cents == null ? '—' : brl(s.purchase_price_cents)) + '→' + (v.purchase_price_cents == null ? '—' : brl(v.purchase_price_cents)),
       (s.due_on || '') !== v.due_on && 'entrega ' + (ymdBr(s.due_on) || '—') + '→' + (ymdBr(v.due_on) || '—')].filter(Boolean).join(', ');
     await event({ query: q }, s.id, 'editada', w.id, diff);
     await audit(req, 'update', 'jewelry_service', s.id);
@@ -276,6 +304,7 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
       address: s.address, opening_hours: s.opening_hours, whatsapp: s.whatsapp, customer: first(s.customer_name), phone: maskPhone(s.customer_phone),
       description: s.description, items: s.items, price_cents: s.price_cents, deposit_cents: s.deposit_cents, paid_cents: s.paid_cents,
       remaining_cents: Math.max(0, s.price_cents - s.deposit_cents - s.paid_cents), received_on: s.received_on, due_on: s.due_on, purchased_on: s.purchased_on,
+      billing: s.billing, billing_label: BILLING[s.billing], product_code: s.product_code, product_name: s.product_name, purchase_price_cents: s.purchase_price_cents,
       ready: !!s.ready_at, delivered_at: s.delivered_at, pickup_days: PICKUP_DAYS });
   }));
 
@@ -311,17 +340,24 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
     const wb = new ExcelJS.Workbook();
     const sheet = (name, rows) => {
       const ws = wb.addWorksheet(name);
-      ws.columns = [['Unidade', 16], ['Data', 11], ['Data da compra', 12], ['Nº', 8], ['Cliente', 26], ['Fone', 16], ['Serviço', 13], ['Descrição', 50], ['Valor', 11], ['Sinal', 11], ['Recebido na entrega', 13],
-        ['Falta', 11], ['Entrega prevista', 12], ['Situação', 14], ['Voltou para a loja', 13], ['Cliente avisada', 13], ['Entregue em', 13], ['Aberta por', 14], ['Atenção', 50]].map(([header, width]) => ({ header, width }));
-      ws.getRow(1).font = { bold: true }; ws.views = [{ state: 'frozen', ySplit: 1 }];
+      // [cabeçalho, largura, valor, formato]
       const d = x => x ? new Date(String(x).slice(0, 10) + 'T12:00:00Z') : null;
       const dt = x => x ? new Date(new Date(x).toLocaleString('en-US', { timeZone: TZ })) : null;
-      for (const s of rows) ws.addRow([s.unit, d(s.received_on), d(s.purchased_on), s.number, s.customer_name, s.customer_phone || '', KINDS[s.kind], [s.description, ...(s.items || []).map((x, i) => (i + 1) + '. ' + x)].filter(Boolean).join(' · '),
-        s.price_cents / 100, s.deposit_cents / 100, s.paid_cents / 100, s.remaining_cents / 100, d(s.due_on), STATUS[s.status], dt(s.ready_at), dt(s.notified_at), dt(s.delivered_at), s.seller_name || s.created_by_name || (s.imported ? 'planilha' : ''),
-        s.attention.map(a => a.text).join('; ')]);
-      ['B', 'C', 'M', 'O', 'P', 'Q'].forEach(k => { ws.getColumn(k).numFmt = 'dd/mm/yyyy'; });
-      ['I', 'J', 'K', 'L'].forEach(k => { ws.getColumn(k).numFmt = '"R$" #,##0.00'; });
-      ws.autoFilter = { from: 'A1', to: 'S1' };
+      const DATE = 'dd/mm/yyyy', MONEY = '"R$" #,##0.00';
+      const cols = [['Unidade', 16, s => s.unit], ['Data', 11, s => d(s.received_on), DATE], ['Nº', 8, s => s.number], ['Tipo', 10, s => s.billing === 'analise' ? 'Análise' : 'Paga'],
+        ['Cliente', 26, s => s.customer_name], ['Fone', 16, s => s.customer_phone || ''], ['Serviço', 13, s => KINDS[s.kind]],
+        ['Código do produto', 14, s => s.product_code || ''], ['Produto', 24, s => s.product_name || ''], ['Data da compra', 12, s => d(s.purchased_on), DATE],
+        ['Valor pago na compra', 13, s => s.purchase_price_cents == null ? null : s.purchase_price_cents / 100, MONEY],
+        ['Descrição', 50, s => [s.description, ...(s.items || []).map((x, i) => (i + 1) + '. ' + x)].filter(Boolean).join(' · ')],
+        ['Valor', 11, s => s.price_cents / 100, MONEY], ['Sinal', 11, s => s.deposit_cents / 100, MONEY], ['Recebido na entrega', 13, s => s.paid_cents / 100, MONEY],
+        ['Falta', 11, s => s.remaining_cents / 100, MONEY], ['Entrega prevista', 12, s => d(s.due_on), DATE], ['Situação', 14, s => STATUS[s.status]],
+        ['Voltou para a loja', 13, s => dt(s.ready_at), DATE], ['Cliente avisada', 13, s => dt(s.notified_at), DATE], ['Entregue em', 13, s => dt(s.delivered_at), DATE],
+        ['Aberta por', 14, s => s.seller_name || s.created_by_name || (s.imported ? 'planilha' : '')], ['Atenção', 50, s => s.attention.map(a => a.text).join('; ')]];
+      ws.columns = cols.map(([header, width]) => ({ header, width }));
+      ws.getRow(1).font = { bold: true }; ws.views = [{ state: 'frozen', ySplit: 1 }];
+      for (const s of rows) ws.addRow(cols.map(c => c[2](s)));
+      cols.forEach((c, i) => { if (c[3]) ws.getColumn(i + 1).numFmt = c[3]; });
+      ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } };
     };
     sheet('OS em aberto', items.filter(s => ['aguardando', 'pronta'].includes(s.status)));
     sheet('OS resolvidas', items.filter(s => ['entregue', 'cancelada'].includes(s.status)));

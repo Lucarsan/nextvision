@@ -40,6 +40,7 @@ test('caixa: cobrança no pinpad (simulador) antes de gravar a venda', {
     const dialogs = []; page.on('dialog', d => { dialogs.push(d.message()); d.accept(d.type() === 'prompt' ? 'Não passou no app da Stone' : undefined); });
     await page.goto(base + '/caixa.html');
     await page.waitForFunction(() => /SIMULADOR/.test(document.getElementById('st1').textContent));
+    assert.equal(await page.locator('#chipStone').textContent(), 'Stone: simulador');
     await page.waitForSelector('#cashBox:not([hidden])');
 
     const sell = async (code, payLabel) => {

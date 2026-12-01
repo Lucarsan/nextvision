@@ -1981,10 +1981,14 @@
       $('unitName').textContent = unit.label; $('footName').textContent = 'Caixa do quiosque ' + unit.label; document.title = 'Caixa · ' + unit.label;
       try { tefCfg = await api('/store/tef/config'); if (tefCfg.mode !== 'off' && window.FpTef) tef = window.FpTef(tefCfg, api); } catch { }
       $('inst').innerHTML = Array.from({ length: 12 }, (_, i) => '<option value="' + (i + 1) + '">' + (i + 1) + 'x' + (i ? ' sem juros' : ' (à vista)') + '</option>').join('');
-      if (tef) { $('st1').querySelector('b').textContent = 'Cobrar no pinpad Stone' + (tef.mode === 'simulator' ? ' · SIMULADOR' : ''); loadTefPending(); setInterval(loadTefPending, 60000); }
+      if (tef) {
+        $('st1').querySelector('b').textContent = 'Cobrar no pinpad Stone' + (tef.mode === 'simulator' ? ' · SIMULADOR' : '');
+        $('chipStone').textContent = tef.mode === 'production' ? 'Stone: pinpad integrado' : tef.mode === 'sandbox' ? 'Stone: pinpad (teste)' : 'Stone: simulador';
+        loadTefPending(); setInterval(loadTefPending, 60000);
+      }
       if (cfg.fiscal_enabled) {
         const hom = cfg.fiscal_env !== 'producao';
-        $('chipNfce').textContent = 'NFC-e: ligada' + (hom ? ' (homologação)' : '');
+        $('chipNfce').textContent = hom ? 'NFC-e: teste (sem valor fiscal)' : 'NFC-e: ligada';
         $('st2').querySelector('small').textContent = hom ? 'Sai sozinho ao finalizar (homologação: sem valor fiscal)' : 'Sai sozinho ao finalizar; imprima ou envie à cliente';
       }
       draw(); await loadCash(); refreshWho(); refreshStockWho();

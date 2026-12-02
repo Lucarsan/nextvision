@@ -13,7 +13,7 @@ const PRINTERS = ['Caixa', 'Cozinha do sushi', 'Cozinha das massas', 'Sem impres
 const MESA_N = (() => { try { const n = parseInt(new URLSearchParams(location.search).get('m'), 10); return n > 0 && n < 100 ? n : 6; } catch (e) { return 6; } })();
 const MESA = 'Mesa ' + MESA_N;
 // telas de uso real (link direto de TV, cozinha, garçom ou QR da mesa): sem a barra da demo
-const KIOSK = (() => { try { const q = new URLSearchParams(location.search); if (q.get('demo') === '1') return false; return q.has('m') || ['#tv', '#cozinha', '#garcom', '#cliente'].includes(location.hash); } catch (e) { return false; } })();
+const KIOSK = (() => { try { const q = new URLSearchParams(location.search); if (q.get('demo') === '1') return false; return q.has('m') || ['#tv', '#cozinha', '#garcom', '#cliente', '#admin'].includes(location.hash); } catch (e) { return false; } })();
 if (KIOSK) { document.documentElement.classList.add('kiosk'); addEventListener('dblclick', () => { try { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => { }); } catch (e) { } }); }
 try { document.addEventListener('DOMContentLoaded', () => { const i = document.querySelector('.mesa i'); if (i) i.textContent = MESA_N; }); const i0 = document.querySelector('.mesa i'); if (i0) i0.textContent = MESA_N; } catch (e) { }
 const TEAM = { sushi: ['Rafael', 'Diego'], chapa: ['Marcos', 'Ana'], forno: ['Joana', 'Paulo'], balcao: ['Bia'] };
@@ -53,12 +53,13 @@ seed();
 
 // ---------- sincronização entre telas (quando disponível) ----------
 let room = null, sample = null, sampleImg = false, pushT;
-function snapshot() { return { orders: S.orders, calls: S.calls, fb: S.fb, products: S.products, counter: S.counter }; }
+function snapshot() { return { orders: S.orders, calls: S.calls, fb: S.fb, products: S.products, counter: S.counter, menu: S.menu }; }
 function push() { sounds(); if (!room) return; clearTimeout(pushT); pushT = setTimeout(() => { try { room.emit('state', snapshot()); } catch (e) { } }, 250); }
 function merge(d) {
   if (!d || typeof d !== 'object') return;
   const mg = (key, arr, ver) => { if (!Array.isArray(arr)) return; const map = new Map(S[key].map(x => [x.id, x])); for (const x of arr) { if (!x || typeof x.id !== 'string') continue; const cur = map.get(x.id); if (!cur || (ver(x) > ver(cur))) map.set(x.id, x); } S[key] = [...map.values()]; };
   mg('orders', d.orders, x => +x.u || 0); mg('calls', d.calls, x => (x.done ? 1 : 0)); mg('fb', d.fb, () => 0); mg('products', d.products, x => +x.u || 0);
+  if (Array.isArray(d.menu) && d.menu.length) { mg('menu', d.menu, x => +x.u || 0); applyMenu(S.menu); S.dirtyMenu = true; }
   if (+d.counter > S.counter) S.counter = +d.counter;
   sounds();
   if (Array.isArray(d.products) && d.products.length) S.dirtyMenu = true;
@@ -150,16 +151,16 @@ function renderModes() {
   $('#modesM').innerHTML = MODES.map(m => `<button class="${S.mode === m.id ? 'on' : ''}" data-act="mode" data-m="${m.id}">${m.t}</button>`).join('');
 }
 function itemRow(it) {
-  const tags = [it.tag === 'novo' && '<span class="bd novo">Novo</span>', it.tag === 'veg' && '<span class="bd veg">Vegetariano</span>', it.tag === 'premium' && '<span class="bd premium">Premium</span>', it.tag === 'destaque' && '<span class="bd destaque">Destaque</span>', it.m3d && '<span class="bd d3">Ver em 3D</span>'].filter(Boolean).join('');
+  const tags = [it.off && '<span class="bd esg">Esgotado hoje</span>', it.top && '<span class="bd top">Mais pedido</span>', it.dest && '<span class="bd destaque">Destaque</span>', (it.tag === 'novo' || it.novo) && '<span class="bd novo">Novo</span>', it.tag === 'veg' && '<span class="bd veg">Vegetariano</span>', it.tag === 'premium' && '<span class="bd premium">Premium</span>', it.tag === 'destaque' && '<span class="bd destaque">Destaque</span>', it.m3d && '<span class="bd d3">Ver em 3D</span>'].filter(Boolean).join('');
   const pr = it.pizza ? `<span class="tagp money"><small>M</small> ${brl(it.m)} · <small>G</small> ${brl(it.g)}</span>` : `<span class="tagp money">${it.v ? '<small>a partir de</small> ' : ''}${brl(fromP(it))}</span>`;
   const th = it.pizza && !it.img && !/creme de leite/i.test(it.d) ? `<div class="thumb pzt">${miniPizza(descToppings(it.d))}</div>` : it.img ? `<div class="thumb">${img(it.img)}${it.m3d ? '<span class="d3m">3D</span>' : ''}</div>` : `<div class="thumb"><div class="ph">${esc(it.n[0])}</div>${it.m3d ? '<span class="d3m">3D</span>' : ''}</div>`;
-  return `<button class="item" data-act="item" data-id="${esc(it.id)}"><div><div class="t">${esc(it.n)}</div><div class="d">${esc(it.d)}</div><div class="p">${pr}${tags}</div></div>${th}</button>`;
+  return `<button class="item ${it.off ? 'off' : ''}" data-act="item" data-id="${esc(it.id)}"><div><div class="t">${esc(it.n)}</div><div class="d">${esc(it.d)}</div><div class="p">${pr}${tags}</div></div>${th}</button>`;
 }
 function renderMenu() {
   const q = S.q.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const norm = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   let cs = cats();
-  if (q) { const all = ['sushi', 'massas'].flatMap(h => (h === S.house ? cs : MENU[h].cats)); cs = all.map(c => ({ ...c, itens: c.itens.filter(i => norm(i.n + ' ' + i.d).includes(q)) })).filter(c => c.itens.length); }
+  if (q) { const all = ['sushi', 'massas'].flatMap(h => (h === S.house ? cs : MENU[h].cats)); cs = all.map(c => ({ ...c, itens: vis(c).filter(i => norm(i.n + ' ' + i.d).includes(q)) })).filter(c => c.itens.length); } else cs = cs.map(c => ({ ...c, itens: vis(c) }));
   $('#chips').innerHTML = cs.map(c => `<button data-act="chip" data-c="${c.id}">${esc(c.nome)}</button>`).join('');
   $('#menu').innerHTML = cs.length ? cs.map(c => `<section class="cat" id="cat-${c.id}"><h2 class="h">${esc(c.nome)}</h2>${c.id === 'tema' ? '<div class="hint">Hot adiciona R$ 3,00 por unidade.</div>' : ''}${c.pizza ? '<div class="hint">Média 25 cm · Grande 35 cm</div>' : ''}${c.itens.map(itemRow).join('')}</section>`).join('') : `<div class="empty">Nada encontrado para “${esc(S.q)}”.</div>`;
   spy();
@@ -188,6 +189,7 @@ function renderCliente() { renderHouses(); renderModes(); renderMenu(); renderCa
 let cur = null;
 function openItem(id) {
   const it = ITEMS[id]; if (!it) return;
+  if (it.off || it.del) { toast(it.n + ': esgotado hoje'); return; }
   if (it.monte) { closeReels(); openMassa(Math.max(0, EXECS().indexOf(it))); return; }
   cur = { it, q: 1 };
   const g = [];
@@ -469,7 +471,7 @@ function renderProposta() {
   <h2>A noite no Rei do Sushi</h2>
   <p>Tudo o que o sistema faz, na ordem em que o cliente vive a noite. Toque em cada passo para ver funcionando.</p>
   <div class="noite"><div class="np"><div class="nn">1</div><div><h3>Chega e senta <span class="pl essencial">Essencial</span></h3><p>Encosta o celular na plaquinha (NFC) ou aponta para o QR. O cardápio abre já sabendo a mesa.</p><button class="cta2" data-act="xgo" data-to="cliente">Abrir o cardápio</button></div></div><div class="np"><div class="nn">2</div><div><h3>Escolhe <span class="pl completo">Completo</span></h3><p>A pergunta é uma só: sushi, pizza ou massa? Abre a lista daquele tipo, limpa e com foto. Quem quiser troca para o vídeo dos pratos, deslizando, com “peça junto”.</p><button class="cta2" data-act="xgo" data-to="reels">Ver o vídeo dos pratos</button></div></div><div class="np"><div class="nn">3</div><div><h3>Monta <span class="pl completo">Completo</span></h3><p>Se quiser, monta a pizza (meio a meio, borda) ou a massa, com o prato sempre à vista e cada ingrediente caindo nele. Quem não quer montar pede da lista num toque.</p><button class="cta2" data-act="xgo" data-to="pizza">Montar uma pizza</button></div></div><div class="np"><div class="nn">4</div><div><h3>Pede e sabe quando fica pronto <span class="pl completo">Completo</span></h3><p>“Pronto em 15–20 min” no celular e na TV, calculado pelo tempo real da cozinha. A TV mostra a bancada preparando.</p><button class="cta2" data-act="xgo" data-to="tv">Ver a TV</button></div></div><div class="np"><div class="nn">5</div><div><h3>Precisa de algo <span class="pl essencial">Essencial</span></h3><p>Chama o garçom: vibra no celular dele e aparece na TV.</p><button class="cta2" data-act="xgo" data-to="garcom">Ver o app do garçom</button></div></div><div class="np"><div class="nn">6</div><div><h3>Ficou pronto e foi embora <span class="pl essencial">Essencial</span></h3><p>Aviso no celular, conta fechada pelo garçom ou pelo celular, avaliação boa vai para o Google.</p><button class="cta2" data-act="xgo" data-to="cozinha">Ver cozinha e painel do dono</button></div></div></div>
-  <div class="planos"><div><h3>Essencial · R$ 300 por unidade</h3><p>Cardápio no QR e NFC, pedido pelo celular, aviso de pronto, chamar garçom com vibração e TV, app do garçom, cozinha por bancada e TV do salão, PDV com WhatsApp e telefone, caixa, avaliações no Google, relatórios.</p></div>
+  <div class="planos"><div><h3>Essencial · R$ 300 por unidade</h3><p>Painel do dono (cadastrar prato, esgotado do dia, mais pedido), cardápio no QR e NFC, pedido pelo celular, aviso de pronto, chamar garçom com vibração e TV, app do garçom, cozinha por bancada e TV do salão, PDV com WhatsApp e telefone, caixa, avaliações no Google, relatórios.</p></div>
   <div class="cpl"><h3>Completo · R$ 400 por unidade</h3><p>Tudo do Essencial e mais: <b>Reels dos pratos</b> (vídeo da bancada), <b>Monte sua pizza e sua massa</b> com meio a meio, <b>previsão de pronto que aprende com a cozinha</b>, câmera da bancada na TV, pratos em 3D na mesa, vinhos por foto, metas por cozinheiro, delivery (site, iFood, motoboys), fidelidade, painel da rede e relatório mensal: o que mais vende, os vídeos que viram pedido e os horários em que a cozinha atrasa.</p></div></div>
 
 
@@ -575,7 +577,7 @@ const REELS = [
 S.rv = { 'Combinado da Barca': [214, 31], 'Combinado do Rei': [388, 74], 'Combinado Hot': [251, 40], 'Cupmaki do Rei': [173, 22], 'Teppan de Filé Mignon': [140, 19], 'Temaki Crock': [196, 37], 'Poke do Rei': [121, 15], 'Pizza do Rei': [167, 26] };
 let rlTimer = null, rlObs = null, rlCur = 0, rlPaused = false, RL = REELS, rlCat = 'sushi';
 function openReels(start = 0, cat = 'sushi') {
-  closeReels(); rlCat = cat; RL = REELS_BY[cat] || REELS;
+  closeReels(); rlCat = cat; RL = (REELS_BY[cat] || REELS).filter(r => !r.it.off && !r.it.del);
   const steam = it => ['chapa', 'forno'].includes(it.st) ? '<div class="stm"><i></i><i></i><i></i></div>' : '';
   const html = RL.map((r, i) => { const it = r.it; return `<section class="rls" data-i="${i}"><div class="rlm k${i % 4}">${it.pizza ? `<div class="rpzbg"></div><div class="rpz">${miniPizza(descToppings(it.d))}</div>` : `<img class="rbg" src="img/${it.img}.jpg" alt=""><div class="rfg"><img src="img/${it.img}.jpg" alt=""><span class="shine"></span></div>`}${steam(it)}</div><div class="rlg"></div>
     <div class="rli"><div class="rlbs"><span class="rlb">REELS DO PRATO</span><span class="rlt">${esc(r.tag)}</span></div><h3>${esc(it.n)}</h3><b class="money">${it.pizza ? '<small>grande</small> ' + brl(it.g) : (it.v ? '<small>a partir de</small> ' : '') + brl(fromP(it))}</b><p>${esc(it.d.replace(/^Molho especial de tomate, /, ''))}</p>
@@ -810,6 +812,95 @@ const REELS_BY = {
 };
 for (const k of ['massa', 'pizza']) for (const r of REELS_BY[k]) S.rv[r.it.n] = S.rv[r.it.n] || [80 + (r.it.n.length * 13) % 140, 9 + (r.it.n.length * 7) % 30];
 
+// ---------- PAINEL DO DONO: cardápio editável (sincroniza com todas as telas) ----------
+S.menu = []; S.admTab = 'cardapio'; S.admHouse = 'sushi'; S.admCat = 'all';
+const catOf = it => MENU[it.house].cats.find(c => c.itens.includes(it));
+const vis = c => c.itens.map((i, k) => [i, k]).filter(([i]) => !i.del).sort((a, b) => (b[0].top ? 1 : 0) - (a[0].top ? 1 : 0) || (a[0].ord ?? a[1]) - (b[0].ord ?? b[1])).map(x => x[0]);
+const MO_KEYS = ['off', 'top', 'dest', 'del', 'ord', 'n', 'd', 'p', 'm', 'g', 'v', 'img'];
+function applyMenu(list) {
+  for (const r of list || []) {
+    if (!r || typeof r.id !== 'string') continue;
+    let it = ITEMS[r.id];
+    if (!it && r.novo && MENU[r.house]) { const c = MENU[r.house].cats.find(x => x.id === r.cat); if (!c) continue; it = { id: r.id, house: r.house, st: c.st, pizza: !!c.pizza, novo: true, n: '', d: '' }; c.itens.push(it); ITEMS[r.id] = it; }
+    if (!it) continue;
+    for (const k of MO_KEYS) if (k in r) { if (r[k] === null) delete it[k]; else it[k] = r[k]; }
+    if (r.top === true) { const c = catOf(it); if (c) c.itens.forEach(x => { if (x !== it && x.top) x.top = false; }); }
+    it.u = r.u;
+  }
+}
+function moSet(it, patch, extra) {
+  const rec = { id: it.id, u: now(), ...patch, ...(extra || {}) }; applyMenu([rec]);
+  const i = S.menu.findIndex(x => x.id === it.id); if (i >= 0) S.menu[i] = { ...S.menu[i], ...rec }; else S.menu.push(rec);
+  if (rec.top) { const c = catOf(it); if (c) c.itens.forEach(x => { if (x !== it && x.top === false) { const j = S.menu.findIndex(y => y.id === x.id); if (j >= 0) S.menu[j].top = false; } }); }
+  S.dirtyMenu = true; push(); renderAdmin();
+}
+// vendas da semana (exemplo, estável) + pedidos feitos na demo
+const SALES = (() => { const o = {}; for (const it of Object.values(ITEMS)) { const r = XSEED(it.id); o[it.n] = Math.round(r() * 60 + (it.img ? 25 : 0) + (/combinado|calabresa|carbonara|hot/i.test(it.n) ? 40 : 0)); } return o; })();
+const salesOf = it => (SALES[it.n] || 0) + S.orders.reduce((a, o) => a + (o.items || []).filter(x => x.n === it.n || x.n === 'Pizza ' + it.n).reduce((b, x) => b + (x.q || 1), 0), 0);
+function autoTop() { for (const h of ['sushi', 'massas']) for (const c of MENU[h].cats) { const best = vis(c).filter(i => !i.off).sort((a, b) => salesOf(b) - salesOf(a))[0]; if (best && !best.top) moSet(best, { top: true }); } toast('Selo “Mais pedido” no prato que mais saiu em cada categoria'); }
+const priceTxt = it => it.pizza ? `M ${brl(it.m)} · G ${brl(it.g)}` : it.v ? 'a partir de ' + brl(Math.min(...it.v.map(v => v[1]))) : brl(it.p || 0);
+function renderAdmin() {
+  const el = $('#v-admin'); if (!el || S.view !== 'admin') return;
+  const tabs = [['cardapio', 'Cardápio'], ['hoje', 'Vendas de hoje'], ['equipe', 'Equipe e metas'], ['aval', 'Avaliações']];
+  let body = '';
+  if (S.admTab === 'cardapio') {
+    const cs = MENU[S.admHouse].cats; const shown = S.admCat === 'all' ? cs : cs.filter(c => c.id === S.admCat);
+    const offN = Object.values(ITEMS).filter(i => i.off && !i.del).length;
+    body = `<div class="adm-tools"><div class="seg">${['sushi', 'massas'].map(h => `<button data-act="admh" data-h="${h}" class="${S.admHouse === h ? 'on' : ''}">${MENU[h].nome}</button>`).join('')}</div>
+      <select id="admcat" aria-label="Categoria"><option value="all">Todas as categorias</option>${cs.map(c => `<option value="${c.id}" ${S.admCat === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select>
+      <span class="sp"></span><button class="abtn" data-act="admauto">★ Marcar os mais pedidos</button><button class="abtn pri" data-act="admnew">+ Novo prato</button></div>
+      <p class="adm-hint">Tudo o que você muda aqui aparece na hora no celular dos clientes, no app do garçom e na cozinha. ${offN ? `<b>${offN} ${offN > 1 ? 'pratos esgotados' : 'prato esgotado'} hoje.</b>` : ''}</p>
+      ${shown.map(c => `<section class="adm-cat"><h3>${esc(c.nome)} <span>${vis(c).length} pratos</span></h3>${vis(c).map((it, k, arr) => `<div class="adm-row ${it.off ? 'off' : ''}">
+        <div class="adm-th">${it.img ? img(it.img) : it.pizza && !/creme de leite/i.test(it.d) ? miniPizza(descToppings(it.d)) : `<span>${esc((it.n || '?')[0])}</span>`}</div>
+        <div class="adm-main"><b>${esc(it.n)}${it.top ? ' <em class="bd top">Mais pedido</em>' : ''}${it.dest ? ' <em class="bd destaque">Destaque</em>' : ''}${it.novo ? ' <em class="bd novo">Novo</em>' : ''}</b><small>${priceTxt(it)} · ${salesOf(it)} vendidos na semana</small></div>
+        <label class="sw adm-sw" title="Disponível hoje"><input type="checkbox" data-adm="off" data-id="${esc(it.id)}" ${it.off ? '' : 'checked'}><span></span><i>${it.off ? 'Esgotado hoje' : 'Disponível'}</i></label>
+        <div class="adm-acts"><button class="ib ${it.top ? 'on' : ''}" data-act="admtop" data-id="${esc(it.id)}" title="Mais pedido" aria-label="Mais pedido">★</button><button class="ib ${it.dest ? 'on' : ''}" data-act="admdest" data-id="${esc(it.id)}" title="Destaque" aria-label="Destaque">◆</button><button class="ib" data-act="admup" data-id="${esc(it.id)}" ${k ? '' : 'disabled'} aria-label="Subir">↑</button><button class="ib" data-act="admdown" data-id="${esc(it.id)}" ${k < arr.length - 1 ? '' : 'disabled'} aria-label="Descer">↓</button><button class="ib tx" data-act="admedit" data-id="${esc(it.id)}">Editar</button></div></div>`).join('')}</section>`).join('')}`;
+  } else if (S.admTab === 'hoje') {
+    const done = S.orders.filter(o => o.readyAt); const fat = S.orders.reduce((a, o) => a + (+o.total || 0), 0); const avg = done.length ? Math.round(done.reduce((a, o) => a + (o.readyAt - o.t0), 0) / done.length / 60000) : 0;
+    const top = Object.values(ITEMS).filter(i => !i.del).sort((a, b) => salesOf(b) - salesOf(a)).slice(0, 8);
+    body = `<div class="kpis"><div class="kpi"><span>Pedidos hoje</span><b>${S.orders.length}</b></div><div class="kpi"><span>Faturamento</span><b class="money">${brl(fat)}</b></div><div class="kpi"><span>Tíquete médio</span><b class="money">${brl(S.orders.length ? fat / S.orders.length : 0)}</b></div><div class="kpi"><span>Tempo médio até pronto</span><b>${avg} min</b></div></div>
+      <div class="cols" style="--n:2"><div class="kc"><h3>Mais vendidos da semana <span>exemplo + pedidos da demo</span></h3><table class="pt"><tbody>${top.map((i, k) => `<tr><td class="nu">${k + 1}</td><td><b>${esc(i.n)}</b>${i.top ? ' <em class="bd top">Mais pedido</em>' : ''}</td><td class="nu">${salesOf(i)}</td></tr>`).join('')}</tbody></table></div>
+      <div class="kc"><h3>Reels dos pratos <span>assistiram × pediram</span></h3><table class="pt"><tbody>${Object.entries(S.rv).sort((a, b) => b[1][1] / b[1][0] - a[1][1] / a[1][0]).slice(0, 8).map(([n, [v, p]]) => `<tr><td><b>${esc(n)}</b></td><td class="nu">${v}</td><td class="nu">${p}</td><td class="nu">${v ? Math.round(p / v * 100) : 0}%</td></tr>`).join('')}</tbody></table></div></div>
+      <div class="kc" style="margin-top:14px"><h3>Previsão de pronto agora <span>aprende com a cozinha</span></h3><div class="etak" style="margin:0">${['sushi', 'chapa', 'forno', 'balcao'].map(k => `<span>${STN[k]} <em>${etaNew(k)} min</em></span>`).join('')}</div></div>`;
+  } else if (S.admTab === 'equipe') body = perfPanel();
+  else body = `<div class="kc"><h3>Avaliações <span>${S.fb.filter(f => f.google).length} foram pro Google</span></h3>${S.fb.filter(f => !f.google).map(f => `<div class="tk w"><div class="hd"><span class="ms">${esc(f.where)} · ${'★'.repeat(f.n)}</span><span class="tm">${mins(f.t)} min</span></div><p style="margin:6px 0 0">${esc(f.txt || '(sem comentário)')}</p></div>`).join('') || '<div class="kempty">Notas 4 e 5 vão direto pro Google. Notas baixas chegam só aqui, pro dono resolver antes de virar reclamação pública.</div>'}</div>`;
+  el.innerHTML = `<div class="adm"><div class="kh"><h1 class="h">Painel do dono<p>Rei do Sushi &amp; Massas do Rei · Eusébio</p></h1><a class="abtn" href="#cozinha">Cozinha e vinhos por foto</a></div>
+    <div class="stf">${tabs.map(([k, t]) => `<button data-act="admtab" data-t="${k}" class="${S.admTab === k ? 'on' : ''}">${t}</button>`).join('')}</div>${body}</div>`;
+  const sc = $('#admcat'); if (sc) sc.onchange = () => { S.admCat = sc.value; renderAdmin(); };
+}
+let admEdit = null;
+function openAdmEdit(id) {
+  const it = id ? ITEMS[id] : null; const cs = MENU[S.admHouse].cats;
+  admEdit = { id, img: it ? it.img : null };
+  const pf = it && it.pizza || (!it && (cs.find(c => c.id === (S.admCat !== 'all' ? S.admCat : cs[0].id)) || {}).pizza);
+  const prices = it && it.v ? it.v.map((v, i) => `<div class="field"><label>${esc(v[0])} (R$)</label><input data-ae="v${i}" inputmode="decimal" value="${String(v[1]).replace('.', ',')}"></div>`).join('')
+    : it && it.pizza ? `<div class="grid2"><div class="field"><label>Média (R$)</label><input data-ae="m" inputmode="decimal" value="${String(it.m).replace('.', ',')}"></div><div class="field"><label>Grande (R$)</label><input data-ae="g" inputmode="decimal" value="${String(it.g).replace('.', ',')}"></div></div>`
+    : `<div class="field"><label>Preço (R$)</label><input data-ae="p" inputmode="decimal" value="${it ? String(it.p ?? '').replace('.', ',') : ''}" placeholder="0,00"></div>`;
+  sheet(`<div class="in"><h3 class="h" style="font-size:26px">${it ? 'Editar prato' : 'Novo prato'}</h3>
+    ${it ? '' : `<div class="field"><label>Categoria</label><select data-ae="cat" style="width:100%;height:46px;border-radius:12px;border:1px solid var(--line);padding:0 10px;font-size:16px">${cs.filter(c => !c.pizza).map(c => `<option value="${c.id}" ${S.admCat === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></div>`}
+    <div class="field"><label>Nome</label><input data-ae="n" maxlength="60" value="${esc(it ? it.n : '')}" placeholder="Ex.: Temaki de Atum"></div>
+    <div class="field"><label>Descrição</label><input data-ae="d" maxlength="160" value="${esc(it ? it.d : '')}" placeholder="Ex.: Atum fresco, cream cheese e cebolinha. 200g"></div>
+    ${prices}
+    <div class="field"><label>Foto</label><div style="display:flex;gap:10px;align-items:center"><div class="adm-th" id="aeimg">${admEdit.img ? img(admEdit.img) : '<span>+</span>'}</div><button class="abtn" data-act="aefoto">${admEdit.img ? 'Trocar foto' : 'Tirar ou escolher foto'}</button><input type="file" id="aefile" accept="image/*" class="hide"></div></div>
+    <div class="nferr" id="aeerr"></div>
+    <div class="addrow" style="flex-direction:column;align-items:stretch"><button class="cta" data-act="aesave"><span>${it ? 'Salvar' : 'Publicar no cardápio'}</span><span>aparece na hora</span></button>${it ? `<button class="cta" data-act="aedel" style="background:var(--s2);color:var(--bad);border:1px solid var(--line)"><span>Tirar do cardápio</span><span></span></button>` : ''}</div></div>`);
+  const f = $('#aefile'); if (f) f.onchange = async () => { const file = f.files[0]; if (!file) return; const r = await shrink(file, 420); if (r) { admEdit.img = r.url; $('#aeimg').innerHTML = img(r.url); } };
+  void pf;
+}
+function admSave() {
+  const g = k => { const e = document.querySelector(`[data-ae="${k}"]`); return e ? e.value.trim() : undefined; }; const num = v => parseFloat(String(v || '').replace(/\./g, '').replace(',', '.'));
+  const err = m => { $('#aeerr').textContent = m; };
+  const n = g('n'), d = g('d') || ''; if (!n) return err('Dê um nome ao prato.');
+  const it = admEdit.id ? ITEMS[admEdit.id] : null; const patch = { n, d };
+  if (admEdit.img && (!it || admEdit.img !== it.img)) patch.img = admEdit.img;
+  if (it && it.v) { const v = it.v.map((x, i) => [x[0], num(g('v' + i))]); if (v.some(x => !(x[1] > 0))) return err('Confira os preços.'); patch.v = v; }
+  else if (it && it.pizza) { const m = num(g('m')), gg = num(g('g')); if (!(m > 0 && gg > 0)) return err('Confira os preços.'); patch.m = m; patch.g = gg; }
+  else { const p = num(g('p')); if (!(p > 0)) return err('Ponha o preço.'); patch.p = p; }
+  if (it) moSet(it, patch); else { const id = 'n-' + uid(); const cat = g('cat'); applyMenu([{ id, novo: true, house: S.admHouse, cat, u: now(), ...patch }]); moSet(ITEMS[id], patch, { novo: true, house: S.admHouse, cat }); }
+  closeSheet(); toast(it ? 'Prato atualizado no cardápio' : 'Prato novo publicado no cardápio');
+}
+function admMove(id, dir) { const it = ITEMS[id]; const c = catOf(it); const arr = vis(c); const i = arr.indexOf(it), j = i + dir; if (j < 0 || j >= arr.length || arr[j].top !== it.top) { if (arr[j] && arr[j].top) toast('O “Mais pedido” fica sempre em primeiro'); return; } [arr[i], arr[j]] = [arr[j], arr[i]]; arr.forEach((x, k) => { if (x.ord !== k) moSet(x, { ord: k }); }); }
+
 // ---------- roteamento ----------
 // ---------- GARÇOM ----------
 const MESAS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
@@ -846,7 +937,7 @@ function renderGarcom() {
 function openPicker() {
   const q = S.pq.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const norm = x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const cs = (q ? ['sushi', 'massas'].flatMap(h => MENU[h].cats) : MENU[S.ph].cats).map(c => ({ ...c, itens: c.itens.filter(i => !q || norm(i.n + ' ' + i.d).includes(q)) })).filter(c => c.itens.length);
+  const cs = (q ? ['sushi', 'massas'].flatMap(h => MENU[h].cats) : MENU[S.ph].cats).map(c => ({ ...c, itens: vis(c).filter(i => !i.off && (!q || norm(i.n + ' ' + i.d).includes(q))) })).filter(c => c.itens.length);
   const sh = sheet(`<div class="in"><h3 class="h" style="font-size:28px">Lançar na Mesa ${S.gm}</h3>
     <div class="tabs"><button data-act="ph" data-h="sushi" class="${S.ph === 'sushi' ? 'on' : ''}">Rei do Sushi</button><button data-act="ph" data-h="massas" class="${S.ph === 'massas' ? 'on' : ''}">Massas do Rei</button></div>
     <div class="search" style="margin:0 0 6px"><input id="pq" type="search" placeholder="Digite: temaki, calab, yakis…" value="${esc(S.pq)}" autocomplete="off"></div>
@@ -875,7 +966,7 @@ function payMesa(m) {
   if (m === 'pix') pay(total, done); else done();
 }
 
-const VIEWS = ['cliente', 'tv', 'cozinha', 'garcom', 'proposta'];
+const VIEWS = ['cliente', 'tv', 'cozinha', 'garcom', 'proposta', 'admin'];
 function route() {
   closeSheet(); closeReels(); closeBuilder();
   const v = (location.hash || '#cliente').slice(1); S.view = VIEWS.includes(v) ? v : 'cliente';
@@ -888,6 +979,7 @@ function render() {
   if (S.view === 'tv') renderTV();
   if (S.view === 'cozinha') { if (!document.activeElement || !document.activeElement.matches('#v-cozinha input')) renderKitchen(); }
   if (S.view === 'garcom') { if ((!$('#scrim') || !$('#pq')) && document.activeElement?.id !== 'wname') renderGarcom(); }
+  if (S.view === 'admin') { if (!$('#scrim') && !(document.activeElement && document.activeElement.matches('#v-admin input,#v-admin select'))) renderAdmin(); }
   if (S.view === 'proposta' && !$('#v-proposta').children.length) { renderProposta(); calcOut(); }
 }
 addEventListener('hashchange', route);
@@ -916,6 +1008,17 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) { if (e.target.id === 'scrim') closeSheet(); return; }
   const a = b.dataset.act;
   if (a === 'close') closeSheet();
+  if (a === 'admtab') { S.admTab = b.dataset.t; renderAdmin(); }
+  if (a === 'admh') { S.admHouse = b.dataset.h; S.admCat = 'all'; renderAdmin(); }
+  if (a === 'admauto') autoTop();
+  if (a === 'admnew') openAdmEdit(null);
+  if (a === 'admedit') openAdmEdit(b.dataset.id);
+  if (a === 'admtop') { const it = ITEMS[b.dataset.id]; if (it) { moSet(it, { top: !it.top }); toast(it.top ? it.n + ' agora é o “Mais pedido” e aparece em primeiro' : 'Selo tirado'); } }
+  if (a === 'admdest') { const it = ITEMS[b.dataset.id]; if (it) moSet(it, { dest: !it.dest }); }
+  if (a === 'admup' || a === 'admdown') admMove(b.dataset.id, a === 'admup' ? -1 : 1);
+  if (a === 'aefoto') $('#aefile').click();
+  if (a === 'aesave') admSave();
+  if (a === 'aedel') { const it = ITEMS[admEdit.id]; if (it) { moSet(it, { del: true }); closeSheet(); toast(it.n + ' saiu do cardápio'); } }
   if (a === 'reels') { S.ctx = 'cliente'; openReels(0, 'sushi'); }
   if (a === 'fcat') { const c = b.dataset.c; S.ctx = 'cliente'; S.house = c === 'sushi' ? 'sushi' : 'massas'; flowGo('list', c); }
   if (a === 'fgo') { if (b.dataset.c) S.flow.cat = b.dataset.c; flowGo(b.dataset.to); }
@@ -988,6 +1091,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'auto') S.auto = e.target.checked;
+  if (e.target.dataset.adm === 'off') { const it = ITEMS[e.target.dataset.id]; if (it) { moSet(it, { off: !e.target.checked }); toast(e.target.checked ? it.n + ' voltou ao cardápio' : it.n + ': esgotado hoje'); } }
   if (e.target.dataset.waiter !== undefined) { S.waiter = e.target.value; renderGarcom(); }
   if (e.target.dataset.prn) { S.prn[e.target.dataset.prn] = e.target.value; renderKitchen(); }
   if (e.target.dataset.cook) { S.cook[e.target.dataset.cook] = e.target.value; renderKitchen(); }

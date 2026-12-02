@@ -524,6 +524,28 @@ svg.fly{position:fixed;z-index:99;pointer-events:none}
 .fbuild .fpz{flex:none;width:58px;height:58px;display:grid;place-items:center;font-style:normal}.fbuild .fpz svg{width:58px;height:58px}
 .fbuild span{flex:1}.fbuild b{display:block;font-size:16px;font-weight:800}.fbuild small{display:block;font-size:12.5px;color:var(--mute)}.fbuild em{font-style:normal;font-size:26px;color:var(--acc)}
 .rla .cta,.rla .cta.gold{background:var(--acc);color:#fff}.rli>b small{color:#cfe}
+
+/* ===== Painel do dono ===== */
+#v-admin{background:#fafafa;min-height:calc(100vh - 56px)}
+.adm{max-width:1100px;margin:0 auto;padding:clamp(14px,3vw,32px) max(3vw,12px) 80px}
+.adm-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 4px}.adm-tools .sp{flex:1}
+.adm-tools select{height:42px;border-radius:999px;border:1px solid var(--line);padding:0 14px;font:700 14px Manrope,system-ui;background:#fff}
+.abtn{display:inline-flex;align-items:center;gap:6px;min-height:42px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;font-weight:800;font-size:13.5px;color:var(--ink);text-decoration:none}
+.abtn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.adm-hint{color:var(--mute);font-size:13.5px;margin:6px 0 10px}
+.adm-cat{background:#fff;border:1px solid var(--line);border-radius:16px;padding:6px 14px 4px;margin:12px 0}
+.adm-cat h3{font-size:16px;margin:10px 0 4px}.adm-cat h3 span{color:var(--mute);font-weight:600;font-size:12.5px}
+.adm-row{display:grid;grid-template-columns:52px minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.adm-row.off .adm-th,.adm-row.off .adm-main{opacity:.45}
+.adm-th{width:52px;height:52px;border-radius:12px;overflow:hidden;background:var(--s2);display:grid;place-items:center;font-weight:800;color:var(--mute)}.adm-th img,.adm-th svg{width:100%;height:100%;object-fit:cover}
+.adm-main b{display:block;font-size:14.5px;line-height:1.25}.adm-main small{color:var(--mute);font-size:12.5px}
+.adm-main em{font-style:normal;vertical-align:middle}
+.adm-sw{gap:6px;font-size:12px}.adm-sw i{font-style:normal;font-weight:700;color:var(--mute);min-width:84px}
+.adm-acts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.ib{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:#fff;font-weight:900;color:var(--mute)}.ib.tx{width:auto;padding:0 10px;font-size:12.5px}.ib.on{background:#fff3d6;border-color:#e8b33a;color:#a8740a}.ib:disabled{opacity:.3}
+@media(max-width:640px){.adm-row{grid-template-columns:44px minmax(0,1fr) auto}.adm-th{width:44px;height:44px}.adm-acts{grid-column:1/-1;justify-content:flex-start}.adm-sw i{display:none}}
+.bd.top{color:#a8740a;border-color:#e8b33a;background:#fff6df}.bd.esg{color:#b42318;background:#fdecec}
+.item.off{opacity:.55}.item.off .thumb{filter:grayscale(1)}
 </style>
 <script>/* Dentro do celular da página inicial: só a tela do cliente, sem a barra da demonstração. */if(self!==top)document.documentElement.classList.add('embed')</script>
 <style>.embed #bar{display:none}</style>
@@ -535,7 +557,8 @@ svg.fly{position:fixed;z-index:99;pointer-events:none}
     <button id="sndb" class="sndb" data-act="snd" aria-label="Ligar ou desligar o som"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 5 6 9H3v6h3l5 4z"/><path class="w" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg><span>Som ligado</span></button>
     <a href="#cliente" data-v="cliente">Celular do cliente</a>
     <a href="#tv" data-v="tv">TV do salão</a>
-    <a href="#cozinha" data-v="cozinha">Cozinha e dono</a>
+    <a href="#cozinha" data-v="cozinha">Cozinha</a>
+    <a href="#admin" data-v="admin">Painel do dono</a>
     <a href="#garcom" data-v="garcom">Garçom</a>
     <a href="#proposta" data-v="proposta">Proposta</a>
   </nav>
@@ -577,6 +600,7 @@ svg.fly{position:fixed;z-index:99;pointer-events:none}
   <section id="v-tv" class="hide"></section>
   <section id="v-cozinha" class="hide"></section>
   <section id="v-garcom" class="hide"></section>
+  <section id="v-admin" class="hide"></section>
   <section id="v-proposta" class="hide"></section>
 </main>
 

@@ -8,7 +8,7 @@ const TTL = 12 * 60 * 60 * 1000;
 const MAX_ROOMS = 40;
 const MAX_ITEMS = 400;
 const okRoom = r => typeof r === 'string' && /^[a-z0-9-]{3,40}$/.test(r);
-const empty = () => ({ orders: [], calls: [], fb: [], products: [], counter: 0 });
+const empty = () => ({ orders: [], calls: [], fb: [], products: [], menu: [], counter: 0 });
 
 function mergeList(cur, inc, ver) {
   if (!Array.isArray(inc)) return cur;
@@ -28,6 +28,7 @@ function mergeState(s, d) {
     calls: mergeList(s.calls, d.calls, x => (x.done ? 1 : 0)),
     fb: mergeList(s.fb, d.fb, () => 0),
     products: mergeList(s.products, d.products, x => +x.u || 0),
+    menu: mergeList(s.menu || [], d.menu, x => +x.u || 0),
     counter: Math.max(+s.counter || 0, Math.min(+d.counter || 0, 1e6)),
   };
 }

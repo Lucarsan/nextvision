@@ -140,10 +140,10 @@ const img = (k, cls = '') => k ? `<img class="${cls}" src="${k.startsWith('data:
 
 // ---------- CLIENTE ----------
 function wineCat() { return S.products.length ? { id: 'vinh', nome: 'Carta de vinhos', st: 'balcao', itens: S.products.map(p => ({ id: p.id, n: p.nome, d: [p.tipo, p.uva, [p.pais, p.regiao].filter(Boolean).join(' · '), p.safra].filter(Boolean).join(' · ') + (p.descricao ? '. ' + p.descricao : ''), p: +p.preco || 0, v: +p.taca ? [['Garrafa', +p.preco], ['Taça', +p.taca]] : null, img: p.img, st: 'balcao', house: S.house, wine: p })) } : null; }
-function cats() { const cs = MENU[S.house].cats.slice(); const w = wineCat(); if (w) { w.itens.forEach(i => ITEMS[i.id] = i); cs.splice(cs.length - 1, 0, w); } return cs; }
+function cats() { const fc = S.flow && S.flow.cat; const cs = fc === 'pizza' ? MENU.massas.cats.filter(x => x.pizza) : fc === 'massa' ? MENU.massas.cats.filter(x => !x.pizza) : fc === 'sushi' ? MENU.sushi.cats.slice() : fc === 'all' ? [...MENU.sushi.cats, ...MENU.massas.cats] : MENU[S.house].cats.slice(); if (fc === 'pizza' || fc === 'massa') return cs; const w = wineCat(); if (w) { w.itens.forEach(i => ITEMS[i.id] = i); cs.splice(cs.length - 1, 0, w); } return cs; }
 function renderHouses() {
   $('#houses').innerHTML = ['sushi', 'massas'].map(h => `<button class="house ${S.house === h ? 'on' : ''}" data-act="house" data-h="${h}"><img src="${MENU[h].logo}" alt=""><span><b>${MENU[h].nome}</b><small>${h === 'sushi' ? 'Japonês e chinês' : 'Massas e pizzas'}</small></span></button>`).join('');
-  document.documentElement.style.setProperty('--acc', S.house === 'sushi' ? '#d7262e' : '#e07a2e');
+  document.documentElement.style.setProperty('--acc', '#d7262e');
 }
 function renderModes() {
   $('#modes').innerHTML = MODES.map(m => `<button class="mode ${S.mode === m.id ? 'on' : ''}" data-act="mode" data-m="${m.id}"><b>${m.t}</b><span>${m.d}</span></button>`).join('');
@@ -152,7 +152,7 @@ function renderModes() {
 function itemRow(it) {
   const tags = [it.tag === 'novo' && '<span class="bd novo">Novo</span>', it.tag === 'veg' && '<span class="bd veg">Vegetariano</span>', it.tag === 'premium' && '<span class="bd premium">Premium</span>', it.tag === 'destaque' && '<span class="bd destaque">Destaque</span>', it.m3d && '<span class="bd d3">Ver em 3D</span>'].filter(Boolean).join('');
   const pr = it.pizza ? `<span class="tagp money"><small>M</small> ${brl(it.m)} · <small>G</small> ${brl(it.g)}</span>` : `<span class="tagp money">${it.v ? '<small>a partir de</small> ' : ''}${brl(fromP(it))}</span>`;
-  const th = it.img ? `<div class="thumb">${img(it.img)}${it.m3d ? '<span class="d3m">3D</span>' : ''}</div>` : `<div class="thumb"><div class="ph">${esc(it.n[0])}</div>${it.m3d ? '<span class="d3m">3D</span>' : ''}</div>`;
+  const th = it.pizza && !it.img && !/creme de leite/i.test(it.d) ? `<div class="thumb pzt">${miniPizza(descToppings(it.d))}</div>` : it.img ? `<div class="thumb">${img(it.img)}${it.m3d ? '<span class="d3m">3D</span>' : ''}</div>` : `<div class="thumb"><div class="ph">${esc(it.n[0])}</div>${it.m3d ? '<span class="d3m">3D</span>' : ''}</div>`;
   return `<button class="item" data-act="item" data-id="${esc(it.id)}"><div><div class="t">${esc(it.n)}</div><div class="d">${esc(it.d)}</div><div class="p">${pr}${tags}</div></div>${th}</button>`;
 }
 function renderMenu() {
@@ -161,7 +161,7 @@ function renderMenu() {
   let cs = cats();
   if (q) { const all = ['sushi', 'massas'].flatMap(h => (h === S.house ? cs : MENU[h].cats)); cs = all.map(c => ({ ...c, itens: c.itens.filter(i => norm(i.n + ' ' + i.d).includes(q)) })).filter(c => c.itens.length); }
   $('#chips').innerHTML = cs.map(c => `<button data-act="chip" data-c="${c.id}">${esc(c.nome)}</button>`).join('');
-  $('#menu').innerHTML = cs.length ? cs.map(c => `<section class="cat" id="cat-${c.id}"><h2 class="h">${esc(c.nome)}</h2>${c.id === 'tema' ? '<div class="hint">Hot adiciona R$ 3,00 por unidade.</div>' : ''}${c.pizza ? '<div class="hint">Média 25 cm · Grande 35 cm</div><button class="pzfrom" data-act="pizza"><b>Meio a meio ou do seu jeito</b><span>Monte a pizza vendo os ingredientes caírem</span></button>' : ''}${c.itens.map(itemRow).join('')}</section>`).join('') : `<div class="empty">Nada encontrado para “${esc(S.q)}”.</div>`;
+  $('#menu').innerHTML = cs.length ? cs.map(c => `<section class="cat" id="cat-${c.id}"><h2 class="h">${esc(c.nome)}</h2>${c.id === 'tema' ? '<div class="hint">Hot adiciona R$ 3,00 por unidade.</div>' : ''}${c.pizza ? '<div class="hint">Média 25 cm · Grande 35 cm</div>' : ''}${c.itens.map(itemRow).join('')}</section>`).join('') : `<div class="empty">Nada encontrado para “${esc(S.q)}”.</div>`;
   spy();
 }
 let spyObs;
@@ -188,11 +188,12 @@ function renderCliente() { renderHouses(); renderModes(); renderMenu(); renderCa
 let cur = null;
 function openItem(id) {
   const it = ITEMS[id]; if (!it) return;
+  if (it.monte) { closeReels(); openMassa(Math.max(0, EXECS().indexOf(it))); return; }
   cur = { it, q: 1 };
   const g = [];
   if (it.v) g.push(`<div class="grp"><h4>Escolha uma opção <small>obrigatório</small></h4>${it.v.map((v, i) => `<label class="opt"><input type="radio" name="v" value="${i}" ${i ? '' : 'checked'}><span class="l">${esc(v[0])}</span><span class="r money">${brl(v[1])}</span></label>`).join('')}</div>`);
   if (it.pizza) {
-    g.push(`<button type="button" class="pzfrom" data-act="pzfrom" data-f="${esc(it.n)}"><b>Quer meio a meio ou do seu jeito?</b><span>Abrir o montador com ${esc(it.n)}</span></button>`);
+    g.push(`<button type="button" class="pzfrom" data-act="pzfrom" data-f="${esc(it.n)}"><b>Meio a meio ou mudar ingredientes?</b><span>Abrir o montador com ${esc(it.n)}</span></button>`);
     g.push(`<div class="grp"><h4>Tamanho</h4><div class="grid2"><label class="opt"><input type="radio" name="size" value="m"><span class="l">Média · 25 cm</span></label><label class="opt"><input type="radio" name="size" value="g" checked><span class="l">Grande · 35 cm</span></label></div></div>`);
     g.push(`<div class="grp"><h4>Borda recheada <small>opcional</small></h4>${BORDAS.map((b, i) => `<label class="opt"><input type="radio" name="borda" value="${i}" ${i ? '' : 'checked'}><span class="l">${b[0]}</span><span class="r money">${b[1] ? '+ ' + brl(b[1]) : ''}</span></label>`).join('')}</div>`);
   }
@@ -467,7 +468,7 @@ function renderProposta() {
   <p><a class="cta2" href="#cliente">Testar como cliente</a><a class="cta2 l" href="#tv">Ver a TV</a><a class="cta2 l" href="#cozinha">Ver a cozinha</a><a class="cta2 l" href="#garcom">Ver o app do garçom</a></p>
   <h2>A noite no Rei do Sushi</h2>
   <p>Tudo o que o sistema faz, na ordem em que o cliente vive a noite. Toque em cada passo para ver funcionando.</p>
-  <div class="noite"><div class="np"><div class="nn">1</div><div><h3>Chega e senta <span class="pl essencial">Essencial</span></h3><p>Encosta o celular na plaquinha (NFC) ou aponta para o QR. O cardápio abre já sabendo a mesa.</p><button class="cta2" data-act="xgo" data-to="cliente">Abrir o cardápio</button></div></div><div class="np"><div class="nn">2</div><div><h3>Escolhe <span class="pl completo">Completo</span></h3><p>Lista com fotos e busca, ou os Reels dos pratos: deslizando, prato por prato, com “peça junto”. A barca aparece em 3D em cima da mesa.</p><button class="cta2" data-act="xgo" data-to="reels">Ver os Reels</button></div></div><div class="np"><div class="nn">3</div><div><h3>Monta <span class="pl completo">Completo</span></h3><p>Monte sua pizza (meio a meio, borda) ou sua massa, vendo os ingredientes caírem. Quem não quer montar pede a pronta da casa num toque.</p><button class="cta2" data-act="xgo" data-to="pizza">Montar uma pizza</button></div></div><div class="np"><div class="nn">4</div><div><h3>Pede e sabe quando fica pronto <span class="pl completo">Completo</span></h3><p>“Pronto em 15–20 min” no celular e na TV, calculado pelo tempo real da cozinha. A TV mostra a bancada preparando.</p><button class="cta2" data-act="xgo" data-to="tv">Ver a TV</button></div></div><div class="np"><div class="nn">5</div><div><h3>Precisa de algo <span class="pl essencial">Essencial</span></h3><p>Chama o garçom: vibra no celular dele e aparece na TV.</p><button class="cta2" data-act="xgo" data-to="garcom">Ver o app do garçom</button></div></div><div class="np"><div class="nn">6</div><div><h3>Ficou pronto e foi embora <span class="pl essencial">Essencial</span></h3><p>Aviso no celular, conta fechada pelo garçom ou pelo celular, avaliação boa vai para o Google.</p><button class="cta2" data-act="xgo" data-to="cozinha">Ver cozinha e painel do dono</button></div></div></div>
+  <div class="noite"><div class="np"><div class="nn">1</div><div><h3>Chega e senta <span class="pl essencial">Essencial</span></h3><p>Encosta o celular na plaquinha (NFC) ou aponta para o QR. O cardápio abre já sabendo a mesa.</p><button class="cta2" data-act="xgo" data-to="cliente">Abrir o cardápio</button></div></div><div class="np"><div class="nn">2</div><div><h3>Escolhe <span class="pl completo">Completo</span></h3><p>A pergunta é uma só: sushi, pizza ou massa? Abre a lista daquele tipo, limpa e com foto. Quem quiser troca para o vídeo dos pratos, deslizando, com “peça junto”.</p><button class="cta2" data-act="xgo" data-to="reels">Ver o vídeo dos pratos</button></div></div><div class="np"><div class="nn">3</div><div><h3>Monta <span class="pl completo">Completo</span></h3><p>Se quiser, monta a pizza (meio a meio, borda) ou a massa, com o prato sempre à vista e cada ingrediente caindo nele. Quem não quer montar pede da lista num toque.</p><button class="cta2" data-act="xgo" data-to="pizza">Montar uma pizza</button></div></div><div class="np"><div class="nn">4</div><div><h3>Pede e sabe quando fica pronto <span class="pl completo">Completo</span></h3><p>“Pronto em 15–20 min” no celular e na TV, calculado pelo tempo real da cozinha. A TV mostra a bancada preparando.</p><button class="cta2" data-act="xgo" data-to="tv">Ver a TV</button></div></div><div class="np"><div class="nn">5</div><div><h3>Precisa de algo <span class="pl essencial">Essencial</span></h3><p>Chama o garçom: vibra no celular dele e aparece na TV.</p><button class="cta2" data-act="xgo" data-to="garcom">Ver o app do garçom</button></div></div><div class="np"><div class="nn">6</div><div><h3>Ficou pronto e foi embora <span class="pl essencial">Essencial</span></h3><p>Aviso no celular, conta fechada pelo garçom ou pelo celular, avaliação boa vai para o Google.</p><button class="cta2" data-act="xgo" data-to="cozinha">Ver cozinha e painel do dono</button></div></div></div>
   <div class="planos"><div><h3>Essencial · R$ 300 por unidade</h3><p>Cardápio no QR e NFC, pedido pelo celular, aviso de pronto, chamar garçom com vibração e TV, app do garçom, cozinha por bancada e TV do salão, PDV com WhatsApp e telefone, caixa, avaliações no Google, relatórios.</p></div>
   <div class="cpl"><h3>Completo · R$ 400 por unidade</h3><p>Tudo do Essencial e mais: <b>Reels dos pratos</b> (vídeo da bancada), <b>Monte sua pizza e sua massa</b> com meio a meio, <b>previsão de pronto que aprende com a cozinha</b>, câmera da bancada na TV, pratos em 3D na mesa, vinhos por foto, metas por cozinheiro, delivery (site, iFood, motoboys), fidelidade, painel da rede e relatório mensal: o que mais vende, os vídeos que viram pedido e os horários em que a cozinha atrasa.</p></div></div>
 
@@ -572,15 +573,15 @@ const REELS = [
   ['Pizza do Rei', 'Premium', 'Taça da Felicidade'],
 ].map(([n, tag, junto]) => ({ it: XN(n), tag, junto: XN(junto) })).filter(r => r.it && (r.it.img || r.it.pizza));
 S.rv = { 'Combinado da Barca': [214, 31], 'Combinado do Rei': [388, 74], 'Combinado Hot': [251, 40], 'Cupmaki do Rei': [173, 22], 'Teppan de Filé Mignon': [140, 19], 'Temaki Crock': [196, 37], 'Poke do Rei': [121, 15], 'Pizza do Rei': [167, 26] };
-let rlTimer = null, rlObs = null, rlCur = 0, rlPaused = false;
-function openReels(start = 0) {
-  closeReels();
+let rlTimer = null, rlObs = null, rlCur = 0, rlPaused = false, RL = REELS, rlCat = 'sushi';
+function openReels(start = 0, cat = 'sushi') {
+  closeReels(); rlCat = cat; RL = REELS_BY[cat] || REELS;
   const steam = it => ['chapa', 'forno'].includes(it.st) ? '<div class="stm"><i></i><i></i><i></i></div>' : '';
-  const html = REELS.map((r, i) => { const it = r.it; return `<section class="rls" data-i="${i}"><div class="rlm k${i % 4}"><img class="rbg" src="img/${it.img || 'pizza-trad'}.jpg" alt=""><div class="rfg"><img src="img/${it.img || 'pizza-trad'}.jpg" alt=""><span class="shine"></span></div>${steam(it)}</div><div class="rlg"></div>
-    <div class="rli"><div class="rlbs"><span class="rlb">REELS DO PRATO</span><span class="rlt">${esc(r.tag)}</span></div><h3>${esc(it.n)}</h3><b class="money">${it.pizza ? 'G ' + brl(it.g) : (it.v ? '<small>a partir de</small> ' : '') + brl(fromP(it))}</b><p>${esc(it.d)}</p>
+  const html = RL.map((r, i) => { const it = r.it; return `<section class="rls" data-i="${i}"><div class="rlm k${i % 4}">${it.pizza ? `<div class="rpzbg"></div><div class="rpz">${miniPizza(descToppings(it.d))}</div>` : `<img class="rbg" src="img/${it.img}.jpg" alt=""><div class="rfg"><img src="img/${it.img}.jpg" alt=""><span class="shine"></span></div>`}${steam(it)}</div><div class="rlg"></div>
+    <div class="rli"><div class="rlbs"><span class="rlb">REELS DO PRATO</span><span class="rlt">${esc(r.tag)}</span></div><h3>${esc(it.n)}</h3><b class="money">${it.pizza ? '<small>grande</small> ' + brl(it.g) : (it.v ? '<small>a partir de</small> ' : '') + brl(fromP(it))}</b><p>${esc(it.d.replace(/^Molho especial de tomate, /, ''))}</p>
     <div class="rla"><button class="cta gold" data-act="rlpedir" data-id="${esc(it.id)}"><span>Pedir este</span><span>+</span></button>${r.junto ? `<button class="rlj" data-act="rlpedir" data-id="${esc(r.junto.id)}" data-junto="1">Peça junto: <b>${esc(r.junto.n)}</b> · ${brl(fromP(r.junto) || r.junto.g || 0)}</button>` : ''}</div></div>
     ${i === 0 ? '<div class="rlhint">Deslize para o próximo prato ⌄</div>' : ''}</section>`; }).join('');
-  $('#layer').insertAdjacentHTML('afterbegin', `<div class="rl" id="rl" role="dialog" aria-label="Reels dos pratos"><div class="rlbar">${REELS.map((_, i) => `<span><i id="rlp${i}"></i></span>`).join('')}</div><div class="rltop"><span class="rlc" id="rlc">1 de ${REELS.length}</span><span class="rln">Demo com as fotos do cardápio impresso · na casa: vídeo do prato feito na bancada, em tela cheia</span><button class="rlx" data-act="rlx" aria-label="Fechar">×</button></div><div class="rlsc" id="rlsc">${html}</div></div>`);
+  $('#layer').insertAdjacentHTML('afterbegin', `<div class="rl" id="rl" role="dialog" aria-label="Reels dos pratos"><div class="rlbar">${RL.map((_, i) => `<span><i id="rlp${i}"></i></span>`).join('')}</div><div class="rltop"><div class="rltabs"><button data-act="rllista">Lista</button><button class="on">Vídeo</button></div><span class="rlc" id="rlc">1 de ${RL.length}</span><button class="rlx" data-act="rlx" aria-label="Fechar">×</button></div><div class="rlsc" id="rlsc">${html}</div></div>`);
   const sc = $('#rlsc');
   rlObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && e.intersectionRatio > .6) rlShow(+e.target.dataset.i); }), { root: sc, threshold: [.6] });
   sc.querySelectorAll('.rls').forEach(s => rlObs.observe(s));
@@ -588,9 +589,9 @@ function openReels(start = 0) {
   if (start) sc.children[start].scrollIntoView(); rlShow(start);
 }
 function rlShow(i, resume) {
-  if (i !== rlCur || !resume) { const n = REELS[i].it.n; S.rv[n] = S.rv[n] || [0, 0]; if (!resume) S.rv[n][0]++; }
-  rlCur = i; const c = $('#rlc'); if (c) c.textContent = (i + 1) + ' de ' + REELS.length;
-  REELS.forEach((_, k) => { const p = $('#rlp' + k); if (p) { p.style.transition = 'none'; p.style.width = k < i ? '100%' : '0'; } });
+  if (i !== rlCur || !resume) { const n = RL[i].it.n; S.rv[n] = S.rv[n] || [0, 0]; if (!resume) S.rv[n][0]++; }
+  rlCur = i; const c = $('#rlc'); if (c) c.textContent = (i + 1) + ' de ' + RL.length;
+  RL.forEach((_, k) => { const p = $('#rlp' + k); if (p) { p.style.transition = 'none'; p.style.width = k < i ? '100%' : '0'; } });
   clearTimeout(rlTimer); if (rlPaused) return;
   requestAnimationFrame(() => requestAnimationFrame(() => { const p = $('#rlp' + i); if (p) { p.style.transition = 'width 7s linear'; p.style.width = '100%'; } }));
   rlTimer = setTimeout(() => { const sc = $('#rlsc'); if (!sc || rlPaused || $('#scrim')) return; const nx = sc.children[i + 1]; if (nx) nx.scrollIntoView({ behavior: 'smooth' }); }, 7000);
@@ -605,14 +606,7 @@ const PZ_CASA = [['Mussarela', { mussarela: 2, tomate: 1, azeitona: 1 }], ['Cala
 const PZ_N = { mussarela: 30, calabresa: 9, pepperoni: 11, frango: 16, bacon: 10, carnesol: 12, requeijao: 9, cebola: 8, tomate: 7, azeitona: 10, champ: 8, milho: 26, manjericao: 7 };
 let PZ = null;
 const pzHalf = () => ({ flavor: null, ing: {} });
-function casaPrice(fl, size) { const it = XN(fl) || XN('Pizza ' + fl); if (it && it.m) return size === 'm' ? it.m : it.g; const f = PZ_CASA.find(x => x[0] === fl); let p = PZ_BASE[size]; for (const k in f[1]) p += PZ_PRICE[k] * f[1][k]; return Math.round(p * 10) / 10 - .1; }
-function halfPrice(h) { const base = h.flavor ? casaPrice(h.flavor, PZ.size) : PZ_BASE[PZ.size]; const fl = h.flavor ? PZ_CASA.find(x => x[0] === h.flavor)[1] : {}; let x = 0; for (const k in h.ing) x += Math.max(0, h.ing[k] - (fl[k] || 0)) * PZ_PRICE[k] * (PZ.size === 'm' ? .8 : 1); return base + x; }
 function pzTotal() { const b = BORDAS[PZ.borda][1]; return (PZ.meio ? Math.max(halfPrice(PZ.h.a), halfPrice(PZ.h.b)) : halfPrice(PZ.h.a)) + b; }
-function halfDesc(h) {
-  const fl = h.flavor ? PZ_CASA.find(x => x[0] === h.flavor)[1] : null;
-  if (fl) { const add = Object.keys(h.ing).filter(k => h.ing[k] > (fl[k] || 0)).map(k => PZ_NAME[k].toLowerCase() + (h.ing[k] > 1 ? ' ×2' : '')); const rem = Object.keys(fl).filter(k => !h.ing[k]).map(k => 'sem ' + PZ_NAME[k].toLowerCase()); return h.flavor + (add.length ? ' + ' + add.join(', ') : '') + (rem.length ? ' (' + rem.join(', ') + ')' : ''); }
-  const l = Object.keys(h.ing).filter(k => h.ing[k]).map(k => PZ_NAME[k].toLowerCase() + (h.ing[k] > 1 ? ' ×2' : '')); return l.length ? 'Montada: ' + l.join(', ') : 'Só molho';
-}
 function pzDesc() { const sz = PZ.size === 'm' ? 'Média 25 cm' : 'Grande 35 cm'; const b = BORDAS[PZ.borda]; return [sz, PZ.meio ? 'meio a meio: ½ ' + halfDesc(PZ.h.a) + ' / ½ ' + halfDesc(PZ.h.b) : halfDesc(PZ.h.a), b[1] ? 'borda ' + b[0].toLowerCase() : ''].filter(Boolean).join(' · '); }
 function piece(k, x, y, r, a) {
   const R = (v) => v.toFixed(1), t = `transform="translate(${R(x)} ${R(y)}) rotate(${Math.round(a)})"`;
@@ -656,32 +650,6 @@ function pzSVG(drop) {
   ${PZ.meio ? '<line x1="120" y1="22" x2="120" y2="218" stroke="#fff" stroke-width="2" stroke-dasharray="5 5" opacity=".8"/>' : ''}</svg>`;
 }
 const icoSVG = k => `<svg viewBox="-12 -12 24 24" width="30" height="30">${k === 'mussarela' ? piece(k, -3, -3, .4, 20) + piece(k, 3, 2, .6, -30) + piece(k, -2, 5, .3, 60) : k === 'milho' ? piece(k, -4, 0, 0, 0) + piece(k, 2, -3, 0, 0) + piece(k, 3, 3, 0, 0) : piece(k, 0, 0, .5, 15)}</svg>`;
-function openPizza(flavor) {
-  PZ = { size: 'g', meio: false, side: 'a', borda: 0, h: { a: pzHalf(), b: pzHalf() } };
-  if (flavor) pzSetFlavor(flavor, true);
-  sheet(`<div class="pzb" id="pzb"></div>`, 'pzsheet');
-  paintPizza();
-}
-function pzSetFlavor(fl, quiet) { const h = PZ.h[PZ.meio ? PZ.side : 'a']; const f = PZ_CASA.find(x => x[0] === fl); if (!f) return; h.flavor = fl; h.ing = { ...f[1] }; if (!quiet) paintPizza('flavor'); }
-function paintPizza(drop) {
-  const el = $('#pzb'); if (!el) return; const h = PZ.h[PZ.meio ? PZ.side : 'a'];
-  el.innerHTML = `<div class="pzh"><div><h3 class="h">Monte sua pizza</h3><p>Escolha uma pronta da casa ou monte do seu jeito.</p></div><div class="seg">${[['m', 'Média'], ['g', 'Grande']].map(([k, t]) => `<button data-act="pzsize" data-s="${k}" class="${PZ.size === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>
-  <div class="pzstage ${drop === 'bake' ? 'bake' : ''}">${pzSVG(drop)}${drop === 'bake' ? '<div class="pzbk">Assando…</div>' : ''}</div>
-  <div class="pzmeio"><label class="sw"><input type="checkbox" id="pzm" ${PZ.meio ? 'checked' : ''}><span></span>Meio a meio</label>${PZ.meio ? `<div class="seg">${['a', 'b'].map((s, i) => `<button data-act="pzside" data-s="${s}" class="${PZ.side === s ? 'on' : ''}">Metade ${i + 1}<small>${esc(PZ.h[s].flavor || (Object.keys(PZ.h[s].ing).length ? 'montada' : 'vazia'))}</small></button>`).join('')}</div>` : ''}</div>
-  <div class="pzsec"><h4>Pronta da casa <small>um toque e está montada${PZ.meio ? ' nesta metade' : ''}</small></h4><div class="pzcasa">${PZ_CASA.map(([n]) => `<button data-act="pzcasa" data-f="${esc(n)}" class="${h.flavor === n ? 'on' : ''}"><b>${esc(n)}</b><span class="money">${brl(casaPrice(n, PZ.size))}</span></button>`).join('')}</div></div>
-  <div class="pzsec"><h4>Do seu jeito <small>toque para pôr, de novo para dobrar${h.flavor ? ' · ' + esc(h.flavor) + ' já vem com os marcados' : ''}</small></h4><div class="pzing">${PZ_ING.map(([k, n, p]) => { const c = h.ing[k] || 0; return `<div class="pzi ${c ? 'on' : ''}"><button class="pzadd" data-act="pzing" data-k="${k}">${icoSVG(k)}<b>${n}</b><small class="money">+ ${brl(p * (PZ.size === 'm' ? .8 : 1))}</small>${c ? `<em>${c > 1 ? '×2' : '✓'}</em>` : ''}</button>${c ? `<button class="pzrm" data-act="pzrm" data-k="${k}" aria-label="Tirar ${n}">−</button>` : ''}</div>`; }).join('')}</div></div>
-  <div class="pzsec"><h4>Borda</h4><div class="pzcasa bdr">${BORDAS.map((b, i) => `<button data-act="pzborda" data-i="${i}" class="${PZ.borda === i ? 'on' : ''}"><b>${b[0]}</b><span class="money">${b[1] ? '+ ' + brl(b[1]) : ''}</span></button>`).join('')}</div></div>
-  <div class="pzsum"><b>Vai para a cozinha assim:</b> ${esc(pzDesc())}${PZ.meio ? '<br><small>No meio a meio vale o preço da metade mais cara.</small>' : ''}<br><small>Preços dos adicionais de exemplo; a casa define os dela.</small></div>
-  <div class="addrow pzfoot"><button class="cta" data-act="pzok" ${Object.keys(PZ.h.a.ing).length || PZ.h.a.flavor ? '' : 'disabled'}><span>${PZ.h.a.flavor && !PZ.meio ? 'Pedir ' + esc(PZ.h.a.flavor) : 'Adicionar ao pedido'}</span><span class="money">${brl(pzTotal())}</span></button></div>`;
-  const m = $('#pzm'); if (m) m.onchange = () => { PZ.meio = m.checked; PZ.side = 'a'; if (PZ.meio && !Object.keys(PZ.h.b.ing).length && !PZ.h.b.flavor) PZ.h.b = pzHalf(); paintPizza(); };
-}
-function pzAdd() {
-  const name = PZ.meio ? 'Pizza meio a meio' : PZ.h.a.flavor ? 'Pizza ' + PZ.h.a.flavor : 'Pizza montada';
-  const it = { uid: uid(), key: 'pz-' + uid(), n: name, opt: pzDesc(), unit: Math.round(pzTotal() * 100) / 100, q: 1, st: 'forno', obs: '' };
-  paintPizza('bake'); const btn = document.querySelector('[data-act=pzok]'); if (btn) btn.disabled = true;
-  setTimeout(() => { (S.ctx === 'garcom' ? S.wcart : S.cart).push(it); closeSheet(); toast('1× ' + name + ' no pedido'); if (S.ctx === 'garcom') renderGarcom(); else renderCart(); }, 1300);
-}
-
 // ---------- MONTE SUA MASSA (visual no prato) ----------
 const MS_SAUCE = { Bolonhesa: '#8c2e1a', Branco: '#f3ead2', Pomodoro: '#c9341f', Alfredo: '#efdfb0', 'Rosé': '#e7907d' };
 const MS_ING = { Frango: ['frango'], 'Carne moída': ['dot', '#6b3a24', 26], Bacon: ['bacon'], Calabresa: ['calabresa'], 'Camarão': ['cam'], 'Carne de sol': ['carnesol'], Presunto: ['rect', '#f1a59e'], Champignon: ['champ'], 'Brócolis': ['broc'], 'Tomate seco': ['rect', '#9e2617'], Milho: ['milho'], Ervilha: ['dot', '#6fae3e', 20], Azeitona: ['azeitona'], Cebola: ['cebola'], 'Queijo coalho': ['cube'], Palmito: ['palm'] };
@@ -692,7 +660,7 @@ function massaSVG(fd) {
   const rnd = XSEED(massa); let pasta = '';
   if (massa === 'Penne') for (let i = 0; i < 46; i++) { const a = rnd() * 6.28, r = Math.sqrt(rnd()) * 70; pasta += `<g transform="translate(${(120 + Math.cos(a) * r).toFixed(1)} ${(120 + Math.sin(a) * r).toFixed(1)}) rotate(${(rnd() * 360) | 0})"><rect x="-11" y="-4.2" width="22" height="8.4" rx="3" fill="#f0cf86" stroke="#c99a48" stroke-width=".8"/><path d="M-6-4v8M0-4v8M6-4v8" stroke="#d9ad5c" stroke-width=".8"/></g>`; }
   else { const w = massa === 'Fettuccine' ? 6.5 : massa === 'Talharim' ? 4.4 : 2.6, n = massa === 'Spaghetti' ? 34 : 22; for (let i = 0; i < n; i++) { const cx = 120 + (rnd() - .5) * 60, cy = 120 + (rnd() - .5) * 60, r1 = 20 + rnd() * 48; pasta += `<path d="M${(cx - r1).toFixed(1)} ${cy.toFixed(1)} C${(cx - r1 * .4).toFixed(1)} ${(cy - r1 * 1.1).toFixed(1)} ${(cx + r1).toFixed(1)} ${(cy - r1 * .7).toFixed(1)} ${(cx + r1 * .8).toFixed(1)} ${(cy + r1 * .3).toFixed(1)} S${(cx - r1 * .2).toFixed(1)} ${(cy + r1 * .9).toFixed(1)} ${(cx - r1 * .6).toFixed(1)} ${(cy + r1 * .2).toFixed(1)}" fill="none" stroke="#f0cf86" stroke-width="${w}" stroke-linecap="round" opacity=".95"/>`; } }
-  const sauce = mol.map((m, i) => { const r2 = XSEED(m + i); let s = ''; for (let k = 0; k < 9; k++) { const x = (mol.length > 1 ? (i ? 140 : 100) : 120) + (r2() - .5) * (mol.length > 1 ? 50 : 80), y = 120 + (r2() - .5) * 80; s += `<circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(12 + r2() * 14).toFixed(0)}" fill="${MS_SAUCE[m] || '#c9341f'}" opacity=".82"/>`; } return `<g class="tp ${msLast === 'molho' ? 'drop' : ''}">${s}</g>`; }).join('');
+  const sauce = mol.map((m, i) => { const r2 = XSEED(m + i); let s = ''; for (let k = 0; k < 26; k++) { const x = (mol.length > 1 ? (i ? 140 : 100) : 120) + (r2() - .5) * (mol.length > 1 ? 60 : 100), y = 120 + (r2() - .5) * 100; s += `<ellipse cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" rx="${(6 + r2() * 9).toFixed(0)}" ry="${(4 + r2() * 6).toFixed(0)}" fill="${MS_SAUCE[m] || '#c9341f'}" opacity=".7"/>`; } return `<g class="tp ${msLast === 'molho' ? 'drop' : ''}">${s}</g>`; }).join('');
   const shp = (spec, x, y, a) => { const [t, c, n] = spec; const tr = `transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${a | 0})"`;
     if (t === 'dot') return `<circle ${tr} r="2.6" fill="${c}"/>`; if (t === 'rect') return `<rect ${tr} x="-5" y="-2.5" width="10" height="5" rx="1.5" fill="${c}"/>`;
     if (t === 'cam') return `<path ${tr} d="M-6 2 A6 6 0 1 1 5 -3" fill="none" stroke="#f08a5d" stroke-width="4.5" stroke-linecap="round"/>`;
@@ -718,6 +686,129 @@ function massaPreset(i) {
   calc(); msLast = 'massa'; paintMassa();
 }
 const massaBox = it => `<div id="msv" class="msv"><div class="msp"></div><div class="mspre"><span>Pronta da casa (um toque):</span>${MS_PRESET.map((p, i) => `<button type="button" data-act="mspre" data-i="${i}">${p[0]}</button>`).join('')}</div></div>`;
+
+// ---------- FLUXO GUIADO DO CLIENTE (o que você quer comer hoje?) ----------
+const MASS_NAMES = { sushi: 'Sushi', massa: 'Massas', pizza: 'Pizzas' };
+S.flow = { step: 'home', cat: null };
+const SAVORY = () => MENU.massas.cats.filter(c => c.pizza && c.id !== 'pdoc').flatMap(c => c.itens);
+function descToppings(d) {
+  const s = String(d || '').toLowerCase().replace('molho especial de tomate', '').replace('tomate seco', 'tomateseco'); const o = {};
+  const m = [['mussarela', 'mussarela'], ['calabresa', 'calabresa'], ['pepperoni', 'pepperoni'], ['frango', 'frango'], ['bacon', 'bacon'], ['carne de sol', 'carnesol'], ['requeijão', 'requeijao'], ['cream cheese', 'requeijao'], ['cheddar', 'requeijao'], ['cebola', 'cebola'], ['tomate', 'tomate'], ['azeitona', 'azeitona'], ['champignon', 'champ'], ['milho', 'milho'], ['manjericão', 'manjericao']];
+  for (const [w, k] of m) if (s.includes(w)) o[k] = 1;
+  if (!o.mussarela) o.mussarela = 1; return o;
+}
+const miniPizza = (ing, size = 'g') => { const keep = PZ; PZ = { size, meio: false, side: 'a', borda: 0, h: { a: { flavor: null, ing }, b: pzHalf() } }; const s = pzSVG(); PZ = keep; return s; };
+function flowGo(step, cat) { S.flow = { step, cat: cat || S.flow.cat }; S.q = ''; const q = $('#q'); if (q) q.value = ''; S.dirtyMenu = true; renderFlow(); const ph = $('#phone'); if (matchMedia('(min-width:960px)').matches) ph.scrollTop = 0; else scrollTo(0, 0); }
+function renderFlow() {
+  const ph = $('#phone'), f = $('#flow'); if (!f) return; const st = S.flow.step, cat = S.flow.cat; ph.dataset.step = st;
+  const back = to => `<button class="fback" data-act="fgo" data-to="${to}" aria-label="Voltar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>`;
+  if (st === 'home') {
+    f.innerHTML = `<h1 class="fq">O que você quer comer hoje?</h1>
+    <div class="fcards">
+      <button class="fcard" data-act="fcat" data-c="sushi"><span><b>Sushi</b><small>Combinados, temakis, hots e pratos quentes</small></span><img src="img/comb-rei.jpg" alt=""></button>
+      <button class="fcard" data-act="fcat" data-c="pizza"><span><b>Pizza</b><small>Monte a sua ou escolha uma da casa</small></span><i class="fpz">${miniPizza({ mussarela: 1, calabresa: 1, cebola: 1, azeitona: 1 })}</i></button>
+      <button class="fcard" data-act="fcat" data-c="massa"><span><b>Massa</b><small>Monte a sua ou escolha uma da casa</small></span><img src="img/carbonara.jpg" alt=""></button>
+    </div>
+    <button class="flink" data-act="fgo" data-to="list" data-c="all">Ver o cardápio completo, bebidas e sobremesas</button>`;
+  } else if (st === 'pick') {
+    const n = cat === 'pizza' ? 'sua pizza' : 'sua massa';
+    f.innerHTML = `<div class="fhead">${back('home')}<h1 class="fq sm">Como você quer ${n}?</h1></div>
+    <div class="fcards">
+      <button class="fcard big" data-act="fbuild"><span><b>Montar do meu jeito</b><small>${cat === 'pizza' ? 'Escolha os ingredientes e veja cada um cair na pizza. Dá para fazer meio a meio.' : 'Escolha a massa, o molho e os ingredientes e veja o prato se formando.'}</small></span><i class="fpz">${cat === 'pizza' ? miniPizza({ mussarela: 1, tomate: 1, manjericao: 1 }) : massaSVG(fdOf({ massa: 0, molho: [2], ingr: [7, 12, 14] }))}</i></button>
+      <button class="fcard big" data-act="fsug"><span><b>Sugestões da casa</b><small>As ${cat === 'pizza' ? 'pizzas' : 'massas'} que a casa mais recomenda, em vídeo, deslizando.</small></span><i class="fplay">▶</i></button>
+    </div>`;
+  } else {
+    const title = cat === 'all' ? 'Cardápio completo' : MASS_NAMES[cat];
+    const build = cat === 'pizza' || cat === 'massa';
+    f.innerHTML = `<div class="fhead">${back('home')}<h1 class="fq sm">${title}</h1></div>
+    ${cat === 'all' ? '' : `<div class="ftabs"><button class="on">Lista</button><button data-act="fsug">▶ Ver em vídeo</button></div>`}
+    ${build ? `<button class="fbuild" data-act="fbuild"><i class="fpz">${cat === 'pizza' ? miniPizza({ mussarela: 1, tomate: 1, manjericao: 1 }) : massaSVG(fdOf({ massa: 0, molho: [2], ingr: [7, 12, 14] }))}</i><span><b>Montar ${cat === 'pizza' ? 'a minha pizza' : 'a minha massa'}</b><small>${cat === 'pizza' ? 'Escolha os ingredientes, dá para fazer meio a meio' : 'Escolha massa, molho e ingredientes'}</small></span><em>›</em></button>` : ''}`;
+  }
+  const qi = $('#q'); if (qi) qi.placeholder = cat === 'pizza' ? 'Buscar pizza: calabresa, frango…' : cat === 'massa' ? 'Buscar massa: carbonara, camarão…' : cat === 'sushi' ? 'Buscar: temaki, hot, combinado…' : 'Buscar no cardápio';
+  if (st === 'list') { if (S.dirtyMenu || !$('#menu').children.length) { renderMenu(); S.dirtyMenu = false; } }
+}
+const fdOf = o => ({ get: k => o[k], getAll: k => [].concat(o[k] ?? []) });
+
+// ---------- MONTE SUA PIZZA (tela própria, pizza sempre à vista) ----------
+function pzFlavorItem(n) { return SAVORY().find(i => i.n === n); }
+function openPizza(flavor) {
+  PZ = { size: 'g', meio: false, side: 'a', borda: 0, h: { a: pzHalf(), b: pzHalf() } };
+  if (flavor) { const it = pzFlavorItem(flavor); if (it) { PZ.h.a = { flavor: it.n, ing: descToppings(it.d) }; } }
+  openBuilder(`<div class="bhead"><button class="fback" data-act="bclose" aria-label="Voltar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button><h2>Monte sua pizza</h2><div class="seg" id="pzseg"></div></div><div class="bstage" id="bstage"></div><div class="bbody" id="bbody"></div><div class="bfoot" id="bfoot"></div>`);
+  paintPizza();
+}
+function openBuilder(html) { closeBuilder(); $('#layer').insertAdjacentHTML('afterbegin', `<div class="bld" id="bld" role="dialog">${html}</div>`); document.documentElement.classList.add('noscroll'); }
+function closeBuilder() { const b = $('#bld'); if (b) b.remove(); document.documentElement.classList.remove('noscroll'); }
+function halfPrice(h) { const it = h.flavor ? pzFlavorItem(h.flavor) : null; const base = it ? (PZ.size === 'm' ? it.m : it.g) : PZ_BASE[PZ.size]; const fl = it ? descToppings(it.d) : {}; let x = 0; for (const k in h.ing) x += Math.max(0, h.ing[k] - (fl[k] || 0)) * PZ_PRICE[k] * (PZ.size === 'm' ? .8 : 1); return base + x; }
+function halfDesc(h) {
+  const it = h.flavor ? pzFlavorItem(h.flavor) : null;
+  if (it) { const fl = descToppings(it.d); const add = Object.keys(h.ing).filter(k => h.ing[k] > (fl[k] || 0)).map(k => PZ_NAME[k].toLowerCase() + (h.ing[k] > 1 ? ' ×2' : '')); const rem = Object.keys(fl).filter(k => !h.ing[k]).map(k => 'sem ' + PZ_NAME[k].toLowerCase()); return it.n + (add.length ? ' + ' + add.join(', ') : '') + (rem.length ? ' (' + rem.join(', ') + ')' : ''); }
+  const l = Object.keys(h.ing).filter(k => h.ing[k]).map(k => PZ_NAME[k].toLowerCase() + (h.ing[k] > 1 ? ' ×2' : '')); return l.length ? l.join(', ') : 'só molho';
+}
+function paintPizza(drop) {
+  const st = $('#bstage'); if (!st) return; const h = PZ.h[PZ.meio ? PZ.side : 'a'];
+  $('#pzseg').innerHTML = [['m', 'Média'], ['g', 'Grande']].map(([k, t]) => `<button data-act="pzsize" data-s="${k}" class="${PZ.size === k ? 'on' : ''}">${t}</button>`).join('');
+  st.innerHTML = `<div class="pzwrap ${drop === 'bake' ? 'bake' : ''}">${pzSVG(drop)}${drop === 'bake' ? '<div class="pzbk">Assando…</div>' : ''}</div>`;
+  const flv = SAVORY().map(i => `<option value="${esc(i.n)}" ${h.flavor === i.n ? 'selected' : ''}>${esc(i.n)}</option>`).join('');
+  $('#bbody').innerHTML = `<div class="brow"><label class="sw"><input type="checkbox" id="pzm" ${PZ.meio ? 'checked' : ''}><span></span>Meio a meio</label>${PZ.meio ? `<div class="seg">${['a', 'b'].map((s, i) => `<button data-act="pzside" data-s="${s}" class="${PZ.side === s ? 'on' : ''}">Metade ${i + 1}</button>`).join('')}</div>` : ''}</div>
+    ${PZ.meio ? `<label class="bsel">Sabor da metade ${PZ.side === 'a' ? 1 : 2}<select id="pzflv"><option value="">Montar do meu jeito</option>${flv}</select></label>` : ''}
+    <h4 class="bh">Ingredientes <small>toque para pôr · de novo para dobrar</small></h4>
+    <div class="bgrid">${PZ_ING.map(([k, n, p]) => { const c = h.ing[k] || 0; return `<button class="bi ${c ? 'on' : ''}" data-act="pzing" data-k="${k}">${c ? `<em>${c > 1 ? '×2' : '✓'}</em><span class="brm" data-act="pzrm" data-k="${k}" role="button" aria-label="Tirar ${n}">−</span>` : ''}<span class="bico">${icoSVG(k)}</span><b>${n}</b><small>+ ${brl(p * (PZ.size === 'm' ? .8 : 1))}</small></button>`; }).join('')}</div>
+    <h4 class="bh">Borda</h4>
+    <div class="bgrid b3">${BORDAS.map((b, i) => `<button class="bi tx ${PZ.borda === i ? 'on' : ''}" data-act="pzborda" data-i="${i}"><b>${b[0]}</b><small>${b[1] ? '+ ' + brl(b[1]) : 'sem custo'}</small></button>`).join('')}</div>
+    <p class="bnote">Preços dos ingredientes de exemplo; a casa define os dela.${PZ.meio ? ' No meio a meio vale o preço da metade mais cara.' : ''}</p>`;
+  const any = Object.keys(PZ.h.a.ing).length || (PZ.meio && Object.keys(PZ.h.b.ing).length);
+  $('#bfoot').innerHTML = `<div class="bsum">${esc(pzDesc())}</div><button class="cta" data-act="pzok" ${any ? '' : 'disabled'}><span>${any ? 'Adicionar ao pedido' : 'Escolha os ingredientes'}</span><span class="money">${brl(pzTotal())}</span></button>`;
+  const m = $('#pzm'); if (m) m.onchange = () => { PZ.meio = m.checked; PZ.side = PZ.meio ? 'b' : 'a'; paintPizza(); };
+  const fs = $('#pzflv'); if (fs) fs.onchange = () => { const it = pzFlavorItem(fs.value); PZ.h[PZ.side] = it ? { flavor: it.n, ing: descToppings(it.d) } : pzHalf(); paintPizza('flavor'); };
+}
+function flyTo(btn) {
+  try { const ic = btn.querySelector('.bico svg'), tg = $('#bstage svg'); if (!ic || !tg) return; const a = ic.getBoundingClientRect(), b = tg.getBoundingClientRect(); const c = ic.cloneNode(true); c.classList.add('fly'); Object.assign(c.style, { left: a.left + 'px', top: a.top + 'px', width: a.width + 'px', height: a.height + 'px' }); document.body.appendChild(c);
+    const dx = b.left + b.width / 2 - (a.left + a.width / 2) + (PZ && PZ.meio ? (PZ.side === 'a' ? -b.width / 5 : b.width / 5) : 0), dy = b.top + b.height / 2 - (a.top + a.height / 2);
+    c.animate([{ transform: 'translate(0,0) scale(1)', opacity: 1 }, { transform: `translate(${dx * .5}px,${dy - 60}px) scale(1.8)`, opacity: 1, offset: .55 }, { transform: `translate(${dx}px,${dy}px) scale(.6)`, opacity: 0 }], { duration: 520, easing: 'cubic-bezier(.3,.7,.4,1)' }).onfinish = () => c.remove(); } catch (e) { }
+}
+function pzAdd() {
+  const name = PZ.meio ? 'Pizza meio a meio' : PZ.h.a.flavor ? 'Pizza ' + PZ.h.a.flavor : 'Pizza montada';
+  const it = { uid: uid(), key: 'pz-' + uid(), n: name, opt: pzDesc(), unit: Math.round(pzTotal() * 100) / 100, q: 1, st: 'forno', obs: '' };
+  paintPizza('bake'); const btn = document.querySelector('[data-act=pzok]'); if (btn) btn.disabled = true;
+  setTimeout(() => { (S.ctx === 'garcom' ? S.wcart : S.cart).push(it); closeBuilder(); toast('1× ' + name + ' no pedido'); if (S.ctx === 'garcom') renderGarcom(); else renderCart(); }, 1300);
+}
+
+// ---------- MONTE SUA MASSA (tela própria, prato sempre à vista) ----------
+const EXECS = () => MENU.massas.cats.find(c => c.id === 'mont').itens;
+let MB = null;
+function openMassa(ex = 1) {
+  MB = { ex, massa: 0, molho: [2], ingr: [] }; msLast = '';
+  openBuilder(`<div class="bhead"><button class="fback" data-act="bclose" aria-label="Voltar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button><h2>Monte sua massa</h2></div><div class="bstage plate" id="bstage"></div><div class="bbody" id="bbody"></div><div class="bfoot" id="bfoot"></div>`);
+  paintMassaB();
+}
+function paintMassaB() {
+  const it = EXECS()[MB.ex], lim = it.monte, nm = lim >= 8 ? 2 : 1;
+  if (MB.ingr.length > lim) MB.ingr = MB.ingr.slice(0, lim); if (MB.molho.length > nm) MB.molho = MB.molho.slice(0, nm);
+  $('#bstage').innerHTML = `<div class="pzwrap">${massaSVG(fdOf(MB))}</div>`;
+  const chip = (act, i, on, t, sub, dis) => `<button class="bi tx ${on ? 'on' : ''} ${dis ? 'dis' : ''}" data-act="${act}" data-i="${i}" ${dis ? 'disabled' : ''}><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</button>`;
+  $('#bbody').innerHTML = `<h4 class="bh">Tamanho do prato</h4><div class="bgrid b2">${EXECS().map((e, i) => chip('mbex', i, MB.ex === i, e.n.replace('Executiva ', ''), `${e.monte} ingredientes · ${brl(e.p)}`)).join('')}</div>
+    <h4 class="bh">Massa</h4><div class="bgrid b2">${MASSAS.map((m, i) => chip('mbmassa', i, MB.massa === i, m)).join('')}</div>
+    <h4 class="bh">Molho <small>${nm === 2 ? 'até 2' : 'escolha 1'}</small></h4><div class="bgrid b3">${MOLHOS.map((m, i) => chip('mbmolho', i, MB.molho.includes(i), m)).join('')}</div>
+    <h4 class="bh">Ingredientes <small>${MB.ingr.length} de ${lim}</small></h4><div class="bgrid b3">${INGREDIENTES.map((m, i) => { const on = MB.ingr.includes(i); return chip('mbing', i, on, m, '', !on && MB.ingr.length >= lim); }).join('')}</div>
+    <p class="bnote">5 temperos da casa inclusos. Serve 1 pessoa · 400 g.</p>`;
+  const ok = MB.ingr.length > 0;
+  $('#bfoot').innerHTML = `<div class="bsum">${esc([MASSAS[MB.massa], 'molho ' + MB.molho.map(i => MOLHOS[i]).join(' + ').toLowerCase(), MB.ingr.map(i => INGREDIENTES[i]).join(', ').toLowerCase()].filter(Boolean).join(' · '))}</div><button class="cta" data-act="mbok" ${ok ? '' : 'disabled'}><span>${ok ? 'Adicionar ao pedido' : 'Escolha os ingredientes'}</span><span class="money">${brl(it.p)}</span></button>`;
+}
+function mbAdd() {
+  const it = EXECS()[MB.ex]; const opt = [MASSAS[MB.massa], 'molho ' + MB.molho.map(i => MOLHOS[i]).join(' + ').toLowerCase(), MB.ingr.map(i => INGREDIENTES[i]).join(', ').toLowerCase()].join(' · ');
+  (S.ctx === 'garcom' ? S.wcart : S.cart).push({ uid: uid(), key: it.id, n: it.n, opt, unit: it.p, q: 1, st: 'forno', obs: '' });
+  closeBuilder(); toast('1× ' + it.n + ' no pedido'); if (S.ctx === 'garcom') renderGarcom(); else renderCart();
+}
+
+// ---------- REELS por categoria ----------
+const mkReels = list => list.map(([n, tag, junto]) => ({ it: XN(n), tag, junto: junto && XN(junto) })).filter(r => r.it && (r.it.img || r.it.pizza));
+const REELS_BY = {
+  sushi: REELS.filter(r => !r.it.pizza),
+  massa: mkReels([['Spaghetti à Carbonara', 'Campeão de vendas'], ['Fettuccine al Mare', 'Premium'], ['Spaghetti à Nordestina', 'Da casa'], ['Spaghetti à Bolonhesa', 'Clássico'], ['Fettuccine Alfredo com Filé de Frango', 'Destaque'], ['Spaghetti com Camarões ao Pomodoro', 'Destaque'], ['Bife à Parmegiana', 'Para 2']]),
+  pizza: mkReels([['Pizza do Rei', 'Premium'], ['Caipira', 'Campeão de vendas'], ['Calabresa', 'Clássica'], ['Pepperoni', 'Destaque'], ['Frango com Requeijão', 'Destaque'], ['Marguerita', 'Clássica'], ['Toscana', 'Da casa'], ['Nordestina', 'Da casa']]),
+};
+for (const k of ['massa', 'pizza']) for (const r of REELS_BY[k]) S.rv[r.it.n] = S.rv[r.it.n] || [80 + (r.it.n.length * 13) % 140, 9 + (r.it.n.length * 7) % 30];
 
 // ---------- roteamento ----------
 // ---------- GARÇOM ----------
@@ -786,14 +877,14 @@ function payMesa(m) {
 
 const VIEWS = ['cliente', 'tv', 'cozinha', 'garcom', 'proposta'];
 function route() {
-  closeSheet(); closeReels();
+  closeSheet(); closeReels(); closeBuilder();
   const v = (location.hash || '#cliente').slice(1); S.view = VIEWS.includes(v) ? v : 'cliente';
   VIEWS.forEach(k => $('#v-' + k).classList.toggle('hide', k !== S.view));
   document.querySelectorAll('#bar nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view));
   render(); if (S.view !== 'cliente') scrollTo(0, 0);
 }
 function render() {
-  if (S.view === 'cliente') { renderD3(); renderHouses(); renderModes(); renderCart(); if (!$('#menu').children.length || S.dirtyMenu) { renderMenu(); S.dirtyMenu = false; } }
+  if (S.view === 'cliente') { renderFlow(); renderHouses(); renderModes(); renderCart(); if (!$('#menu').children.length || S.dirtyMenu) { renderMenu(); S.dirtyMenu = false; } }
   if (S.view === 'tv') renderTV();
   if (S.view === 'cozinha') { if (!document.activeElement || !document.activeElement.matches('#v-cozinha input')) renderKitchen(); }
   if (S.view === 'garcom') { if ((!$('#scrim') || !$('#pq')) && document.activeElement?.id !== 'wname') renderGarcom(); }
@@ -825,20 +916,30 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) { if (e.target.id === 'scrim') closeSheet(); return; }
   const a = b.dataset.act;
   if (a === 'close') closeSheet();
-  if (a === 'reels') { S.ctx = 'cliente'; openReels(0); }
+  if (a === 'reels') { S.ctx = 'cliente'; openReels(0, 'sushi'); }
+  if (a === 'fcat') { const c = b.dataset.c; S.ctx = 'cliente'; S.house = c === 'sushi' ? 'sushi' : 'massas'; flowGo('list', c); }
+  if (a === 'fgo') { if (b.dataset.c) S.flow.cat = b.dataset.c; flowGo(b.dataset.to); }
+  if (a === 'fbuild') { S.ctx = 'cliente'; if (S.flow.cat === 'pizza') openPizza(); else openMassa(); }
+  if (a === 'fsug') { S.ctx = 'cliente'; if (S.flow.step !== 'list') flowGo('list'); openReels(0, S.flow.cat); }
+  if (a === 'rllista') { closeReels(); if (S.flow.step !== 'list' || S.flow.cat !== rlCat) { S.house = rlCat === 'sushi' ? 'sushi' : 'massas'; flowGo('list', rlCat); } }
+  if (a === 'bclose') closeBuilder();
+  if (a === 'mbex') { MB.ex = +b.dataset.i; paintMassaB(); }
+  if (a === 'mbmassa') { MB.massa = +b.dataset.i; msLast = 'massa'; paintMassaB(); }
+  if (a === 'mbmolho') { const i = +b.dataset.i, nm = EXECS()[MB.ex].monte >= 8 ? 2 : 1; if (MB.molho.includes(i)) { if (MB.molho.length > 1) MB.molho = MB.molho.filter(x => x !== i); } else MB.molho = nm === 1 ? [i] : [...MB.molho, i].slice(-2); msLast = 'molho'; paintMassaB(); }
+  if (a === 'mbing') { const i = +b.dataset.i; if (MB.ingr.includes(i)) { MB.ingr = MB.ingr.filter(x => x !== i); msLast = ''; } else { MB.ingr.push(i); msLast = 'i' + INGREDIENTES[i]; } paintMassaB(); }
+  if (a === 'mbok') mbAdd();
   if (a === 'rlx') closeReels();
   if (a === 'rlpedir') { const it = ITEMS[b.dataset.id]; if (it) { if (!b.dataset.junto && S.rv[it.n]) S.rv[it.n][1]++; S.ctx = 'cliente'; rlPaused = true; clearTimeout(rlTimer); openItem(it.id); } }
   if (a === 'pizza') { S.ctx = S.view === 'garcom' ? 'garcom' : 'cliente'; openPizza(); }
-  if (a === 'pzfrom') { const f = b.dataset.f; openPizza(PZ_CASA.some(x => x[0] === f) ? f : PZ_CASA.some(x => x[0] === 'Pizza ' + f) ? 'Pizza ' + f : null); }
+  if (a === 'pzfrom') { closeSheet(); openPizza(b.dataset.f); }
   if (a === 'pzsize') { PZ.size = b.dataset.s; paintPizza(); }
   if (a === 'pzside') { PZ.side = b.dataset.s; paintPizza(); }
-  if (a === 'pzcasa') pzSetFlavor(b.dataset.f);
-  if (a === 'pzing' || a === 'pzrm') { const h = PZ.h[PZ.meio ? PZ.side : 'a'], k = b.dataset.k, c = h.ing[k] || 0; const n = a === 'pzing' ? (c >= 2 ? 0 : c + 1) : c - 1; if (n > 0) h.ing[k] = n; else delete h.ing[k]; paintPizza(n > c ? (PZ.meio ? PZ.side : 'a') + k : ''); }
+  if (a === 'pzing' || a === 'pzrm') { const h = PZ.h[PZ.meio ? PZ.side : 'a'], k = b.dataset.k, c = h.ing[k] || 0; const n = a === 'pzing' ? (c >= 2 ? 2 : c + 1) : c - 1; if (n > c) flyTo(b); if (n > 0) h.ing[k] = n; else delete h.ing[k]; paintPizza(n > c ? (PZ.meio ? PZ.side : 'a') + k : ''); }
   if (a === 'pzborda') { PZ.borda = +b.dataset.i; paintPizza(); }
   if (a === 'pzok') pzAdd();
-  if (a === 'massa') { const it = XN('Executiva do Rei'); if (it) { S.ctx = 'cliente'; openItem(it.id); } }
+  if (a === 'massa') { S.ctx = 'cliente'; openMassa(); }
   if (a === 'mspre') massaPreset(+b.dataset.i);
-  if (a === 'xgo') { const to = b.dataset.to; const go = h => { if (location.hash !== h) location.hash = h; }; if (['tv', 'cozinha', 'garcom'].includes(to)) go('#' + to); else { go('#cliente'); setTimeout(() => { if (to === 'reels') openReels(0); if (to === 'pizza') openPizza(); if (to === 'massa') { const it = XN('Executiva do Rei'); if (it) openItem(it.id); } if (to === '3d') openAR('barca', 'Combinado da Barca', 'Barca de 72 peças · ~60 cm', 1); }, 120); } }
+  if (a === 'xgo') { const to = b.dataset.to; const go = h => { if (location.hash !== h) location.hash = h; }; if (['tv', 'cozinha', 'garcom'].includes(to)) go('#' + to); else { go('#cliente'); setTimeout(() => { if (to === 'reels') openReels(0, 'sushi'); if (to === 'pizza') openPizza(); if (to === 'massa') openMassa(); if (to === '3d') openAR('barca', 'Combinado da Barca', 'Barca de 72 peças · ~60 cm', 1); }, 120); } }
   if (a === 'snd') { S.sound = !S.sound; paintSnd(); if (S.sound) { ac(); setTimeout(() => tone(SND.pronto), 60); } }
   if (a === 'house') { S.house = b.dataset.h; S.q = ''; $('#q').value = ''; renderHouses(); renderMenu(); ($('#phone').scrollTop > 200) && ($('#phone').scrollTop = 0); }
   if (a === 'mode') { S.mode = b.dataset.m; try { localStorage.setItem('rei-mode', S.mode); } catch (e) { } renderModes(); renderCart(); toast(MODES.find(m => m.id === S.mode).t); }
@@ -893,7 +994,7 @@ document.addEventListener('change', e => {
   if (e.target.dataset.cfg) { const v = parseFloat(String(e.target.value).replace(',', '.')); const k = e.target.dataset.cfg; if (v > 0) { if (k.startsWith('meta.')) S.meta[k.slice(5)] = v; else if (k === 'goal') S.goal = Math.min(100, v); else S[k] = v; } e.target.blur(); renderKitchen(); }
   if (e.target.id === 'pfile') { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) readLabels(fs); }
 });
-addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#ar')) closeAR(); else if ($('#scrim')) closeSheet(); else closeReels(); } });
+addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#ar')) closeAR(); else if ($('#scrim')) closeSheet(); else if ($('#rl')) closeReels(); else closeBuilder(); } });
 window.addEventListener('message', () => { });
 route(); paintPeers(); paintSnd();
 }

@@ -955,6 +955,23 @@
       }
       if (!paidTx) {
         const box = $('tefBox'), step = t => { box.hidden = false; box.innerHTML = '<strong>Pinpad</strong><div>' + safe(t) + '</div>'; };
+        // Cobrança já aprovada sem venda (a venda não gravou, a página recarregou): oferece usar em vez de cobrar de novo.
+        let reuse = null;
+        try { reuse = (await api('/store/tef/pending?reuse=1')).items.find(t => t.method === method && t.amount_cents === total()); } catch { }
+        if (reuse && confirm('Já existe uma cobrança APROVADA no pinpad de ' + brl(reuse.amount_cents) + ' no ' + (METHOD[reuse.method] || reuse.method) + ' às '
+          + new Date(reuse.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Fortaleza' }) + (reuse.card_mask ? ', cartão final ' + reuse.card_mask.slice(-4) : '')
+          + ', sem venda gravada.\n\nÉ desta cliente? OK = usar essa cobrança (não cobra de novo).\nCancelar = cobrar no pinpad.')) {
+          paidTx = reuse; step('Usando a cobrança já aprovada' + (reuse.auth_code ? ' · aut. ' + reuse.auth_code : '') + '. Gravando a venda…');
+        }
+      }
+      if (!paidTx) {
+        const box = $('tefBox'), step = t => { box.hidden = false; box.innerHTML = '<strong>Pinpad</strong><div>' + safe(t) + '</div>'; };
+        // Confere a venda no servidor ANTES de cobrar: dado errado (cadastro, PIN, estoque) aparece aqui, sem cobrar a cliente.
+        try {
+          step('Conferindo a venda…');
+          const ck = await api('/store/sales', 'POST', { ...body, check_only: true });
+          if (ck.total_cents !== total()) throw Error('O total da venda mudou (' + brl(ck.total_cents) + '). Confira e finalize de novo.');
+        } catch (e) { box.hidden = true; $('saleMsg').className = 'msg err'; $('saleMsg').textContent = 'Nada foi cobrado. ' + e.message; draw(); return; }
         try {
           const tx = method === 'pix'
             ? await tef.payPix(total(), (img, text) => { box.hidden = false; box.innerHTML = '<strong>Pix: ' + brl(total()) + '</strong><div>QR Code no pinpad' + (img ? ' e aqui:' : '') + '</div>' + (img ? '<img alt="QR Code do Pix" src="data:image/png;base64,' + safe(img) + '">' : '') + (text ? '<code>' + safe(text) + '</code>' : '') + '<div class="sub">Aguardando o pagamento…</div>'; }, step)

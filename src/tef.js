@@ -203,6 +203,13 @@ export function registerTef(app, { q, auth, roles, route, bad, valid, audit, uui
 
   // Pendências do pinpad: aprovadas sem venda (ou de venda cancelada) e cobranças sem resposta.
   app.get('/api/store/tef/pending', ...staff, route(async (req, res) => {
+    // ?reuse=1: cobranças aprovadas sem venda das últimas 2 horas (na hora, sem esperar 1 minuto), para o caixa
+    // oferecer usar na venda refeita em vez de cobrar a cliente de novo.
+    if (req.query.reuse) {
+      const r = await q(`SELECT ${PUBLIC} FROM tef_transactions WHERE tenant_id=$1 AND status='approved' AND sale_id IS NULL AND resolved_note IS NULL
+        AND created_at > now() - interval '2 hours' ORDER BY created_at DESC LIMIT 20`, [tid(req)]);
+      return res.set('Cache-Control', 'no-store').json({ items: r.rows });
+    }
     const r = await q(`SELECT ${PUBLIC.split(',').map(c => 't.' + c).join(',')},s.sale_number,s.canceled_at sale_canceled_at,u.name created_by_name,
         CASE WHEN t.status IN ('pending','unknown') THEN 'no_answer' WHEN s.id IS NULL THEN 'no_sale' ELSE 'sale_canceled' END reason
       FROM tef_transactions t LEFT JOIN sales s ON s.id=t.sale_id LEFT JOIN users u ON u.id=t.created_by

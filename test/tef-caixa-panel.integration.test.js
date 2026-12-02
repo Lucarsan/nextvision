@@ -103,6 +103,34 @@ test('caixa: cobrança no pinpad (simulador) antes de gravar a venda', {
     await page.locator('#tefPend [data-rs]').click();
     await page.waitForSelector('#tefPend', { state: 'hidden' });
     assert.equal((await db.query("SELECT resolved_note FROM tef_transactions WHERE tenant_id=$1 AND amount_cents=1053", [tenant])).rows[0].resolved_note, 'Não passou no app da Stone');
+
+    // 5) Dado recusado pelo servidor (e-mail com acento no cadastro): o caixa confere ANTES de cobrar, nada vai ao pinpad.
+    const nTx = async () => (await db.query('SELECT count(*)::int n FROM tef_transactions WHERE tenant_id=$1', [tenant])).rows[0].n;
+    const tx0 = await nTx();
+    await page.locator('#newCustBtn').click();
+    await page.locator('#nc_name').fill('Maria Teste'); await page.locator('#nc_email').fill('joão@gmail.com');
+    await sell('003622');
+    await page.waitForFunction(() => /Nada foi cobrado\..*e-mail/.test(document.getElementById('saleMsg').textContent), null, { timeout: 20000 });
+    assert.match(await page.locator('#saleMsg').textContent(), /cadastro da cliente › e-mail: E-mail inválido/);
+    assert.equal(await nTx(), tx0, 'nenhuma cobrança no pinpad');
+    await page.locator('#nc_email').fill('');
+    await page.locator('#finish').click(); await page.locator('#rvOk').click();
+    await page.waitForSelector('#doneBox:not([hidden])', { timeout: 20000 });
+    assert.equal(await nTx(), tx0 + 1);
+    await page.locator('#newSale').click();
+
+    // 6) Cobrança aprovada sem venda (a venda não gravou e a página recarregou): ao refazer a venda, o caixa
+    // pergunta e usa a mesma cobrança, sem cobrar a cliente de novo.
+    const orphan = (await db.query(`INSERT INTO tef_transactions(tenant_id,mode,method,amount_cents,status,auth_code,card_mask)
+      VALUES($1,'simulator','credit',4900,'approved','REUSO1','549743*********8705') RETURNING id`, [tenant])).rows[0].id;
+    await page.reload(); await page.waitForSelector('#cashBox:not([hidden])');
+    const tx1 = await nTx();
+    await sell('003622');
+    await page.waitForSelector('#doneBox:not([hidden])', { timeout: 20000 });
+    assert.ok(dialogs.some(m => /Já existe uma cobrança APROVADA no pinpad de R\$ 49,00 no Crédito.*final 8705/s.test(m)));
+    assert.equal(await nTx(), tx1, 'não cobrou de novo');
+    assert.ok((await db.query('SELECT sale_id FROM tef_transactions WHERE id=$1', [orphan])).rows[0].sale_id);
+    assert.match(await page.locator('#okDlg .oksteps').textContent(), /aut\. REUSO1/);
     assert.deepEqual(errors, []);
   } finally { await browser?.close(); await f.cleanup(); }
 });

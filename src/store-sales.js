@@ -1134,6 +1134,9 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       sold_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       // TEF Stone (AutoTEF): cobranças aprovadas no pinpad (registradas antes em /api/store/tef/transactions).
       tef_transaction_ids: z.array(uuid).min(1).max(5).optional(),
+      // Só conferir (nada é gravado): o caixa pergunta ao servidor se a venda passa ANTES de cobrar no pinpad,
+      // para não acontecer de a Stone aprovar e a venda ser recusada depois (cliente cobrada sem venda).
+      check_only: z.boolean().optional(),
       payment_method: METHOD.optional(),
       // Pagamento dividido (2 a 5 formas diferentes); a soma tem que dar o total cobrado (já com desconto e cashback).
       // Pagamento dividido. Crédito pode aparecer mais de uma vez (um cartão em 2x, outro em 4x): cada um com suas parcelas.
@@ -1588,7 +1591,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
           free.splice(k, 1);
         }
       }
-      if (req.user.kiosk && !v.offline_payment && !opts.pixCharge && !back) {
+      if (req.user.kiosk && !v.offline_payment && !opts.pixCharge && !back && !v.check_only) {
         const mode = (await c.query('SELECT tef_mode FROM tenants WHERE id=$1', [tid(req)])).rows[0]?.tef_mode || 'off';
         const paid = tefRows.map(t => t.method);
         if (mode !== 'off' && parts.some(p => ['credit', 'debit', 'pix'].includes(p.method) && !paid.includes(p.method))) { await c.query('ROLLBACK'); return bad(res, 400, 'Cobre no pinpad antes de finalizar (ou marque "Pinpad fora do ar" se cobrou na maquininha avulsa)'); }
@@ -1685,6 +1688,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       }
       await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,target_type,target_id) VALUES($1,$2,$3,$4,$5)', [tid(req), req.user.id, 'create', 'sale', sale.id]);
       if (pendingId) { await c.query('UPDATE pending_sales SET paid_sale_id=$1,paid_at=now() WHERE id=$2', [sale.id, pendingId]); sale.pending_id = pendingId; }
+      if (v.check_only) { await c.query('ROLLBACK'); return res.json({ ok: true, check_only: true, total_cents: total }); }
       const fiscalOn = !back && (await c.query('SELECT fiscal_enabled FROM tenants WHERE id=$1', [tid(req)])).rows[0]?.fiscal_enabled;
       await c.query('COMMIT');
       // NFC-e: emite em segundo plano (o caixa não espera); o caixa acompanha em /api/store/sales/:id/nfce.

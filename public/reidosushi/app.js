@@ -55,12 +55,13 @@ seed();
 
 // ---------- sincronização entre telas (quando disponível) ----------
 let room = null, sample = null, sampleImg = false, pushT;
-function snapshot() { return { orders: S.orders, calls: S.calls, fb: S.fb, products: S.products, counter: S.counter, menu: S.menu }; }
+function snapshot() { return { orders: S.orders, calls: S.calls, fb: S.fb, products: S.products, counter: S.counter, menu: S.menu, msgs: S.msgs }; }
 function push() { sounds(); if (!room) return; clearTimeout(pushT); pushT = setTimeout(() => { try { room.emit('state', snapshot()); } catch (e) { } }, 250); }
 function merge(d) {
   if (!d || typeof d !== 'object') return;
   const mg = (key, arr, ver) => { if (!Array.isArray(arr)) return; const map = new Map(S[key].map(x => [x.id, x])); for (const x of arr) { if (!x || typeof x.id !== 'string') continue; const cur = map.get(x.id); if (!cur || (ver(x) > ver(cur))) map.set(x.id, x); } S[key] = [...map.values()]; };
   mg('orders', d.orders, x => +x.u || 0); mg('calls', d.calls, x => (x.done ? 1 : 0)); mg('fb', d.fb, () => 0); mg('products', d.products, x => +x.u || 0);
+  if (Array.isArray(d.msgs) && d.msgs.length) mg('msgs', d.msgs, x => +x.u || 0);
   if (Array.isArray(d.menu) && d.menu.length) { mg('menu', d.menu, x => +x.u || 0); applyMenu(S.menu); S.dirtyMenu = true; }
   if (+d.counter > S.counter) S.counter = +d.counter;
   sounds();
@@ -261,12 +262,13 @@ function openCart() {
   if (S.mode === 'escolha') act = `<div class="addrow" style="flex-direction:column;align-items:stretch"><button class="cta gold" data-act="paynow"><span>Pagar agora pelo celular</span><span class="money">${brl(t)}</span></button><button class="cta" data-act="send" style="background:var(--s2);color:var(--ink);border:1px solid var(--line)"><span>Enviar e pagar no fim</span><span style="font-size:13px;color:var(--mute)">vai pra conta da mesa</span></button></div><p class="d" style="margin-top:10px">Pix ou cartão no próprio celular, ou deixa na conta e paga quando terminar. Você escolhe.</p>`;
   if (S.mode === 'agora') act = `<div class="addrow"><button class="cta gold" data-act="paynow"><span>Pagar e enviar pra cozinha</span><span class="money">${brl(t)}</span></button></div><p class="d" style="margin-top:10px">O pedido entra na cozinha assim que o pagamento for aprovado.</p>`;
   if (S.mode === 'fim') act = `<div class="addrow"><button class="cta" data-act="send"><span>Enviar pra cozinha</span><span class="money">${brl(t)}</span></button></div><p class="d" style="margin-top:10px">Vai para a conta da ${MESA}. Você fecha no fim, pelo celular ou com o garçom.</p>`;
-  sheet(`<div class="in"><h3 class="h" style="font-size:30px">Seu pedido</h3><p class="d">${MESA}</p><div class="field" style="margin-top:10px"><label for="cname">Seu nome <small style="color:var(--mute)">(aparece na TV: ${MESA} · nome)</small></label><input id="cname" autocomplete="given-name" maxlength="20" placeholder="Ex.: Lucas" value="${esc(S.cname)}"></div><div class="nferr" id="cnerr"></div>${lines || '<p class="d">Vazio.</p>'}<div class="tot big"><span>Total</span><span class="money">${brl(t)}</span></div>${S.cart.length ? act : ''}</div>`);
+  sheet(`<div class="in"><h3 class="h" style="font-size:30px">Seu pedido</h3><p class="d">${MESA}</p><div class="field" style="margin-top:10px"><label for="cname">Seu nome <small style="color:var(--mute)">(aparece na TV: ${MESA} · nome)</small></label><input id="cname" autocomplete="given-name" maxlength="20" placeholder="Ex.: Lucas" value="${esc(S.cname)}"></div><div class="cph"><div class="adm-th" id="cphv">${S.cph ? img(S.cph) : '<span>+</span>'}</div><div><b>Sua foto na TV</b><small>Opcional · aparece ao lado do nome depois que o garçom aprovar</small></div><button class="abtn" data-act="cphoto">${S.cph ? 'Trocar' : 'Pôr foto'}</button><input type="file" id="cphf" accept="image/*" class="hide"></div><div class="nferr" id="cnerr"></div>${lines || '<p class="d">Vazio.</p>'}${S.cart.length && !hadDrink() ? upsell('Que tal uma bebida?', DRINKS()) : ''}<div class="tot big"><span>Total</span><span class="money">${brl(t)}</span></div>${S.cart.length ? act : ''}</div>`);
 }
+function bindCph() { const f = $('#cphf'); if (f) f.onchange = async () => { const r = f.files[0] && await shrink(f.files[0], 140); if (r) { S.cph = r.url; const v = $('#cphv'); if (v) v.innerHTML = img(r.url); } }; }
 function needName() { const i = $('#cname'); if (!i) return true; const v = i.value.trim().replace(/\s+/g, ' ').slice(0, 20); if (!v) { $('#cnerr').textContent = 'Digite seu nome para chamarmos você quando ficar pronto.'; i.focus(); return false; } S.cname = v; try { localStorage.setItem('rei-nome', v); } catch (e) { } return true; }
 function placeOrder(paid, method) {
   const sts = [...new Set(S.cart.map(c => c.st))]; const T = now();
-  const o = { id: uid(), code: ++S.counter, where: MESA, nome: S.cname, src: 'qr', items: S.cart.map(c => ({ n: c.n, opt: c.opt, q: c.q, st: c.st, obs: c.obs })), st: Object.fromEntries(sts.map(s => [s, 'p'])), t0: T, u: T, paid, method: method || '', total: S.cart.reduce((a, c) => a + c.q * c.unit, 0), lines: S.cart.map(c => ({ n: c.n, opt: c.opt, q: c.q, unit: c.unit })), due: Object.fromEntries(sts.map(s => [s, T + (18 + Math.random() * 30) * 1000])) };
+  const o = { id: uid(), code: ++S.counter, where: MESA, nome: S.cname, ph: S.cph || null, phSt: S.cph ? 'pend' : null, src: 'qr', items: S.cart.map(c => ({ n: c.n, opt: c.opt, q: c.q, st: c.st, obs: c.obs })), st: Object.fromEntries(sts.map(s => [s, 'p'])), t0: T, u: T, paid, method: method || '', total: S.cart.reduce((a, c) => a + c.q * c.unit, 0), lines: S.cart.map(c => ({ n: c.n, opt: c.opt, q: c.q, unit: c.unit })), due: Object.fromEntries(sts.map(s => [s, T + (18 + Math.random() * 30) * 1000])) };
   S.orders.push(o); S.mine.push(o.id); S.cart = []; push(); renderCart(); showOrder(o.id, true);
 }
 function showOrder(id, fresh) {
@@ -282,7 +284,7 @@ function openConta() {
   const sub = open.reduce((a, o) => a + o.total, 0); const tx = Math.round(sub * 10) / 100;
   const ls = o => (o.lines || []).map(l => `<div class="line"><div class="t">${l.q}× ${esc(l.n)}<small>${esc(l.opt)}</small></div><span class="money">${brl(l.q * l.unit)}</span></div>`).join('');
   sheet(`<div class="in"><h3 class="h" style="font-size:30px">Conta da ${MESA}</h3>
-    ${open.length ? open.map(ls).join('') + `<div class="tot"><span>Consumo</span><span class="money">${brl(sub)}</span></div><label class="opt" style="margin-top:6px"><input type="checkbox" id="tx" checked><span class="l">Taxa de serviço (10%) · opcional</span><span class="r money">${brl(tx)}</span></label><div class="tot big"><span>Total</span><span class="money" id="ctot">${brl(sub + tx)}</span></div>
+    ${open.length ? open.map(ls).join('') + `<div class="tot"><span>Consumo</span><span class="money">${brl(sub)}</span></div><label class="opt" style="margin-top:6px"><input type="checkbox" id="tx" checked><span class="l">Taxa de serviço (10%) · opcional</span><span class="r money">${brl(tx)}</span></label><div class="tot big"><span>Total</span><span class="money" id="ctot">${brl(sub + tx)}</span></div>${os.some(o => o.items.some(i => isDessert(i.n))) ? '' : upsell('Antes de fechar, uma sobremesa?', DESSERTS(), 'Sai rapidinho e entra na mesma conta.')}
       <div class="addrow" style="flex-direction:column;align-items:stretch"><button class="cta gold" data-act="payconta"><span>Pagar pelo celular</span><span>Pix ou cartão</span></button><button class="cta" data-act="garcom-maq" style="background:var(--s2);color:var(--ink);border:1px solid var(--line)"><span>Chamar garçom com a maquininha</span><span></span></button></div>`
       : '<p class="d">Nenhum consumo em aberto.</p>'}
     ${paidO.length ? `<p class="d" style="margin-top:16px">Já pago pelo celular: ${paidO.map(o => '#' + o.code + ' (' + brl(o.total) + ')').join(', ')}</p>` : ''}
@@ -340,9 +342,10 @@ function tvList() {
 }
 function renderTV() {
   const { open, ready } = tvList();
-  const card = (o, rd) => `<div class="tvo ${rd && now() - o.readyAt < 6000 ? 'fresh' : ''}"><div class="c">#${o.code}</div><div class="w">${esc(lbl(o))}<small>${o.items.map(i => (i.q > 1 ? i.q + '× ' : '') + esc(i.n)).join(' · ')}</small>${rd ? '' : `<div class="stc">${Object.keys(o.st).map(k => `<span class="sc ${o.st[k] === 'ok' ? 'ok' : ''}">${STN[k]}${o.st[k] === 'ok' ? ' ✓' : o.st[k] === 'f' ? ' · fazendo' : ''}</span>`).join('')}</div>`}</div><div class="tm">${rd ? 'pronto' : `<small class="tvp">previsão</small>${etaTxt(o)}`}</div></div>`;
+  const card = (o, rd) => `<div class="tvo ${rd && now() - o.readyAt < 6000 ? 'fresh' : ''}"><div class="c">#${o.code}</div><div class="w">${o.ph && o.phSt === 'ok' ? `<img class="tvav" src="${o.ph}" alt="">` : ''}${esc(lbl(o))}<small>${o.items.map(i => (i.q > 1 ? i.q + '× ' : '') + esc(i.n)).join(' · ')}</small>${rd ? '' : `<div class="stc">${Object.keys(o.st).map(k => `<span class="sc ${o.st[k] === 'ok' ? 'ok' : ''}">${STN[k]}${o.st[k] === 'ok' ? ' ✓' : o.st[k] === 'f' ? ' · fazendo' : ''}</span>`).join('')}</div>`}</div><div class="tm">${rd ? 'pronto' : `<small class="tvp">previsão</small>${etaTxt(o)}`}</div></div>`;
   $('#v-tv').innerHTML = `<div class="tvh"><img src="img/logo-sushi.jpg" alt=""><img src="img/logo-massas.jpg" alt=""><div><div class="h">Acompanhe seu pedido</div><div style="color:var(--mute);font-size:clamp(13px,1.1vw,18px)">Rei do Sushi &amp; Massas do Rei</div></div><span class="sp"></span><div class="clock" id="clk"></div></div>
   ${S.calls.filter(c => !c.done).length ? `<div class="tvcall">${S.calls.filter(c => !c.done).slice(-4).map(c => `<span><b>${esc(c.where)}</b> ${esc(c.why === 'Quer pagar com maquininha' ? 'quer pagar' : 'chamando o garçom')}</span>`).join('')}</div>` : ''}
+  ${tvMsgs().length ? `<div class="tvmsg">${tvMsgs().map(m => `<div>${m.ph ? `<img src="${m.ph}" alt="">` : '<span>💬</span>'}<p><b>${esc(m.where)}${m.nome ? ' · ' + esc(m.nome) : ''}</b>${esc(m.txt)}</p></div>`).join('')}</div>` : ''}
   <div class="tvb"><div class="col"><h2><span class="dot"></span>Em preparo</h2><div class="tvl">${open.map(o => card(o, false)).join('') || '<div class="kempty">Nenhum pedido em preparo.</div>'}</div></div>
   <div class="col rd"><h2><span class="dot"></span>Pronto</h2><div class="tvl">${ready.map(o => card(o, true)).join('') || '<div class="kempty">—</div>'}</div></div></div>
   <div class="tvf"><b>Peça e pague pelo QR code da sua mesa. Seu número aparece aqui quando ficar pronto.</b>${qr(3)}</div>`;
@@ -713,6 +716,7 @@ function renderFlow() {
       <button class="fcard" data-act="fcat" data-c="pizza"><span><b>Pizza</b><small>Monte a sua ou escolha uma da casa</small></span><i class="fpz">${miniPizza({ mussarela: 1, calabresa: 1, cebola: 1, azeitona: 1 })}</i></button>
       <button class="fcard" data-act="fcat" data-c="massa"><span><b>Massa</b><small>Monte a sua ou escolha uma da casa</small></span><img src="img/carbonara.jpg" alt=""></button>
     </div>
+    <button class="fmsg" data-act="msgnew"><span>💬</span><b>Mandar um recado para a TV</b><small>Aniversário, parabéns, declaração…</small></button>
     <button class="flink" data-act="fgo" data-to="list" data-c="all">Ver o cardápio completo, bebidas e sobremesas</button>`;
   } else if (st === 'pick') {
     const n = cat === 'pizza' ? 'sua pizza' : 'sua massa';
@@ -914,6 +918,55 @@ function admMove(id, dir) { const it = ITEMS[id]; const c = catOf(it); const arr
 let UNDO = null, undoT;
 function showUndo(o, prev, txt) { UNDO = { o, prev }; hideUndo(true); document.body.insertAdjacentHTML('beforeend', `<div class="undo" id="undo"><span>${esc(txt)}</span><button data-act="undo">Desfazer</button></div>`); clearTimeout(undoT); undoT = setTimeout(hideUndo, 8000); }
 function hideUndo(keep) { const u = $('#undo'); if (u) u.remove(); if (!keep) UNDO = null; }
+// ---------- VENDA SUGERIDA (bebida, sobremesa) + RECADOS E FOTOS NA TV ----------
+S.msgs = []; S.cph = null;
+const catItems = id => (MENU.sushi.cats.find(c => c.id === id) || { itens: [] }).itens.filter(i => !i.off && !i.del);
+const DRINKS = () => catItems('bebi');
+const DESSERTS = () => catItems('sobr').filter(i => i.img);
+const isDrink = n => catItems('bebi').some(i => i.n === n);
+const isDessert = n => catItems('sobr').some(i => i.n === n);
+const DICO = { 'Refrigerante lata': '🥤', 'Suco natural': '🍊', 'Água mineral': '💧', 'Cerveja long neck': '🍺', 'Caipirinha': '🍹', 'Saquê quente': '🍶', 'Chá gelado': '🧋' };
+function quickAdd(id) { const it = ITEMS[id]; if (!it) return; if (it.v) { openItem(id); return; } const same = S.cart.find(c => c.key === it.id && !c.opt && !c.obs); if (same) same.q++; else S.cart.push({ uid: uid(), key: it.id, n: it.n, opt: '', unit: it.p, q: 1, st: it.st, obs: '' }); renderCart(); toast('1× ' + it.n + ' no pedido'); openCart(); }
+const upsell = (title, items, sub) => items.length ? `<div class="ups"><h4>${title}</h4>${sub ? `<p>${sub}</p>` : ''}<div class="upr">${items.slice(0, 4).map(i => `<button data-act="qadd" data-id="${esc(i.id)}">${i.img ? img(i.img) : `<span class="ue">${DICO[i.n] || '🥤'}</span>`}<b>${esc(i.n)}</b><small>+ ${brl(fromP(i))}</small></button>`).join('')}</div></div>` : '';
+const mineOrders = () => S.orders.filter(o => S.mine.includes(o.id));
+const hadDrink = () => S.cart.some(c => isDrink(c.n)) || mineOrders().some(o => o.items.some(i => isDrink(i.n)));
+// lembrete de bebida: na demo depois de 1 min sem pedir bebida; na casa, ~30 min
+const NUDGE_MS = 60000, NUDGE_EVERY = 180000;
+function nudgeCheck() {
+  if (S.view !== 'cliente' || $('#scrim') || $('#rl') || $('#bld') || $('#nudge')) return;
+  const mine = mineOrders(); if (!mine.length) return; const T = now();
+  const last = Math.max(...mine.map(o => o.t0)); if (T - last < NUDGE_MS || T - (S.nudgedAt || 0) < NUDGE_EVERY) return;
+  const ld = Math.max(0, ...mine.filter(o => o.items.some(i => isDrink(i.n))).map(o => o.t0)); if (T - ld < NUDGE_MS * 2) return;
+  S.nudgedAt = T; const ds = DRINKS().slice(0, 3);
+  document.body.insertAdjacentHTML('beforeend', `<div class="nudge" id="nudge"><div class="nh"><b>Mais uma rodada?</b><button data-act="nudgex" aria-label="Fechar">×</button></div><div class="upr">${ds.map(i => `<button data-act="qadd" data-id="${esc(i.id)}"><span class="ue">${DICO[i.n] || '🥤'}</span><b>${esc(i.n)}</b><small>+ ${brl(fromP(i))}</small></button>`).join('')}</div></div>`);
+  setTimeout(() => { const n = $('#nudge'); if (n) n.remove(); }, 20000);
+}
+function openMsg() {
+  sheet(`<div class="in"><h3 class="h" style="font-size:28px">Recado na TV</h3><p class="d">Parabéns, aniversário, uma declaração… Aparece na TV do salão depois que o garçom aprovar.</p>
+    <div class="field"><label for="mnome">Seu nome</label><input id="mnome" maxlength="20" value="${esc(S.cname)}" placeholder="Ex.: Lucas"></div>
+    <div class="field"><label for="mtxt">Recado <small style="color:var(--mute)">(até 80 letras)</small></label><textarea id="mtxt" maxlength="80" placeholder="Ex.: Feliz aniversário, Ana! 🎉"></textarea></div>
+    <div class="field"><label>Foto (opcional)</label><div style="display:flex;gap:10px;align-items:center"><div class="adm-th" id="mph"><span>+</span></div><button class="abtn" data-act="mfoto">Tirar ou escolher foto</button><input type="file" id="mfile" accept="image/*" class="hide"></div></div>
+    <div class="nferr" id="merr"></div><div class="addrow"><button class="cta" data-act="msend"><span>Enviar para aprovação</span><span>${MESA}</span></button></div></div>`);
+  S.mph = null; const f = $('#mfile'); f.onchange = async () => { const r = f.files[0] && await shrink(f.files[0], 160); if (r) { S.mph = r.url; $('#mph').innerHTML = img(r.url); } };
+}
+function sendMsg() {
+  const n = ($('#mnome').value || '').trim().slice(0, 20), t = ($('#mtxt').value || '').trim().slice(0, 80);
+  if (!t) { $('#merr').textContent = 'Escreva o recado.'; return; }
+  if (n) { S.cname = n; try { localStorage.setItem('rei-nome', n); } catch (e) { } }
+  S.msgs.push({ id: uid(), u: now(), t: now(), where: MESA, nome: n, txt: t, ph: S.mph || null, st: 'pend' }); push(); closeSheet(); toast('Recado enviado. Aparece na TV quando o garçom aprovar.');
+}
+function approvalsHTML() {
+  const ms = S.msgs.filter(m => m.st === 'pend'), ps = S.orders.filter(o => o.ph && o.phSt === 'pend');
+  if (!ms.length && !ps.length) return '';
+  return `<div class="gcard apv"><h3>Para aprovar na TV <span>${ms.length + ps.length}</span></h3>${ms.map(m => `<div class="apr">${m.ph ? `<img src="${m.ph}" alt="">` : '<span class="apx">💬</span>'}<div><b>${esc(m.where)}${m.nome ? ' · ' + esc(m.nome) : ''}</b><p>${esc(m.txt)}</p></div><button class="ok" data-act="apok" data-k="m" data-id="${m.id}">Aprovar</button><button data-act="apno" data-k="m" data-id="${m.id}">Recusar</button></div>`).join('')}${ps.map(o => `<div class="apr"><img src="${o.ph}" alt=""><div><b>${esc(lbl(o))}</b><p>Foto para aparecer ao lado do nome, no pedido #${o.code}</p></div><button class="ok" data-act="apok" data-k="o" data-id="${o.id}">Aprovar</button><button data-act="apno" data-k="o" data-id="${o.id}">Recusar</button></div>`).join('')}</div>`;
+}
+function approve(k, id, ok) {
+  if (k === 'm') { const m = S.msgs.find(x => x.id === id); if (m) { m.st = ok ? 'ok' : 'no'; m.u = now(); m.at = now(); } }
+  else { const o = S.orders.find(x => x.id === id); if (o) { o.phSt = ok ? 'ok' : 'no'; o.u = now(); } }
+  push(); renderGarcom(); toast(ok ? 'Aprovado: já aparece na TV' : 'Recusado');
+}
+const tvMsgs = () => S.msgs.filter(m => m.st === 'ok' && now() - (m.at || m.t) < 15 * 60000).slice(-2);
+
 // ---------- roteamento ----------
 // ---------- GARÇOM ----------
 const MESAS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
@@ -932,6 +985,7 @@ function renderGarcom() {
     el.innerHTML = `<div class="gw"><div class="gh"><h1 class="h">Garçom</h1><label class="who" style="margin:0">Quem está lançando <select data-waiter>${WAITERS.map(w => `<option ${S.waiter === w ? 'selected' : ''}>${w}</option>`).join('')}</select></label></div>
     <p class="gsub">Lance o pedido pelo celular quando o cliente não quiser usar o QR code. Vai direto pra estação certa da cozinha e pra TV.</p>
     ${calls.length ? `<div class="calls">${calls.map(c => `<div class="call">${esc(c.where)} · ${esc(c.why)} · ${mins(c.t)} min<button data-act="calldone" data-id="${c.id}">Atendido</button></div>`).join('')}</div>` : ''}
+    ${approvalsHTML()}
     ${[['Salão', MESAS.slice(0, 9)], ['Área externa', MESAS.slice(9)]].map(([t, ms]) => `<h3 class="gt">${t}</h3><div class="mg">${ms.map(n => { const i = mesaInfo(n); const st = i.call ? 'chama' : i.open.length || i.prep.length ? 'ocup' : ''; return `<button class="mc ${st}" data-act="gmesa" data-n="${n}"><b>${n}</b><span>${i.call ? 'Chamando' : i.prep.length ? 'Em preparo' : i.open.length ? 'Comendo' : 'Livre'}</span>${i.total ? `<em class="money">${brl(i.total)}</em>` : ''}${(() => { const ns = [...new Set(i.os.filter(o => !o.paid || !o.readyAt).map(o => o.nome).filter(Boolean))]; return ns.length ? `<small class="mn">${esc(ns.join(', '))}</small>` : ''; })()}</button>`; }).join('')}</div>`).join('')}
     <p class="gsub" style="margin-top:18px">Verde: livre · amarelo: mesa ocupada · vermelho: cliente chamando.</p></div>`;
     return;
@@ -1012,6 +1066,7 @@ setInterval(() => {
   if (S.view === 'tv') { if (changed || sig !== lastSig) renderTV(); clock(); }
   if (S.view === 'cozinha') { if (changed || T % 5000 < 1000) render(); }
   if (S.view === 'cliente' && changed) renderCart();
+  nudgeCheck();
   if (S.view === 'garcom' && changed && !$('#scrim') && document.activeElement?.id !== 'wname') renderGarcom();
   lastSig = sig;
 }, 1000);
@@ -1021,6 +1076,13 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) { if (e.target.id === 'scrim') closeSheet(); return; }
   const a = b.dataset.act;
   if (a === 'close') closeSheet();
+  if (a === 'qadd') { const n = $('#nudge'); if (n) n.remove(); quickAdd(b.dataset.id); }
+  if (a === 'nudgex') { const n = $('#nudge'); if (n) n.remove(); }
+  if (a === 'msgnew') openMsg();
+  if (a === 'mfoto') $('#mfile').click();
+  if (a === 'msend') sendMsg();
+  if (a === 'cphoto') { bindCph(); $('#cphf').click(); }
+  if (a === 'apok' || a === 'apno') approve(b.dataset.k, b.dataset.id, a === 'apok');
   if (a === 'admtab') { S.admTab = b.dataset.t; renderAdmin(); }
   if (a === 'admh') { S.admHouse = b.dataset.h; S.admCat = 'all'; renderAdmin(); }
   if (a === 'admauto') autoTop();

@@ -129,6 +129,15 @@ window.MENU = {
         { n: "Teppan Katsu de Filé Suíno", d: "Filé suíno, legumes ou batata frita + arroz branco ou yakimeshi. 850g", p: 55.90 },
         { n: "Carne Trinchada", d: "Carne fatiada grelhada na chapa + legumes ou batata frita + arroz branco ou yakimeshi. 900g", p: 73.90, img: "carne-trinchada" },
       ]},
+      { id: "bebi", nome: "Bebidas", st: "balcao", itens: [
+        { n: "Refrigerante lata", d: "Coca-Cola, Guaraná ou Sprite. 350 ml", p: 6.50 },
+        { n: "Cerveja long neck", d: "Heineken ou Stella. 330 ml", p: 9.90 },
+        { n: "Suco natural", d: "Laranja, limão, maracujá ou acerola. 400 ml", p: 9.90 },
+        { n: "Caipirinha", d: "Limão, maracujá ou morango, com cachaça, vodka ou saquê.", p: 19.90 },
+        { n: "Água mineral", d: "Com ou sem gás. 500 ml", p: 4.50 },
+        { n: "Saquê quente", d: "Dose de 150 ml.", p: 14.90 },
+        { n: "Chá gelado", d: "Limão ou pêssego. 400 ml", p: 7.90 },
+      ]},
       { id: "sobr", nome: "Sobremesas", st: "balcao", itens: [
         { n: "Taça da Felicidade", d: "Brownie, sorvete de creme, castanha, calda de chocolate e biscoito especial.", p: 24.90, img: "taca" },
         { n: "Banana Caramelizada com Sorvete", d: "Com sorvete de creme e calda de caramelo.", p: 15.90, img: "banana" },

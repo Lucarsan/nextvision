@@ -45,7 +45,20 @@ app.use('/api',(req,_res,next)=>{if(!/^\/(connect|internal)\//.test(req.path))ma
 const secret=process.env.JWT_SECRET;if(!secret||secret.length<32)throw Error('Configure JWT_SECRET com 32+ caracteres');
 const route=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
 const bad=(res,status,message)=>res.status(status).json({error:message});
-const valid=(schema,req,res)=>{const p=schema.safeParse(req.body);if(!p.success){bad(res,400,'Dados inválidos');return null;}return p.data;};
+// Dado recusado: diz qual campo e por quê (antes era só "Dados inválidos"; no caixa ninguém sabia o que corrigir).
+// No log vai só o caminho do campo e o tipo do erro, nunca o valor (pode ser CPF, e-mail, PIN).
+const FIELD_PT={new_customer:'cadastro da cliente',customer:'cliente',name:'nome',phone:'WhatsApp',cpf:'CPF',birth_date:'data de nascimento',email:'e-mail',postal_code:'CEP',address:'endereço',
+  seller_pin:'PIN da vendedora',seller_id:'vendedora',items:'peças',quantity:'quantidade',unit_price_cents:'preço',discount_cents:'desconto',surcharge_cents:'acréscimo',shipping_cents:'frete',
+  installments:'parcelas',payments:'pagamento dividido',payment_method:'forma de pagamento',offline_auth:'autorização da maquininha',wholesale_cnpj:'CNPJ do lojista',sold_on:'data da venda',
+  cashback_use_cents:'cashback',credit_use_cents:'crédito de troca',change_to_cashback_cents:'troco no cashback',amount_cents:'valor',description:'descrição',reason:'motivo',note:'observação'};
+const zodIssueText=i=>{const path=(i.path||[]).filter(k=>typeof k==='string').map(k=>FIELD_PT[k]||k).join(' › ');
+  const generic=!i.message||/^(Required|Invalid|Expected|String must|Number must|Array must|Unrecognized)/i.test(i.message);
+  const why=!generic?i.message:i.code==='too_small'?(i.type==='string'?'curto demais':'abaixo do mínimo'):i.code==='too_big'?(i.type==='string'?'longo demais':'acima do máximo')
+    :i.code==='invalid_type'&&i.received==='undefined'?'obrigatório':i.code==='unrecognized_keys'?'campo não aceito ('+(i.keys||[]).join(', ')+')':i.code==='invalid_string'&&i.validation==='email'?'e-mail inválido':'inválido';
+  return path?path+': '+why:why;};
+const valid=(schema,req,res)=>{const p=schema.safeParse(req.body);if(!p.success){const i=p.error.issues[0]||{};
+  console.warn('Dados recusados',req.method,req.path,JSON.stringify(p.error.issues.slice(0,3).map(x=>({path:x.path,code:x.code}))));
+  bad(res,400,'Dados inválidos: '+zodIssueText(i));return null;}return p.data;};
 const uuid=z.string().uuid();
 // 403 de loja/rede bloqueada: se foi a cobrança, devolve o link para pagar.
 const blockedReply=async(res,ids,fallback)=>{const url=await payLinkFor(q,ids).catch(()=>null);return res.status(403).json(url?{error:BLOCK_MSG,code:'billing_blocked',pay_url:url}:{error:fallback});};

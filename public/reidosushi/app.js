@@ -12,6 +12,9 @@ const KIT = { sushi: 'Cozinha do sushi', chapa: 'Cozinha do sushi', forno: 'Cozi
 const PRINTERS = ['Caixa', 'Cozinha do sushi', 'Cozinha das massas', 'Sem impressora'];
 const MESA_N = (() => { try { const n = parseInt(new URLSearchParams(location.search).get('m'), 10); return n > 0 && n < 100 ? n : 6; } catch (e) { return 6; } })();
 const MESA = 'Mesa ' + MESA_N;
+// telas de uso real (link direto de TV, cozinha, garçom ou QR da mesa): sem a barra da demo
+const KIOSK = (() => { try { const q = new URLSearchParams(location.search); if (q.get('demo') === '1') return false; return q.has('m') || ['#tv', '#cozinha', '#garcom', '#cliente'].includes(location.hash); } catch (e) { return false; } })();
+if (KIOSK) { document.documentElement.classList.add('kiosk'); addEventListener('dblclick', () => { try { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => { }); } catch (e) { } }); }
 try { document.addEventListener('DOMContentLoaded', () => { const i = document.querySelector('.mesa i'); if (i) i.textContent = MESA_N; }); const i0 = document.querySelector('.mesa i'); if (i0) i0.textContent = MESA_N; } catch (e) { }
 const TEAM = { sushi: ['Rafael', 'Diego'], chapa: ['Marcos', 'Ana'], forno: ['Joana', 'Paulo'], balcao: ['Bia'] };
 const STF = { sushi: 'sushiman', chapa: 'hots e quentes', forno: 'massas e pizzas', balcao: 'bar' };

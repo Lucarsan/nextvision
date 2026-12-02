@@ -275,7 +275,7 @@ function showOrder(id, fresh) {
   const o = S.orders.find(x => x.id === id); if (!o) return;
   const steps = Object.keys(o.st).map(k => `<div class="step ${o.st[k] === 'ok' ? 'ok' : ''}"><span class="dot"></span><span class="l">${STN[k]}</span><span class="r">${stTxt(o.st[k])}</span></div>`).join('');
   const rev = o.readyAt && o.paid && !o.rated ? reviewBlock(o.id) : '';
-  sheet(`<div class="done" id="od" data-id="${o.id}"><div class="d">${fresh ? (o.paid ? 'Pagamento aprovado · pedido enviado' : 'Pedido enviado pra cozinha') : ''}</div><div class="big">#${o.code}</div><div style="font-weight:800;font-size:18px">${esc(lbl(o))}</div><div style="font-weight:800;margin-top:4px">${o.readyAt ? 'Pronto! Já está saindo pra sua mesa' : 'Seu pedido está sendo preparado'}</div>${o.readyAt ? '' : `<div class="eta"><span>Previsão</span><b>pronto em ${etaTxt(o)}</b><small>Calculado pelo tempo real da cozinha${ahead(o) ? ' e pelos ' + ahead(o) + ' pedidos na sua frente' : ''}. Também aparece na TV.</small><small class="etad">Na demonstração a cozinha está acelerada: fica pronto em segundos.</small></div>`}<div class="steps">${steps}</div><p class="d">Acompanhe também pela TV do salão. ${o.paid ? 'Pago pelo celular.' : 'Na conta da mesa.'}</p>${fresh && o.paid ? nfLine() : ''}${rev}<div class="addrow"><button class="cta gold" data-act="close"><span>Voltar ao cardápio</span><span></span></button></div></div>`);
+  sheet(`<div class="done" id="od" data-id="${o.id}"><div class="d">${fresh ? (o.paid ? 'Pagamento aprovado · pedido enviado' : 'Pedido enviado pra cozinha') : ''}</div><div class="big">#${o.code}</div><div style="font-weight:800;font-size:18px">${esc(lbl(o))}</div><div style="font-weight:800;margin-top:4px">${o.readyAt ? 'Pronto! Já está saindo pra sua mesa' : 'Seu pedido está sendo preparado'}</div>${o.readyAt ? '' : `<div class="eta"><span>Previsão</span><b>pronto em ${etaTxt(o)}</b><small>Calculado pelo tempo real da cozinha${ahead(o) ? ' e pelos ' + ahead(o) + ' pedidos na sua frente' : ''}. Também aparece na TV.</small><small class="etad">Na demonstração a cozinha está acelerada: fica pronto em segundos.</small></div>`}<div class="steps">${steps}</div><p class="d">Acompanhe também pela TV do salão. ${o.paid ? 'Pago pelo celular.' : 'Na conta da mesa.'}</p>${!o.readyAt && (o.st.sushi || o.st.chapa) ? `<button class="watch" data-act="watch" data-id="${o.id}"><i></i><span><b>Assistir ao vivo</b><small>${o.st.sushi === 'f' || o.st.chapa === 'f' ? 'Seu pedido está na bancada agora' : 'A câmera da bancada do sushi, ao vivo'}</small></span><em>▶</em></button>` : ''}${fresh && o.paid ? nfLine() : ''}${rev}<div class="addrow"><button class="cta gold" data-act="close"><span>Voltar ao cardápio</span><span></span></button></div></div>`);
 }
 // conta
 function openConta() {
@@ -340,15 +340,27 @@ function tvList() {
   const ready = S.orders.filter(o => o.readyAt && now() - o.readyAt < 8 * 60000).sort((a, b) => b.readyAt - a.readyAt).slice(0, 6);
   return { open, ready };
 }
+const CAM_VID = 'FPk6hgcVm48', CAM_T = 269;
+const CAM = (() => { try { return new URLSearchParams(location.search).get('cam') === '1'; } catch (e) { return false; } })();
+const camSrc = () => `https://www.youtube-nocookie.com/embed/${CAM_VID}?autoplay=1&mute=1&start=${CAM_T}&controls=0&loop=1&playlist=${CAM_VID}&modestbranding=1&playsinline=1&rel=0&iv_load_policy=3&disablekb=1`;
+const camNow = () => S.orders.filter(o => !o.readyAt && (o.st.sushi === 'f' || o.st.chapa === 'f')).sort((a, b) => ((b.ini || {}).sushi || (b.ini || {}).chapa || 0) - ((a.ini || {}).sushi || (a.ini || {}).chapa || 0))[0];
+function camOverlay() {
+  const o = camNow();
+  return o ? `<div class="camlive"><i></i>AO VIVO · Bancada do sushi</div><div class="camord"><span>Preparando agora</span><b>#${o.code} · ${esc(lbl(o))}</b><small>${o.items.filter(i => i.st === 'sushi' || i.st === 'chapa').map(i => (i.q > 1 ? i.q + '× ' : '') + esc(i.n)).join(' · ')}${o.who ? ' · por ' + esc(o.who.sushi || o.who.chapa || '') : ''}</small></div>`
+    : `<div class="camlive"><i></i>AO VIVO · Bancada do sushi</div><div class="camord idle"><span>Bancada pronta para o próximo pedido</span><b>Peça pelo QR da mesa e acompanhe aqui</b></div>`;
+}
 function renderTV() {
+  if (CAM && !$('#tvcam')) { $('#v-tv').classList.add('withcam'); $('#v-tv').innerHTML = `<div class="tvcam"><div class="camv"><iframe id="tvcam" src="${camSrc()}" title="Câmera da bancada" allow="autoplay; encrypted-media; picture-in-picture" frameborder="0"></iframe><div class="camov" id="camov"></div></div><div id="tvready"></div></div><div id="tvbody"></div>`; }
+  const camov = $('#camov'); if (camov) camov.innerHTML = camOverlay();
   const { open, ready } = tvList();
   const card = (o, rd) => `<div class="tvo ${rd && now() - o.readyAt < 6000 ? 'fresh' : ''}"><div class="c">#${o.code}</div><div class="w">${o.ph && o.phSt === 'ok' ? `<img class="tvav" src="${o.ph}" alt="">` : ''}${esc(lbl(o))}<small>${o.items.map(i => (i.q > 1 ? i.q + '× ' : '') + esc(i.n)).join(' · ')}</small>${rd ? '' : `<div class="stc">${Object.keys(o.st).map(k => `<span class="sc ${o.st[k] === 'ok' ? 'ok' : ''}">${STN[k]}${o.st[k] === 'ok' ? ' ✓' : o.st[k] === 'f' ? ' · fazendo' : ''}</span>`).join('')}</div>`}</div><div class="tm">${rd ? 'pronto' : `<small class="tvp">previsão</small>${etaTxt(o)}`}</div></div>`;
-  $('#v-tv').innerHTML = `<div class="tvh"><img src="img/logo-sushi.jpg" alt=""><img src="img/logo-massas.jpg" alt=""><div><div class="h">Acompanhe seu pedido</div><div style="color:var(--mute);font-size:clamp(13px,1.1vw,18px)">Rei do Sushi &amp; Massas do Rei</div></div><span class="sp"></span><div class="clock" id="clk"></div></div>
+  ($('#tvbody') || $('#v-tv')).innerHTML = `<div class="tvh"><img src="img/logo-sushi.jpg" alt=""><img src="img/logo-massas.jpg" alt=""><div><div class="h">Acompanhe seu pedido</div><div style="color:var(--mute);font-size:clamp(13px,1.1vw,18px)">Rei do Sushi &amp; Massas do Rei</div></div><span class="sp"></span><div class="clock" id="clk"></div></div>
   ${S.calls.filter(c => !c.done).length ? `<div class="tvcall">${S.calls.filter(c => !c.done).slice(-4).map(c => `<span><b>${esc(c.where)}</b> ${esc(c.why === 'Quer pagar com maquininha' ? 'quer pagar' : 'chamando o garçom')}</span>`).join('')}</div>` : ''}
   ${tvMsgs().length ? `<div class="tvmsg">${tvMsgs().map(m => `<div>${m.ph ? `<img src="${m.ph}" alt="">` : '<span>💬</span>'}<p><b>${esc(m.where)}${m.nome ? ' · ' + esc(m.nome) : ''}</b>${esc(m.txt)}</p></div>`).join('')}</div>` : ''}
   <div class="tvb"><div class="col"><h2><span class="dot"></span>Em preparo</h2><div class="tvl">${open.map(o => card(o, false)).join('') || '<div class="kempty">Nenhum pedido em preparo.</div>'}</div></div>
   <div class="col rd"><h2><span class="dot"></span>Pronto</h2><div class="tvl">${ready.map(o => card(o, true)).join('') || '<div class="kempty">—</div>'}</div></div></div>
   <div class="tvf"><b>Peça e pague pelo QR code da sua mesa. Seu número aparece aqui quando ficar pronto.</b>${qr(3)}</div>`;
+  const rdc = $('#tvbody .col.rd'), tr = $('#tvready'); if (rdc && tr) tr.replaceChildren(rdc);
   clock();
 }
 function clock() { const c = $('#clk'); if (c) c.textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); }
@@ -1076,6 +1088,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) { if (e.target.id === 'scrim') closeSheet(); return; }
   const a = b.dataset.act;
   if (a === 'close') closeSheet();
+  if (a === 'watch') { const o = S.orders.find(x => x.id === b.dataset.id); sheet(`<div class="camv sheetcam"><iframe src="${camSrc()}" title="Câmera da bancada" allow="autoplay; encrypted-media; picture-in-picture" frameborder="0"></iframe><div class="camov">${camOverlay()}</div></div><div class="in"><p class="d">Câmera da bancada do sushi. Quando o sushiman toca em “Iniciar”, o seu pedido aparece aqui${o ? ' (#' + o.code + ')' : ''}.</p><p class="d" style="font-size:12px">Na demonstração passa um vídeo de exemplo no lugar da câmera.</p></div>`); }
   if (a === 'qadd') { const n = $('#nudge'); if (n) n.remove(); quickAdd(b.dataset.id); }
   if (a === 'nudgex') { const n = $('#nudge'); if (n) n.remove(); }
   if (a === 'msgnew') openMsg();

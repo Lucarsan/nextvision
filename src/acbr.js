@@ -8,6 +8,7 @@
 // série e número vão no payload (nós controlamos); em timeout não reenviar, consultar depois.
 import { z } from 'zod';
 import { buildNfce } from './nfce.js';
+import { recordOperation } from './fiscal-credits.js';
 
 const AUTH_URL = 'https://auth.acbr.api.br/realms/ACBrAPI/protocol/openid-connect/token';
 const BASES = { sandbox: 'https://hom.acbr.api.br', producao: 'https://prod.acbr.api.br' };
@@ -261,6 +262,29 @@ export function registerAcbr(app, { q, db, auth, roles, route, bad, valid, audit
       await q('UPDATE tenants SET fiscal_env=$2 WHERE id=$1', [t.id, v.ambiente]);
       await audit(req, v.ambiente === 'producao' ? 'acbr_nfce_config_producao' : 'acbr_nfce_config', 'tenant', t.id, t.id);
       res.json({ ok: true, ambiente: v.ambiente, qrcode: v.id_csc === 0 ? 'v3 (sem CSC)' : 'v2 (com CSC)' });
+    } catch (e) { fail(res, e); }
+  }));
+
+  // Inutilizar numeração de NFC-e (número que a SEFAZ rejeitou e ficou sem uso, a pedido do contador).
+  // Só número que não tem cupom autorizado/cancelado/em processamento neste ambiente. Gasta 1 crédito.
+  app.post('/api/master/tenants/:id/acbr/nfce-inutilizar', ...master, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'ID inválido');
+    const v = valid(z.object({ serie: z.number().int().min(0).max(999), numero_inicial: z.number().int().min(1).max(999999999), numero_final: z.number().int().min(1).max(999999999),
+      justificativa: z.string().trim().min(15, 'Justificativa com pelo menos 15 letras').max(255) }).strict(), req, res); if (!v) return;
+    if (v.numero_final < v.numero_inicial) return bad(res, 400, 'O número final é menor que o inicial');
+    if (v.numero_final - v.numero_inicial > 999) return bad(res, 400, 'No máximo 1.000 números por vez');
+    const t = await loadTenant(req.params.id); if (!t?.cnpj) return bad(res, 400, 'Unidade sem CNPJ');
+    const ambiente = t.fiscal_env === 'producao' ? 'producao' : 'homologacao';
+    if (ambiente === 'producao' && env() !== 'producao') return bad(res, 409, 'O servidor não está em produção na ACBr');
+    const used = (await q(`SELECT number FROM fiscal_documents WHERE tenant_id=$1 AND model=65 AND env=$2 AND series=$3 AND number BETWEEN $4 AND $5 AND status<>'rejected' ORDER BY number LIMIT 5`,
+      [t.id, ambiente, v.serie, v.numero_inicial, v.numero_final])).rows.map(r => r.number);
+    if (used.length) return bad(res, 409, 'Não dá para inutilizar: nº ' + used.join(', ') + ' já tem cupom emitido nesta série');
+    const ano = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza', year: '2-digit' }).format(new Date()));
+    try {
+      const r = await call('/nfce/inutilizacoes', { method: 'POST', body: { ambiente, cnpj: t.cnpj, ano, serie: v.serie, numero_inicial: v.numero_inicial, numero_final: v.numero_final, justificativa: v.justificativa }, ms: 60000 });
+      await audit(req, 'nfce_inutilizar', 'tenant', t.id, t.id);
+      if (ambiente === 'producao' && t.network_id) await recordOperation(q, { networkId: t.network_id, tenantId: t.id, kind: 'outro', quantity: 1, note: `Inutilização série ${v.serie} nº ${v.numero_inicial}${v.numero_final !== v.numero_inicial ? ' a ' + v.numero_final : ''}: ${r.status || ''}` }).catch(() => {});
+      res.json({ ok: r.status === 'registrado', status: r.status, motivo: r.motivo_status || r.mensagem || null, codigo: r.codigo_status ?? null, protocolo: r.numero_protocolo || null, id: r.id || null, ambiente });
     } catch (e) { fail(res, e); }
   }));
 

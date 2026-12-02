@@ -61,6 +61,9 @@
         + (f.fiscal_enabled ? '<b>Ligada</b> em ' + safe(AMB[f.fiscal_env] || f.fiscal_env) + ': cada venda finalizada no caixa emite o cupom sozinha.' : '<b>Desligada</b>: as vendas não emitem cupom.')
         + (f.fiscal_env === 'producao' ? ' Em produção o cupom tem valor fiscal e gasta crédito.' : ' Em homologação o cupom não tem valor fiscal nem gasta crédito.') + '</p>'
         + '<button type="button" class="ct-btn' + (f.fiscal_enabled ? ' ghost' : '') + '" id="acOn">' + (f.fiscal_enabled ? 'Desligar emissão' : 'Ligar emissão nas vendas') + '</button></details>'
+        + '<details><summary><b>7. Inutilizar numeração</b></summary><p class="ct-muted">Para número que a SEFAZ rejeitou e ficou sem uso (o contador pede). Não serve para cupom já autorizado: esse se cancela na venda. Gasta 1 crédito em produção.</p>'
+        + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label>Série<input id="acInSer" type="number" min="0" max="999" style="width:80px" value="' + safe(String(f.nfce_series ?? '')) + '"></label><label>Do nº<input id="acInIni" type="number" min="1" style="width:90px"></label><label>Até o nº<input id="acInFim" type="number" min="1" style="width:90px"></label>'
+        + '<label style="flex:1;min-width:260px">Justificativa<input id="acInJus" maxlength="255" value="Numeracao rejeitada pela SEFAZ e nao utilizada"></label><button type="button" class="ct-btn" id="acIn">Inutilizar</button></div></details>'
         + '<p id="acbrMsg" class="ct-muted" style="min-height:1.2em;margin-top:8px"></p>';
 
       el('acbrUnit').onchange = e => { unitId = e.target.value; sessionStorage.setItem('acbr_unit', unitId); load(); };
@@ -80,6 +83,13 @@
       });
       // Produção pede confirmação: a partir daí o cupom desta unidade tem valor fiscal.
       const amb = () => { const v = el('acAmb').value; if (v === 'producao' && !confirm('Configurar esta unidade em PRODUÇÃO? Os cupons passam a ter valor fiscal e gastar crédito.')) throw Error('Cancelado.'); return v; };
+      el('acIn').onclick = run(async () => {
+        const serie = Number(el('acInSer').value), ini = Number(el('acInIni').value), fim = Number(el('acInFim').value || el('acInIni').value);
+        if (!ini) throw Error('Informe o número');
+        if (!confirm('Inutilizar na SEFAZ a série ' + serie + ', nº ' + ini + (fim !== ini ? ' a ' + fim : '') + ' (' + (AMB[f.fiscal_env] || f.fiscal_env) + ')? Não dá para desfazer.')) throw Error('Cancelado.');
+        const r = await api('/master/tenants/' + unitId + '/acbr/nfce-inutilizar', 'POST', { serie, numero_inicial: ini, numero_final: fim, justificativa: el('acInJus').value.trim() });
+        return 'Inutilização ' + (r.status || '') + (r.motivo ? ': ' + r.motivo : '') + (r.protocolo ? ' · protocolo ' + r.protocolo : '');
+      });
       el('acV3').onclick = run(async () => { const ambiente = amb(); await api('/master/tenants/' + unitId + '/acbr/nfce-config', 'PUT', { id_csc: 0, csc: '', ambiente }); return reload('NFC-e configurada em ' + AMB[ambiente] + ' com QR Code v3.'); });
       el('acV2').onclick = run(async () => { const ambiente = amb(); await api('/master/tenants/' + unitId + '/acbr/nfce-config', 'PUT', { id_csc: Number(el('acCscId').value), csc: el('acCsc').value.trim(), ambiente }); el('acCsc').value = ''; return reload('NFC-e configurada em ' + AMB[ambiente] + ' com CSC.'); });
       el('acOn').onclick = run(async () => {

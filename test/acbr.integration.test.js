@@ -25,6 +25,7 @@ async function fakeAcbr() {
       if (state.mode === 'reject') return send(200, { id: 'n2', status: 'rejeitado', autorizacao: { codigo_status: 225, motivo_status: 'Falha no Schema XML' } });
       return send(200, { id: 'n1', status: 'autorizado', chave: '23261146383376000123650100000000011000000011', autorizacao: { numero_protocolo: '323260000000001', codigo_status: 100, motivo_status: 'Autorizado o uso da NF-e' } });
     }
+    if (req.method === 'POST' && req.url === '/nfce/inutilizacoes') return send(200, { id: 'inu1', status: 'registrado', ambiente: body.ambiente, ano: body.ano, serie: body.serie, numero_inicial: body.numero_inicial, numero_final: body.numero_final, codigo_status: 102, motivo_status: 'Inutilização de número homologado', numero_protocolo: '323260000009999' });
     if (req.method === 'GET' && req.url.startsWith('/nfce?')) return send(200, { data: [{ id: 'n3', status: 'autorizado', chave: '2'.repeat(44), autorizacao: { numero_protocolo: '9' } }] });
     send(404, { error: { message: 'rota falsa ' + req.url } });
   });
@@ -111,6 +112,16 @@ test('ACBr: com o servidor em produção, a central configura a unidade em produ
     const t = await request(`/master/tenants/${tenant}/acbr/test-nfce`, { method: 'POST', token: masterToken, body: { method: 'cash' } });
     assert.equal(t.status, 409);
     assert.equal(fake.seen.filter(s => s.method === 'POST' && s.url === '/nfce').length, 0, 'nenhum cupom transmitido');
+
+    // Inutilizar um número rejeitado (série 101, nº 1); número com cupom emitido é recusado.
+    await db.query(`INSERT INTO fiscal_documents(tenant_id,model,env,series,number,status,payload) VALUES($1,65,'producao',101,1,'rejected','{}'),($1,65,'producao',101,2,'authorized','{}')`, [tenant]);
+    assert.match((await request(`/master/tenants/${tenant}/acbr/nfce-inutilizar`, { method: 'POST', token: masterToken, body: { serie: 101, numero_inicial: 1, numero_final: 2, justificativa: 'Numeracao rejeitada pela SEFAZ e nao utilizada' } })).data.error, /nº 2 já tem cupom/);
+    assert.match((await request(`/master/tenants/${tenant}/acbr/nfce-inutilizar`, { method: 'POST', token: masterToken, body: { serie: 101, numero_inicial: 1, numero_final: 1, justificativa: 'curta' } })).data.error, /15 letras/);
+    const inu = await api(`/master/tenants/${tenant}/acbr/nfce-inutilizar`, { method: 'POST', token: masterToken, body: { serie: 101, numero_inicial: 1, numero_final: 1, justificativa: 'Numeracao rejeitada pela SEFAZ e nao utilizada' } });
+    assert.equal(inu.ok, true); assert.equal(inu.status, 'registrado'); assert.equal(inu.protocolo, '323260000009999');
+    const sent = fake.seen.filter(x => x.url === '/nfce/inutilizacoes').at(-1).body;
+    assert.deepEqual({ ...sent, ano: undefined }, { ambiente: 'producao', cnpj: '46383376000123', ano: undefined, serie: 101, numero_inicial: 1, numero_final: 1, justificativa: 'Numeracao rejeitada pela SEFAZ e nao utilizada' });
+    assert.ok(sent.ano >= 26 && sent.ano <= 99, 'ano com 2 dígitos');
 
     // Voltar para homologação também é possível (ex.: refazer um teste).
     await api(`/master/tenants/${tenant}/acbr/nfce-config`, { method: 'PUT', token: masterToken, body: { ambiente: 'homologacao' } });

@@ -83,6 +83,23 @@
   dialog{border:0;border-radius:16px;padding:22px;width:320px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
   dialog::backdrop{background:rgba(23,24,29,.55)}
   .dots{display:flex;justify-content:center;gap:12px;margin:14px 0}.dots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--ink)}.dots i.f{background:var(--ink)}
+  /* Venda concluída */
+  #okDlg{position:fixed;inset:0;margin:auto;height:fit-content;width:460px;max-width:94vw;max-height:92vh;overflow:auto;padding:0;z-index:60;box-shadow:0 0 0 100vmax rgba(23,24,29,.55),0 20px 60px rgba(0,0,0,.3)}
+  #okDlg .done{margin:0;border-radius:16px;padding:22px}
+  .okhead{display:flex;gap:14px;align-items:center}.okico{flex:0 0 52px;height:52px;border-radius:50%;background:var(--green);color:#fff;font-size:30px;line-height:52px;text-align:center;font-weight:700}
+  .okhead strong{font-size:18px;line-height:1.25}
+  .oksteps{list-style:none;margin:16px 0 4px;padding:12px 14px;background:#fff;border-radius:12px}
+  .oksteps li{position:relative;padding:7px 0 7px 30px;font-size:14px;color:var(--ink);border-bottom:1px solid #eef0ec}.oksteps li:last-child{border-bottom:0}
+  .oksteps li::before{position:absolute;left:0;top:6px;width:20px;height:20px;border-radius:50%;font-size:12px;line-height:20px;text-align:center;font-weight:700}
+  .oksteps li.ok::before{content:'✓';background:var(--green);color:#fff}
+  .oksteps li.warn::before{content:'!';background:#e0a100;color:#fff}
+  .oksteps li.nfline{margin:0;color:var(--muted)}.oksteps li.nfline::before{content:'';border:2px solid #cfd3cc;border-top-color:var(--green);width:16px;height:16px;animation:okspin .8s linear infinite}
+  .oksteps li.nfline.ok{color:#1f7a3d}.oksteps li.nfline.ok::before{content:'✓';border:0;width:20px;height:20px;background:var(--green);color:#fff;animation:none}
+  .oksteps li.nfline.err{color:var(--red)}.oksteps li.nfline.err::before{content:'✕';border:0;width:20px;height:20px;background:var(--red);color:#fff;animation:none}
+  .oksteps li.nfline.wait::before{animation:none;content:'…';border:0;width:20px;height:20px;background:#e0a100;color:#fff}
+  .oksteps li button{margin:4px 0 0 0!important;display:block}
+  @keyframes okspin{to{transform:rotate(360deg)}}
+  #okDlg #newSale{display:block;width:100%;margin:14px 0 0;padding:14px;font-size:15px;background:var(--green)}
   /* Conferência antes de finalizar */
   #rvDlg{width:440px;max-width:94vw;max-height:90vh;overflow:auto;text-transform:uppercase}#rvDlg button{text-transform:uppercase}
   .rv{width:100%;border-collapse:collapse;font-size:14px;margin:6px 0}.rv td{padding:6px 0;border-bottom:1px solid var(--line,#ece9e1);vertical-align:top}.rv td.n{text-align:right;white-space:nowrap;padding-left:10px}
@@ -304,7 +321,6 @@
             <div class="tefbox" id="tefBox" hidden></div>
             <button type="button" class="go" id="finish" disabled>Finalizar venda</button>
             <p class="msg" id="saleMsg"></p>
-            <div class="done" id="doneBox" hidden></div>
             <div class="opts">
               <div id="offRow" hidden><label class="disc"><input type="checkbox" id="offline"> Pinpad fora do ar: cobrei na maquininha avulsa</label>
                 <input class="field" id="offAuth" maxlength="40" placeholder="Autorização do comprovante (AUT/NSU)" hidden style="margin-top:6px"></div>
@@ -505,6 +521,8 @@
   <p class="msg" id="cpMsg"></p>
   <div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="go" id="cpSave" style="margin:0">Salvar</button><button type="button" class="linkbtn" id="cpCancel">Cancelar</button></div>
   <p class="sub" style="margin-top:10px">Esqueceu o PIN? Peça um novo ao supervisor ou à gestão.</p></form></dialog>
+<!-- Venda concluída: janela por cima do caixa (não-modal: o leitor de código continua funcionando e a próxima peça fecha a janela) -->
+<dialog id="okDlg"><div class="done" id="doneBox" hidden></div></dialog>
 <dialog id="rvDlg">
   <h2 style="margin:0;font-size:18px">Confira antes de finalizar</h2>
   <p class="rvsub" style="margin:2px 0 8px">Veja peças, valor e forma de pagamento. Venda cancelada depois gasta mais um crédito da nota fiscal.</p>
@@ -735,11 +753,14 @@
     try { const p = await api('/store/products/barcode/' + encodeURIComponent(code)); addProduct(p); if (!$('scan').value.trim()) $('results').hidden = true; }
     catch (e) { if (!$('scan').value.trim()) { $('scan').value = code; await search(code, true); } else $('scanMsg').textContent = 'Peça não encontrada: ' + code; }
   }
+  // Janela "venda concluída": abre por cima do caixa; fecha na próxima peça ou em "Nova venda".
+  function showDone() { $('doneBox').hidden = false; if (!$('okDlg').open) $('okDlg').show(); }
+  function hideDone() { $('doneBox').hidden = true; if ($('okDlg').open) $('okDlg').close(); }
   function addProduct(p) {
     clearTimeout(st); $('results').hidden = true;
     const cur = items.find(x => x.id === p.id);
     if (cur) cur.qty++; else items.push({ id: p.id, name: p.name, family: p.family, barcode: p.barcode, price_cents: p.price_cents, qty: 1 });
-    $('doneBox').hidden = true; $('saleMsg').textContent = ''; draw(); $('scan').focus();
+    hideDone(); $('saleMsg').textContent = ''; draw(); $('scan').focus();
   }
   async function search(term, fromEnter) {
     if (term.length < 2) { $('results').hidden = true; return; }
@@ -950,6 +971,7 @@
       }
       body.tef_transaction_ids = [paidTx.id];
     }
+    const paidByCreditSale = paidByCredit();
     try {
       const soldTx = paidTx;
       const r = await api('/store/sales', 'POST', body);
@@ -964,9 +986,15 @@
           + (r.sale.receipt_code ? ' Seu comprovante e a garantia da joia: ' + location.origin + '/g/' + r.sale.receipt_code : '');
         wa = 'https://wa.me/' + (ph.length <= 11 ? '55' + ph : ph) + '?text=' + encodeURIComponent(text);
       }
-      $('doneBox').innerHTML = '<strong>Venda nº ' + r.sale.sale_number + (body.sold_on ? ' lançada no dia ' + dmyS(body.sold_on) : ' registrada') + ' · ' + brl(r.sale.total_cents) + '</strong><div class="sub" style="margin:2px 0 0">Vendida por ' + safe(short(seller.name)) + (r.sale.wholesale_cnpj ? ' · desconto lojista: ' + safe(r.sale.wholesale_name || r.sale.wholesale_cnpj) : '') + (earned ? ' · cashback de ' + brl(earned) : '') + '</div>'
+      const payStep = soldTx
+        ? (soldTx.method === 'pix' ? 'Pix recebido no pinpad Stone' : (METHOD[soldTx.method] || 'Cartão') + ' aprovado no pinpad Stone' + (soldTx.brand_name ? ' · ' + safe(soldTx.brand_name) : '') + (soldTx.auth_code ? ' · aut. ' + safe(soldTx.auth_code) : ''))
+        : body.offline_payment ? 'Cobrado na maquininha avulsa (pinpad fora do ar)'
+        : paidByCreditSale ? 'Pago com crédito de troca' : 'Pagamento: ' + (METHOD[body.payment_method] || (body.payments ? 'dividido' : 'registrado'));
+      $('doneBox').innerHTML = '<div class="okhead"><span class="okico">✓</span><div><strong>Venda nº ' + r.sale.sale_number + (body.sold_on ? ' lançada no dia ' + dmyS(body.sold_on) : ' registrada') + ' · ' + brl(r.sale.total_cents) + '</strong><div class="sub" style="margin:2px 0 0">Vendida por ' + safe(short(seller.name)) + (r.sale.wholesale_cnpj ? ' · desconto lojista: ' + safe(r.sale.wholesale_name || r.sale.wholesale_cnpj) : '') + (earned ? ' · cashback de ' + brl(earned) : '') + '</div></div></div>'
+        + '<ul class="oksteps"><li class="' + (body.offline_payment ? 'warn' : 'ok') + '">' + payStep + '</li><li class="ok">Venda gravada no sistema e estoque atualizado</li>'
+        + (r.sale.nfce ? '<li class="nfline" id="nfLine">Cupom fiscal (NFC-e): emitindo…</li>' : '') + '</ul>'
         + (wa ? '<a href="' + wa + '" target="_blank" rel="noopener">Enviar comprovante e cashback pelo WhatsApp</a>' : '') + (r.sale.receipt_code ? '<a href="/g/' + r.sale.receipt_code + '" target="_blank" rel="noopener">Ver comprovante (' + r.sale.receipt_code + ')</a>' : '') + '<button type="button" id="printRc">Imprimir comprovante</button>' + (soldTx ? '<button type="button" id="tefRcBtn">Comprovante do cartão</button>' : '') + '<button type="button" id="newSale">Nova venda</button>';
-      $('doneBox').hidden = false; $('st1').classList.add('done');
+      showDone(); $('st1').classList.add('done');
       if (wa && c?.id) {
         api('/store/kiosk/messages').then(d => {
           const m = d.items.find(x => x.type === 'thanks' && x.sale_id === r.sale.id); if (!m) return;
@@ -975,7 +1003,7 @@
           a.addEventListener('click', () => { api('/store/kiosk/messages/log', 'POST', { type: 'thanks', customer_id: m.customer_id, sale_id: m.sale_id }).then(msgBadge).catch(() => {}); }, { once: true });
         }).catch(() => {});
       }
-      if (r.sale.nfce) { $('doneBox').insertAdjacentHTML('beforeend', '<div class="nfline" id="nfLine">Cupom fiscal (NFC-e): emitindo…</div>'); watchNfce(r.sale.id); }
+      if (r.sale.nfce) watchNfce(r.sale.id);
       loadMoves(); $('printRc').onclick = () => printSale(r.sale.id); $('newSale').onclick = resetSale; if (soldTx) $('tefRcBtn').onclick = () => showTefReceipt(soldTx.id);
       items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; $('tefBox').hidden = true;
       draw(); $('finish').disabled = true;
@@ -1005,7 +1033,7 @@
         return;
       }
     }
-    if (line() && my === nfWatch) { line().className = 'nfline'; line().textContent = 'Cupom fiscal ainda em processamento (internet ou SEFAZ lenta). O sistema continua tentando sozinho; pode seguir vendendo.'; }
+    if (line() && my === nfWatch) { line().className = 'nfline wait'; line().textContent = 'Cupom fiscal ainda em processamento (internet ou SEFAZ lenta). O sistema continua tentando sozinho; pode seguir vendendo.'; }
   }
   // DANFE em PDF (vem do emissor): abre numa aba para imprimir na térmica.
   async function printNfce(id) {
@@ -1019,7 +1047,7 @@
   }
   function resetSale() {
     nfWatch++;
-    items = []; ws = null; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('doneBox').hidden = true; $('st1').classList.remove('done');
+    items = []; ws = null; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; hideDone(); $('st1').classList.remove('done');
     $('custClear').onclick(); cfFill('nc'); $('newCust').hidden = true; draw(); $('scan').focus();
   }
 

@@ -58,10 +58,15 @@ test('caixa: cobrança no pinpad (simulador) antes de gravar a venda', {
     await sell('003622');
     await page.waitForSelector('#doneBox:not([hidden])', { timeout: 20000 });
     assert.match(await page.locator('#doneBox').textContent(), /Venda nº \d+ registrada · R\$ 49,00/);
+    // A confirmação abre por cima do caixa, com cada etapa marcada.
+    assert.equal(await page.evaluate(() => document.getElementById('okDlg').open), true);
+    assert.match(await page.locator('#okDlg .oksteps').textContent(), /aprovado no pinpad Stone.*Venda gravada no sistema/s);
+    if (process.env.SHOT_DIR) await page.screenshot({ path: process.env.SHOT_DIR + '/venda-ok.png' });
     await page.screenshot(shot('tef-aprovado'));
     let rows = (await db.query('SELECT t.status,t.method,t.amount_cents,t.sale_id IS NOT NULL has_sale,t.terminal_serial FROM tef_transactions t WHERE t.tenant_id=$1 ORDER BY created_at', [tenant])).rows;
     assert.deepEqual(rows, [{ status: 'approved', method: 'credit', amount_cents: 4900, has_sale: true, terminal_serial: 'SIM-PPC930' }]);
     await page.locator('#newSale').click();
+    assert.equal(await page.evaluate(() => document.getElementById('okDlg').open), false);
 
     // 2) Recusado: mensagem e nenhuma venda nova.
     await sell('000051');

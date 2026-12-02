@@ -161,7 +161,7 @@ function renderMenu() {
   let cs = cats();
   if (q) { const all = ['sushi', 'massas'].flatMap(h => (h === S.house ? cs : MENU[h].cats)); cs = all.map(c => ({ ...c, itens: c.itens.filter(i => norm(i.n + ' ' + i.d).includes(q)) })).filter(c => c.itens.length); }
   $('#chips').innerHTML = cs.map(c => `<button data-act="chip" data-c="${c.id}">${esc(c.nome)}</button>`).join('');
-  $('#menu').innerHTML = cs.length ? cs.map(c => `<section class="cat" id="cat-${c.id}"><h2 class="h">${esc(c.nome)}</h2>${c.id === 'tema' ? '<div class="hint">Hot adiciona R$ 3,00 por unidade.</div>' : ''}${c.pizza ? '<div class="hint">Média 25 cm · Grande 35 cm</div>' : ''}${c.itens.map(itemRow).join('')}</section>`).join('') : `<div class="empty">Nada encontrado para “${esc(S.q)}”.</div>`;
+  $('#menu').innerHTML = cs.length ? cs.map(c => `<section class="cat" id="cat-${c.id}"><h2 class="h">${esc(c.nome)}</h2>${c.id === 'tema' ? '<div class="hint">Hot adiciona R$ 3,00 por unidade.</div>' : ''}${c.pizza ? '<div class="hint">Média 25 cm · Grande 35 cm</div><button class="pzfrom" data-act="pizza"><b>Meio a meio ou do seu jeito</b><span>Monte a pizza vendo os ingredientes caírem</span></button>' : ''}${c.itens.map(itemRow).join('')}</section>`).join('') : `<div class="empty">Nada encontrado para “${esc(S.q)}”.</div>`;
   spy();
 }
 let spyObs;
@@ -177,11 +177,11 @@ function renderCart() {
   $('#cartN').textContent = n; $('#cartT').textContent = brl(t);
   $('#cartL').textContent = 'Ver pedido';
   const mine = S.orders.filter(o => S.mine.includes(o.id)).sort((a, b) => b.t0 - a.t0)[0];
-  $('#trackSlot').innerHTML = mine ? (() => { const st = Object.keys(mine.st); const ok = st.filter(k => mine.st[k] === 'ok').length; return `<button class="track" data-act="track" data-id="${mine.id}"><span class="code">#${mine.code}</span><span class="st"><b>${mine.readyAt ? 'Pronto! Já está saindo para a mesa' : 'Em preparo'}</b><br>${st.map(k => STN[k] + (mine.st[k] === 'ok' ? ' ✓' : mine.st[k] === 'f' ? ' (preparando)' : ' (na fila)')).join(' · ')}</span><span style="margin-left:auto;color:var(--mute);font-size:13px">${ok}/${st.length}</span></button>`; })() : '';
+  $('#trackSlot').innerHTML = mine ? (() => { const st = Object.keys(mine.st); const ok = st.filter(k => mine.st[k] === 'ok').length; return `<button class="track" data-act="track" data-id="${mine.id}"><span class="code">#${mine.code}</span><span class="st"><b>${mine.readyAt ? 'Pronto! Já está saindo para a mesa' : 'Em preparo · pronto em ' + etaTxt(mine)}</b><br>${st.map(k => STN[k] + (mine.st[k] === 'ok' ? ' ✓' : mine.st[k] === 'f' ? ' (preparando)' : ' (na fila)')).join(' · ')}</span><span style="margin-left:auto;color:var(--mute);font-size:13px">${ok}/${st.length}</span></button>`; })() : '';
   $('#btnConta').classList.toggle('hide', S.mode === 'cardapio');
 }
 const D3LIST = [['barca', 'Combinado da Barca', 'Barca de 72 peças · ~60 cm', 'barca'], ['teppan', 'Teppan de Filé Mignon', 'Chapa para 2 · ~45 cm', 'file-mignon'], ['pizza', 'Pizza grande', 'Ø 35 cm', 'pizza-trad'], ['temaki', 'Temaki', '~14 cm', 'temaki-trad'], ['hot', 'Combinado Hot', '20 peças', 'comb-hot']];
-function renderD3() { const d = $('#d3s'); if (!d || d.children.length) return; d.innerHTML = `<h4>Veja no tamanho real <span>3D em cima da mesa</span></h4><div class="d3r">${D3LIST.map(([k, t, sub, im]) => `<button class="d3c" data-act="ar3" data-k="${k}" data-t="${t}" data-s="${sub}"><img src="img/${im}.jpg" alt=""><b>${t}</b><span>Ver em 3D</span></button>`).join('')}</div>`; }
+function renderD3() { const d = $('#d3s'); if (!d || d.children.length) return; d.innerHTML = `<div class="xs"><button data-act="reels"><i>▶</i><b>Reels dos pratos</b><small>deslize e escolha</small></button><button data-act="pizza"><i>🍕</i><b>Monte sua pizza</b><small>ou peça pronta</small></button><button data-act="massa"><i>🍝</i><b>Monte sua massa</b><small>veja no prato</small></button></div><h4>Veja no tamanho real <span>3D em cima da mesa</span></h4><div class="d3r">${D3LIST.map(([k, t, sub, im]) => `<button class="d3c" data-act="ar3" data-k="${k}" data-t="${t}" data-s="${sub}"><img src="img/${im}.jpg" alt=""><b>${t}</b><span>Ver em 3D</span></button>`).join('')}</div>`; }
 function renderCliente() { renderHouses(); renderModes(); renderMenu(); renderCart(); }
 
 // folha do item
@@ -192,6 +192,7 @@ function openItem(id) {
   const g = [];
   if (it.v) g.push(`<div class="grp"><h4>Escolha uma opção <small>obrigatório</small></h4>${it.v.map((v, i) => `<label class="opt"><input type="radio" name="v" value="${i}" ${i ? '' : 'checked'}><span class="l">${esc(v[0])}</span><span class="r money">${brl(v[1])}</span></label>`).join('')}</div>`);
   if (it.pizza) {
+    g.push(`<button type="button" class="pzfrom" data-act="pzfrom" data-f="${esc(it.n)}"><b>Quer meio a meio ou do seu jeito?</b><span>Abrir o montador com ${esc(it.n)}</span></button>`);
     g.push(`<div class="grp"><h4>Tamanho</h4><div class="grid2"><label class="opt"><input type="radio" name="size" value="m"><span class="l">Média · 25 cm</span></label><label class="opt"><input type="radio" name="size" value="g" checked><span class="l">Grande · 35 cm</span></label></div></div>`);
     g.push(`<div class="grp"><h4>Borda recheada <small>opcional</small></h4>${BORDAS.map((b, i) => `<label class="opt"><input type="radio" name="borda" value="${i}" ${i ? '' : 'checked'}><span class="l">${b[0]}</span><span class="r money">${b[1] ? '+ ' + brl(b[1]) : ''}</span></label>`).join('')}</div>`);
   }
@@ -208,9 +209,10 @@ function openItem(id) {
     ? `<div class="note">Neste modo o cliente só consulta. Para pedir, chama o garçom.</div><div class="addrow"><button class="cta gold" data-act="garcom"><span>Chamar garçom</span><span>${MESA}</span></button></div>`
     : `<div class="grp"><h4>Alguma observação?</h4><textarea name="obs" placeholder="Ex.: sem cebolinha, molho à parte"></textarea></div>
        <div class="addrow"><div class="qty"><button type="button" data-act="q-" aria-label="Menos">−</button><span id="qv">1</span><button type="button" data-act="q+" aria-label="Mais">+</button></div><button class="cta" data-act="add" id="addb"><span>Adicionar</span><span class="money" id="addp"></span></button></div>`;
-  const sh = sheet(`${it.img ? img(it.img, 'pic') : `<div class="pic ph">${esc(it.n[0])}</div>`}<form class="in" id="itf" onsubmit="return false"><h3>${esc(it.n)}</h3><p class="d">${esc(it.d)}</p>${wine}${d3}${g.join('')}${buy}</form>`);
+  const sh = sheet(`${it.monte ? massaBox(it) : it.img ? img(it.img, 'pic') : `<div class="pic ph">${esc(it.n[0])}</div>`}<form class="in" id="itf" onsubmit="return false"><h3>${esc(it.n)}</h3><p class="d">${esc(it.d)}</p>${wine}${d3}${g.join('')}${buy}</form>`);
   sh.querySelector('#itf').addEventListener('input', calc); sh.querySelector('#itf').addEventListener('change', calc);
-  calc();
+  if (it.monte) { sh.querySelector('#itf').addEventListener('change', paintMassa); msLast = ''; }
+  calc(); if (it.monte) paintMassa();
 }
 function readItem() {
   const it = cur.it, f = $('#itf'); if (!f) return null; const fd = new FormData(f);
@@ -266,7 +268,7 @@ function showOrder(id, fresh) {
   const o = S.orders.find(x => x.id === id); if (!o) return;
   const steps = Object.keys(o.st).map(k => `<div class="step ${o.st[k] === 'ok' ? 'ok' : ''}"><span class="dot"></span><span class="l">${STN[k]}</span><span class="r">${stTxt(o.st[k])}</span></div>`).join('');
   const rev = o.readyAt && o.paid && !o.rated ? reviewBlock(o.id) : '';
-  sheet(`<div class="done" id="od" data-id="${o.id}"><div class="d">${fresh ? (o.paid ? 'Pagamento aprovado · pedido enviado' : 'Pedido enviado pra cozinha') : ''}</div><div class="big">#${o.code}</div><div style="font-weight:800;font-size:18px">${esc(lbl(o))}</div><div style="font-weight:800;margin-top:4px">${o.readyAt ? 'Pronto! Já está saindo pra sua mesa' : 'Seu pedido está sendo preparado'}</div><div class="steps">${steps}</div><p class="d">Acompanhe também pela TV do salão. ${o.paid ? 'Pago pelo celular.' : 'Na conta da mesa.'}</p>${fresh && o.paid ? nfLine() : ''}${rev}<div class="addrow"><button class="cta gold" data-act="close"><span>Voltar ao cardápio</span><span></span></button></div></div>`);
+  sheet(`<div class="done" id="od" data-id="${o.id}"><div class="d">${fresh ? (o.paid ? 'Pagamento aprovado · pedido enviado' : 'Pedido enviado pra cozinha') : ''}</div><div class="big">#${o.code}</div><div style="font-weight:800;font-size:18px">${esc(lbl(o))}</div><div style="font-weight:800;margin-top:4px">${o.readyAt ? 'Pronto! Já está saindo pra sua mesa' : 'Seu pedido está sendo preparado'}</div>${o.readyAt ? '' : `<div class="eta"><span>Previsão</span><b>pronto em ${etaTxt(o)}</b><small>Calculado pelo tempo real da cozinha${ahead(o) ? ' e pelos ' + ahead(o) + ' pedidos na sua frente' : ''}. Também aparece na TV.</small><small class="etad">Na demonstração a cozinha está acelerada: fica pronto em segundos.</small></div>`}<div class="steps">${steps}</div><p class="d">Acompanhe também pela TV do salão. ${o.paid ? 'Pago pelo celular.' : 'Na conta da mesa.'}</p>${fresh && o.paid ? nfLine() : ''}${rev}<div class="addrow"><button class="cta gold" data-act="close"><span>Voltar ao cardápio</span><span></span></button></div></div>`);
 }
 // conta
 function openConta() {
@@ -333,7 +335,7 @@ function tvList() {
 }
 function renderTV() {
   const { open, ready } = tvList();
-  const card = (o, rd) => `<div class="tvo ${rd && now() - o.readyAt < 6000 ? 'fresh' : ''}"><div class="c">#${o.code}</div><div class="w">${esc(lbl(o))}<small>${o.items.map(i => (i.q > 1 ? i.q + '× ' : '') + esc(i.n)).join(' · ')}</small>${rd ? '' : `<div class="stc">${Object.keys(o.st).map(k => `<span class="sc ${o.st[k] === 'ok' ? 'ok' : ''}">${STN[k]}${o.st[k] === 'ok' ? ' ✓' : o.st[k] === 'f' ? ' · fazendo' : ''}</span>`).join('')}</div>`}</div><div class="tm">${rd ? 'pronto' : mins(o.t0) + ' min'}</div></div>`;
+  const card = (o, rd) => `<div class="tvo ${rd && now() - o.readyAt < 6000 ? 'fresh' : ''}"><div class="c">#${o.code}</div><div class="w">${esc(lbl(o))}<small>${o.items.map(i => (i.q > 1 ? i.q + '× ' : '') + esc(i.n)).join(' · ')}</small>${rd ? '' : `<div class="stc">${Object.keys(o.st).map(k => `<span class="sc ${o.st[k] === 'ok' ? 'ok' : ''}">${STN[k]}${o.st[k] === 'ok' ? ' ✓' : o.st[k] === 'f' ? ' · fazendo' : ''}</span>`).join('')}</div>`}</div><div class="tm">${rd ? 'pronto' : `<small class="tvp">previsão</small>${etaTxt(o)}`}</div></div>`;
   $('#v-tv').innerHTML = `<div class="tvh"><img src="img/logo-sushi.jpg" alt=""><img src="img/logo-massas.jpg" alt=""><div><div class="h">Acompanhe seu pedido</div><div style="color:var(--mute);font-size:clamp(13px,1.1vw,18px)">Rei do Sushi &amp; Massas do Rei</div></div><span class="sp"></span><div class="clock" id="clk"></div></div>
   ${S.calls.filter(c => !c.done).length ? `<div class="tvcall">${S.calls.filter(c => !c.done).slice(-4).map(c => `<span><b>${esc(c.where)}</b> ${esc(c.why === 'Quer pagar com maquininha' ? 'quer pagar' : 'chamando o garçom')}</span>`).join('')}</div>` : ''}
   <div class="tvb"><div class="col"><h2><span class="dot"></span>Em preparo</h2><div class="tvl">${open.map(o => card(o, false)).join('') || '<div class="kempty">Nenhum pedido em preparo.</div>'}</div></div>
@@ -367,10 +369,16 @@ function renderKitchen() {
   const ai = sample && sampleImg;
   $('#v-cozinha').innerHTML = `<div class="kh"><h1 class="h">Cozinha e painel do dono<p>Cada estação vê só o que é dela. Quando todas marcam pronto, o número acende na TV.</p></h1><label class="auto"><input type="checkbox" id="auto" ${S.auto ? 'checked' : ''}>Simular cozinha automática</label></div>
   <div class="kpis"><div class="kpi"><span>Pedidos em preparo</span><b>${open.length}</b></div><div class="kpi ${late >= 20 ? 'al' : ''}"><span>Mais atrasado</span><b>${late} min</b></div><div class="kpi"><span>Tempo médio até ficar pronto</span><b>${avg} min</b></div><div class="kpi"><span>Pago pelo celular hoje</span><b class="money">${brl(paidApp)}</b></div></div>
+  <div class="etak"><b>Previsão para quem pedir agora</b>${['sushi', 'chapa', 'forno', 'balcao'].map(k => `<span>${STN[k]} <em>${etaNew(k)} min</em></span>`).join('')}</div>
   ${calls.length ? `<div class="calls">${calls.map(c => `<div class="call">${esc(c.where)} · ${esc(c.why)} · ${mins(c.t)} min<button data-act="calldone" data-id="${c.id}">Atendido</button></div>`).join('')}</div>` : ''}
   <div class="stf">${[['all', 'Tudo'], ['ksushi', 'Cozinha do sushi (2 bancadas)'], ['forno', 'Cozinha das massas'], ['balcao', 'Bar']].map(([k, t]) => `<button data-act="stf" data-s="${k}" class="${S.stf === k ? 'on' : ''}">${t}</button>`).join('')}</div>
   <div class="cols" style="--n:${stations.length > 2 ? 4 : stations.length}">${stations.map(col).join('')}</div>
   ${perfPanel()}
+  <div class="cols" style="--n:2;margin-top:18px">
+    <div class="kc"><h3>Previsão de pronto <span>aprende com a sua cozinha</span></h3><p class="rule">O sistema guarda o tempo de cada prato, do “Iniciar” ao “Concluir”, e usa a mediana de cada bancada (um dia ruim não estraga a conta). Para cada pedido novo, soma a fila da bancada e o prato mais demorado, ajusta para sexta e sábado à noite e mostra uma faixa no celular e na TV, sempre um pouco acima: chegar antes agrada, atrasar irrita.</p>
+      <table class="pt"><thead><tr><th>Bancada</th><th>Tempo típico</th><th>Na fila agora</th><th>Pedido novo</th></tr></thead><tbody>${['sushi', 'chapa', 'forno', 'balcao'].map(k => `<tr><td><b>${STN[k]}</b></td><td class="nu">${PREP[k].toFixed(0)} min</td><td class="nu">${S.orders.filter(o => !o.readyAt && o.st[k] && o.st[k] !== 'ok').length}</td><td class="nu">${etaNew(k)} min</td></tr>`).join('')}</tbody></table>
+      <p class="rule" style="font-size:12px">Nas primeiras semanas usa o tempo que o dono informa para cada prato; depois troca pelos tempos reais. Histórico de exemplo.</p></div>
+    <div class="kc"><h3>Reels dos pratos <span>o que o cliente assiste e pede</span></h3><table class="pt"><thead><tr><th>Prato</th><th>Assistiram</th><th>Pediram</th><th>Conversão</th></tr></thead><tbody>${Object.entries(S.rv).sort((a, b) => b[1][1] / b[1][0] - a[1][1] / a[1][0]).map(([n, [v, p]]) => `<tr><td><b>${esc(n)}</b></td><td class="nu">${v}</td><td class="nu">${p}</td><td class="nu">${v ? Math.round(p / v * 100) : 0}%</td></tr>`).join('')}</tbody></table><p class="rule" style="font-size:12px">O dono escolhe a ordem da vitrine: o prato de maior margem primeiro, a barca premium de âncora, e o “peça junto” logo abaixo. Números de exemplo + o que foi visto nesta demo.</p></div></div>
   <div class="cols" style="--n:2;margin-top:18px">
     <div class="kc"><h3>Avaliações <span>${goods} foram pro Google · ${bads.length} privadas</span></h3>${bads.length ? bads.map(f => `<div class="tk w"><div class="hd"><span class="ms">${esc(f.where)} · ${'★'.repeat(f.n)}</span><span class="tm">${mins(f.t)} min</span></div><p style="margin:6px 0 0">${esc(f.txt || '(sem comentário)')}</p></div>`).join('') : '<div class="kempty">Notas 4 e 5 vão direto pro Google. Notas baixas chegam só aqui, pro dono resolver antes de virar reclamação pública.</div>'}</div>
     <div class="kc" id="prod"><h3>Chegou produto novo? <span>${S.products.length} no cardápio</span></h3>
@@ -457,6 +465,12 @@ function renderProposta() {
   <p class="lead">Um cardápio só, no celular de cada mesa. O cliente pede, escolhe se paga na hora ou no fim, e acompanha o pedido numa TV do salão. A cozinha recebe tudo separado por estação, e o dono para de ser quem leva recado.</p>
   <div class="meta"><span>Por Lucas · FicouPronto</span><span>Visita em 1º de dezembro de 2026</span><span>13 mesas · 2 casas · 1 cozinha</span><span>Outras unidades na rede</span></div>
   <p><a class="cta2" href="#cliente">Testar como cliente</a><a class="cta2 l" href="#tv">Ver a TV</a><a class="cta2 l" href="#cozinha">Ver a cozinha</a><a class="cta2 l" href="#garcom">Ver o app do garçom</a></p>
+  <h2>A noite no Rei do Sushi</h2>
+  <p>Tudo o que o sistema faz, na ordem em que o cliente vive a noite. Toque em cada passo para ver funcionando.</p>
+  <div class="noite"><div class="np"><div class="nn">1</div><div><h3>Chega e senta <span class="pl essencial">Essencial</span></h3><p>Encosta o celular na plaquinha (NFC) ou aponta para o QR. O cardápio abre já sabendo a mesa.</p><button class="cta2" data-act="xgo" data-to="cliente">Abrir o cardápio</button></div></div><div class="np"><div class="nn">2</div><div><h3>Escolhe <span class="pl completo">Completo</span></h3><p>Lista com fotos e busca, ou os Reels dos pratos: deslizando, prato por prato, com “peça junto”. A barca aparece em 3D em cima da mesa.</p><button class="cta2" data-act="xgo" data-to="reels">Ver os Reels</button></div></div><div class="np"><div class="nn">3</div><div><h3>Monta <span class="pl completo">Completo</span></h3><p>Monte sua pizza (meio a meio, borda) ou sua massa, vendo os ingredientes caírem. Quem não quer montar pede a pronta da casa num toque.</p><button class="cta2" data-act="xgo" data-to="pizza">Montar uma pizza</button></div></div><div class="np"><div class="nn">4</div><div><h3>Pede e sabe quando fica pronto <span class="pl completo">Completo</span></h3><p>“Pronto em 15–20 min” no celular e na TV, calculado pelo tempo real da cozinha. A TV mostra a bancada preparando.</p><button class="cta2" data-act="xgo" data-to="tv">Ver a TV</button></div></div><div class="np"><div class="nn">5</div><div><h3>Precisa de algo <span class="pl essencial">Essencial</span></h3><p>Chama o garçom: vibra no celular dele e aparece na TV.</p><button class="cta2" data-act="xgo" data-to="garcom">Ver o app do garçom</button></div></div><div class="np"><div class="nn">6</div><div><h3>Ficou pronto e foi embora <span class="pl essencial">Essencial</span></h3><p>Aviso no celular, conta fechada pelo garçom ou pelo celular, avaliação boa vai para o Google.</p><button class="cta2" data-act="xgo" data-to="cozinha">Ver cozinha e painel do dono</button></div></div></div>
+  <div class="planos"><div><h3>Essencial · R$ 300 por unidade</h3><p>Cardápio no QR e NFC, pedido pelo celular, aviso de pronto, chamar garçom com vibração e TV, app do garçom, cozinha por bancada e TV do salão, PDV com WhatsApp e telefone, caixa, avaliações no Google, relatórios.</p></div>
+  <div class="cpl"><h3>Completo · R$ 400 por unidade</h3><p>Tudo do Essencial e mais: <b>Reels dos pratos</b> (vídeo da bancada), <b>Monte sua pizza e sua massa</b> com meio a meio, <b>previsão de pronto que aprende com a cozinha</b>, câmera da bancada na TV, pratos em 3D na mesa, vinhos por foto, metas por cozinheiro, delivery (site, iFood, motoboys), fidelidade, painel da rede e relatório mensal: o que mais vende, os vídeos que viram pedido e os horários em que a cozinha atrasa.</p></div></div>
+
 
   <h2>O que eu vi numa noite de terça</h2>
   <div class="obs">
@@ -523,6 +537,187 @@ function renderProposta() {
   <p class="small" style="margin-top:28px">Esta é uma demonstração. Pedidos, pagamentos e avaliações são simulados; nada é cobrado.</p>
   </div>`;
 }
+
+// ================= PLANO COMPLETO: reels, monte sua pizza/massa, previsão de pronto =================
+const XN = name => Object.values(ITEMS).find(i => i.n === name);
+const XSEED = s => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return () => ((h = Math.imul(h ^ (h >>> 15), 2246822507) ^ Math.imul(h ^ (h >>> 13), 3266489909)) >>> 0) / 4294967296; };
+
+// ---------- previsão de pronto ----------
+const PREP = (() => { const med = a => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }; const o = {}; for (const st of ['sushi', 'chapa', 'forno', 'balcao']) { const all = TEAM[st].flatMap(n => HIST[n] || []); o[st] = all.length ? med(all) : 10; } return o; })();
+function etaSt(o, st) {
+  const T = now(), v = o.st[st], p = PREP[st];
+  if (v === 'ok') return 0;
+  if (v === 'f') return Math.max(1, p - (T - ((o.ini || {})[st] || T)) / 60000);
+  let q = 0; for (const x of S.orders) { if (x === o || x.readyAt || !x.st[st] || x.st[st] === 'ok' || x.t0 > o.t0) continue; q += x.st[st] === 'f' ? Math.max(1, p - (T - ((x.ini || {})[st] || T)) / 60000) : p; }
+  return q * .45 + p;
+}
+function eta(o) {
+  const ks = Object.keys(o.st).filter(k => o.st[k] !== 'ok'); if (!ks.length) return null;
+  let m = Math.max(...ks.map(k => etaSt(o, k))); const d = new Date(); if ((d.getDay() === 5 || d.getDay() === 6) && d.getHours() >= 19 && d.getHours() <= 22) m *= 1.15;
+  const lo = Math.max(2, Math.round(m)); return [lo, lo + Math.max(3, Math.round(lo * .25))];
+}
+const etaTxt = o => { const e = eta(o); return e ? e[0] + '–' + e[1] + ' min' : 'pronto'; };
+const ahead = o => S.orders.filter(x => x !== o && !x.readyAt && x.t0 < o.t0 && Object.keys(o.st).some(k => x.st[k] && x.st[k] !== 'ok')).length;
+const etaNew = st => { const f = { st: { [st]: 'p' }, t0: now() + 1 }; const e = etaSt(f, st); const lo = Math.max(2, Math.round(e)); return lo + '–' + (lo + Math.max(3, Math.round(lo * .25))); };
+
+// ---------- REELS dos pratos ----------
+const REELS = [
+  ['Combinado da Barca', 'Premium', 'Hot Especial'],
+  ['Combinado do Rei', 'Campeão de vendas', 'Temaki Crock'],
+  ['Combinado Hot', 'Destaque', 'Hot Especial'],
+  ['Cupmaki do Rei', 'Novo', 'Hot'],
+  ['Teppan de Filé Mignon', 'Destaque', 'Rolinhos'],
+  ['Temaki Crock', 'Novo', 'Hot'],
+  ['Poke do Rei', 'Novo', 'Hot'],
+  ['Pizza do Rei', 'Premium', 'Taça da Felicidade'],
+].map(([n, tag, junto]) => ({ it: XN(n), tag, junto: XN(junto) })).filter(r => r.it && (r.it.img || r.it.pizza));
+S.rv = { 'Combinado da Barca': [214, 31], 'Combinado do Rei': [388, 74], 'Combinado Hot': [251, 40], 'Cupmaki do Rei': [173, 22], 'Teppan de Filé Mignon': [140, 19], 'Temaki Crock': [196, 37], 'Poke do Rei': [121, 15], 'Pizza do Rei': [167, 26] };
+let rlTimer = null, rlObs = null, rlCur = 0, rlPaused = false;
+function openReels(start = 0) {
+  closeReels();
+  const steam = it => ['chapa', 'forno'].includes(it.st) ? '<div class="stm"><i></i><i></i><i></i></div>' : '';
+  const html = REELS.map((r, i) => { const it = r.it; return `<section class="rls" data-i="${i}"><div class="rlm k${i % 4}"><img class="rbg" src="img/${it.img || 'pizza-trad'}.jpg" alt=""><div class="rfg"><img src="img/${it.img || 'pizza-trad'}.jpg" alt=""><span class="shine"></span></div>${steam(it)}</div><div class="rlg"></div>
+    <div class="rli"><div class="rlbs"><span class="rlb">REELS DO PRATO</span><span class="rlt">${esc(r.tag)}</span></div><h3>${esc(it.n)}</h3><b class="money">${it.pizza ? 'G ' + brl(it.g) : (it.v ? '<small>a partir de</small> ' : '') + brl(fromP(it))}</b><p>${esc(it.d)}</p>
+    <div class="rla"><button class="cta gold" data-act="rlpedir" data-id="${esc(it.id)}"><span>Pedir este</span><span>+</span></button>${r.junto ? `<button class="rlj" data-act="rlpedir" data-id="${esc(r.junto.id)}" data-junto="1">Peça junto: <b>${esc(r.junto.n)}</b> · ${brl(fromP(r.junto) || r.junto.g || 0)}</button>` : ''}</div></div>
+    ${i === 0 ? '<div class="rlhint">Deslize para o próximo prato ⌄</div>' : ''}</section>`; }).join('');
+  $('#layer').insertAdjacentHTML('afterbegin', `<div class="rl" id="rl" role="dialog" aria-label="Reels dos pratos"><div class="rlbar">${REELS.map((_, i) => `<span><i id="rlp${i}"></i></span>`).join('')}</div><div class="rltop"><span class="rlc" id="rlc">1 de ${REELS.length}</span><span class="rln">Demo com as fotos do cardápio impresso · na casa: vídeo do prato feito na bancada, em tela cheia</span><button class="rlx" data-act="rlx" aria-label="Fechar">×</button></div><div class="rlsc" id="rlsc">${html}</div></div>`);
+  const sc = $('#rlsc');
+  rlObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && e.intersectionRatio > .6) rlShow(+e.target.dataset.i); }), { root: sc, threshold: [.6] });
+  sc.querySelectorAll('.rls').forEach(s => rlObs.observe(s));
+  sc.addEventListener('click', e => { if (e.target.closest('.rlm,.rlg')) { rlPaused = !rlPaused; sc.classList.toggle('paused', rlPaused); toast(rlPaused ? 'Pausado · toque de novo para continuar' : 'Continuando'); if (!rlPaused) rlShow(rlCur, true); } });
+  if (start) sc.children[start].scrollIntoView(); rlShow(start);
+}
+function rlShow(i, resume) {
+  if (i !== rlCur || !resume) { const n = REELS[i].it.n; S.rv[n] = S.rv[n] || [0, 0]; if (!resume) S.rv[n][0]++; }
+  rlCur = i; const c = $('#rlc'); if (c) c.textContent = (i + 1) + ' de ' + REELS.length;
+  REELS.forEach((_, k) => { const p = $('#rlp' + k); if (p) { p.style.transition = 'none'; p.style.width = k < i ? '100%' : '0'; } });
+  clearTimeout(rlTimer); if (rlPaused) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => { const p = $('#rlp' + i); if (p) { p.style.transition = 'width 7s linear'; p.style.width = '100%'; } }));
+  rlTimer = setTimeout(() => { const sc = $('#rlsc'); if (!sc || rlPaused || $('#scrim')) return; const nx = sc.children[i + 1]; if (nx) nx.scrollIntoView({ behavior: 'smooth' }); }, 7000);
+}
+function closeReels() { clearTimeout(rlTimer); if (rlObs) rlObs.disconnect(); const r = $('#rl'); if (r) r.remove(); rlPaused = false; }
+
+// ---------- MONTE SUA PIZZA ----------
+const PZ_ING = [['mussarela', 'Mussarela', 4], ['calabresa', 'Calabresa', 5], ['pepperoni', 'Pepperoni', 7], ['frango', 'Frango desfiado', 5], ['bacon', 'Bacon', 6], ['carnesol', 'Carne de sol', 8], ['requeijao', 'Requeijão', 6], ['cebola', 'Cebola roxa', 2], ['tomate', 'Tomate', 3], ['azeitona', 'Azeitona', 2], ['champ', 'Champignon', 5], ['milho', 'Milho', 3], ['manjericao', 'Manjericão', 3]];
+const PZ_PRICE = Object.fromEntries(PZ_ING.map(x => [x[0], x[2]])), PZ_NAME = Object.fromEntries(PZ_ING.map(x => [x[0], x[1]]));
+const PZ_BASE = { m: 27.90, g: 34.90 };
+const PZ_CASA = [['Mussarela', { mussarela: 2, tomate: 1, azeitona: 1 }], ['Calabresa', { mussarela: 1, calabresa: 1, cebola: 1, azeitona: 1 }], ['Pepperoni', { mussarela: 1, pepperoni: 1, azeitona: 1 }], ['Frango com requeijão', { mussarela: 1, frango: 1, requeijao: 1, milho: 1 }], ['Marguerita', { mussarela: 1, tomate: 1, manjericao: 2 }], ['Pizza do Rei', { mussarela: 1, calabresa: 1, frango: 1, carnesol: 1, bacon: 1, requeijao: 1, azeitona: 1 }]];
+const PZ_N = { mussarela: 30, calabresa: 9, pepperoni: 11, frango: 16, bacon: 10, carnesol: 12, requeijao: 9, cebola: 8, tomate: 7, azeitona: 10, champ: 8, milho: 26, manjericao: 7 };
+let PZ = null;
+const pzHalf = () => ({ flavor: null, ing: {} });
+function casaPrice(fl, size) { const it = XN(fl) || XN('Pizza ' + fl); if (it && it.m) return size === 'm' ? it.m : it.g; const f = PZ_CASA.find(x => x[0] === fl); let p = PZ_BASE[size]; for (const k in f[1]) p += PZ_PRICE[k] * f[1][k]; return Math.round(p * 10) / 10 - .1; }
+function halfPrice(h) { const base = h.flavor ? casaPrice(h.flavor, PZ.size) : PZ_BASE[PZ.size]; const fl = h.flavor ? PZ_CASA.find(x => x[0] === h.flavor)[1] : {}; let x = 0; for (const k in h.ing) x += Math.max(0, h.ing[k] - (fl[k] || 0)) * PZ_PRICE[k] * (PZ.size === 'm' ? .8 : 1); return base + x; }
+function pzTotal() { const b = BORDAS[PZ.borda][1]; return (PZ.meio ? Math.max(halfPrice(PZ.h.a), halfPrice(PZ.h.b)) : halfPrice(PZ.h.a)) + b; }
+function halfDesc(h) {
+  const fl = h.flavor ? PZ_CASA.find(x => x[0] === h.flavor)[1] : null;
+  if (fl) { const add = Object.keys(h.ing).filter(k => h.ing[k] > (fl[k] || 0)).map(k => PZ_NAME[k].toLowerCase() + (h.ing[k] > 1 ? ' ×2' : '')); const rem = Object.keys(fl).filter(k => !h.ing[k]).map(k => 'sem ' + PZ_NAME[k].toLowerCase()); return h.flavor + (add.length ? ' + ' + add.join(', ') : '') + (rem.length ? ' (' + rem.join(', ') + ')' : ''); }
+  const l = Object.keys(h.ing).filter(k => h.ing[k]).map(k => PZ_NAME[k].toLowerCase() + (h.ing[k] > 1 ? ' ×2' : '')); return l.length ? 'Montada: ' + l.join(', ') : 'Só molho';
+}
+function pzDesc() { const sz = PZ.size === 'm' ? 'Média 25 cm' : 'Grande 35 cm'; const b = BORDAS[PZ.borda]; return [sz, PZ.meio ? 'meio a meio: ½ ' + halfDesc(PZ.h.a) + ' / ½ ' + halfDesc(PZ.h.b) : halfDesc(PZ.h.a), b[1] ? 'borda ' + b[0].toLowerCase() : ''].filter(Boolean).join(' · '); }
+function piece(k, x, y, r, a) {
+  const R = (v) => v.toFixed(1), t = `transform="translate(${R(x)} ${R(y)}) rotate(${Math.round(a)})"`;
+  switch (k) {
+    case 'mussarela': return `<g ${t}><ellipse rx="${R(15 + r * 8)}" ry="${R(11 + r * 5)}" fill="#f4d98f" opacity=".5"/><circle cx="${R(r * 6 - 3)}" cy="2" r="${R(2 + r * 2)}" fill="#fff3c9" opacity=".7"/></g>`;
+    case 'calabresa': return `<g ${t}><circle r="8.5" fill="#b5432c" stroke="#86291a" stroke-width="1.6"/><circle cx="-3" cy="-2" r="1.3" fill="#eab08c"/><circle cx="2.5" cy="2" r="1.1" fill="#eab08c"/><circle cx="3" cy="-3" r=".9" fill="#eab08c"/></g>`;
+    case 'pepperoni': return `<g ${t}><circle r="7.5" fill="#a8241b" stroke="#7d1711" stroke-width="1.2"/><circle cx="-2" cy="2" r="1.1" fill="#6f120d"/><circle cx="2.5" cy="-1.5" r="1" fill="#6f120d"/></g>`;
+    case 'frango': return `<ellipse ${t} rx="5.5" ry="2.8" fill="#ead2a1" stroke="#c9a56a" stroke-width=".8"/>`;
+    case 'bacon': return `<g ${t}><rect x="-7" y="-2.8" width="14" height="5.6" rx="2" fill="#b8453f"/><rect x="-7" y="-.6" width="14" height="1.4" fill="#f3c7b4"/></g>`;
+    case 'carnesol': return `<rect ${t} x="-5" y="-2.2" width="10" height="4.4" rx="1.8" fill="#7a3b22" stroke="#5a2914" stroke-width=".6"/>`;
+    case 'requeijao': return `<g ${t}><circle r="6.5" fill="#fbf6ea"/><circle cx="4" cy="2" r="4" fill="#fbf6ea"/><circle cx="-1" cy="-1" r="2" fill="#fff"/></g>`;
+    case 'cebola': return `<g ${t} fill="none" stroke="#a24d90" stroke-width="2"><circle r="7"/><circle r="4" stroke-width="1.4" stroke="#c98abb"/></g>`;
+    case 'tomate': return `<g ${t}><circle r="9" fill="#e0442f" stroke="#f28b6c" stroke-width="1.6"/><circle cx="-3" cy="-2" r="1.6" fill="#f7cf63"/><circle cx="3" cy="-1" r="1.6" fill="#f7cf63"/><circle cx="0" cy="3.5" r="1.6" fill="#f7cf63"/></g>`;
+    case 'azeitona': return `<circle ${t} r="4.4" fill="none" stroke="#1f1f1f" stroke-width="3"/>`;
+    case 'champ': return `<g ${t}><path d="M-7 1 Q0 -9 7 1 Z" fill="#dcc7a6" stroke="#b39672" stroke-width=".8"/><rect x="-2" y="0" width="4" height="6" rx="1.5" fill="#eadcc3"/></g>`;
+    case 'milho': return `<circle ${t} r="2.5" fill="#f2c230" stroke="#c9961a" stroke-width=".6"/>`;
+    case 'manjericao': return `<g ${t}><ellipse rx="9" ry="4.6" fill="#3f8f3a"/><path d="M-8 0 H8" stroke="#2d6e2a" stroke-width=".8"/></g>`;
+  }
+  return '';
+}
+function pzToppings(h, side, drop) {
+  let out = '';
+  const order = PZ_ING.map(x => x[0]).filter(k => h.ing[k]);
+  for (const k of order) {
+    const rnd = XSEED(k + side), n = PZ_N[k] * h.ing[k] * (PZ.meio ? .55 : 1);
+    let s = '';
+    for (let i = 0; i < n; i++) {
+      let x, y, tries = 0; do { const ang = rnd() * Math.PI * 2, rad = Math.sqrt(rnd()) * 84; x = 120 + Math.cos(ang) * rad; y = 120 + Math.sin(ang) * rad; tries++; } while (PZ.meio && (side === 'a' ? x > 116 : x < 124) && tries < 30);
+      if (PZ.meio && (side === 'a' ? x > 116 : x < 124)) continue;
+      s += piece(k, x, y, rnd(), rnd() * 360);
+    }
+    out += `<g class="tp ${drop === side + k ? 'drop' : ''}">${s}</g>`;
+  }
+  return out;
+}
+function pzSVG(drop) {
+  return `<svg viewBox="0 0 240 240" class="pzsvg" aria-label="Sua pizza"><defs><radialGradient id="crust" cx="50%" cy="45%" r="55%"><stop offset="78%" stop-color="#f0d29b"/><stop offset="100%" stop-color="#c98d4c"/></radialGradient><radialGradient id="sauce" cx="45%" cy="40%" r="60%"><stop offset="0" stop-color="#d63a22"/><stop offset="1" stop-color="#b52a16"/></radialGradient></defs>
+  <circle cx="120" cy="120" r="${PZ.size === 'm' ? 104 : 112}" fill="url(#crust)"/>${PZ.borda ? `<circle cx="120" cy="120" r="${PZ.size === 'm' ? 98 : 106}" fill="none" stroke="${PZ.borda === 4 ? '#5b3520' : '#f4e2b0'}" stroke-width="5" opacity=".85"/>` : ''}
+  <circle cx="120" cy="120" r="94" fill="url(#sauce)"/>${[...Array(18)].map((_, i) => { const r = XSEED('s' + i); return `<circle cx="${(120 + (r() - .5) * 150).toFixed(0)}" cy="${(120 + (r() - .5) * 150).toFixed(0)}" r="${(2 + r() * 5).toFixed(1)}" fill="#e8583a" opacity=".35"/>`; }).join('')}
+  <g transform="translate(120 120) scale(${PZ.size === 'm' ? .93 : 1}) translate(-120 -120)">${pzToppings(PZ.h.a, 'a', drop)}${PZ.meio ? pzToppings(PZ.h.b, 'b', drop) : ''}</g>
+  ${PZ.meio ? '<line x1="120" y1="22" x2="120" y2="218" stroke="#fff" stroke-width="2" stroke-dasharray="5 5" opacity=".8"/>' : ''}</svg>`;
+}
+const icoSVG = k => `<svg viewBox="-12 -12 24 24" width="30" height="30">${k === 'mussarela' ? piece(k, -3, -3, .4, 20) + piece(k, 3, 2, .6, -30) + piece(k, -2, 5, .3, 60) : k === 'milho' ? piece(k, -4, 0, 0, 0) + piece(k, 2, -3, 0, 0) + piece(k, 3, 3, 0, 0) : piece(k, 0, 0, .5, 15)}</svg>`;
+function openPizza(flavor) {
+  PZ = { size: 'g', meio: false, side: 'a', borda: 0, h: { a: pzHalf(), b: pzHalf() } };
+  if (flavor) pzSetFlavor(flavor, true);
+  sheet(`<div class="pzb" id="pzb"></div>`, 'pzsheet');
+  paintPizza();
+}
+function pzSetFlavor(fl, quiet) { const h = PZ.h[PZ.meio ? PZ.side : 'a']; const f = PZ_CASA.find(x => x[0] === fl); if (!f) return; h.flavor = fl; h.ing = { ...f[1] }; if (!quiet) paintPizza('flavor'); }
+function paintPizza(drop) {
+  const el = $('#pzb'); if (!el) return; const h = PZ.h[PZ.meio ? PZ.side : 'a'];
+  el.innerHTML = `<div class="pzh"><div><h3 class="h">Monte sua pizza</h3><p>Escolha uma pronta da casa ou monte do seu jeito.</p></div><div class="seg">${[['m', 'Média'], ['g', 'Grande']].map(([k, t]) => `<button data-act="pzsize" data-s="${k}" class="${PZ.size === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>
+  <div class="pzstage ${drop === 'bake' ? 'bake' : ''}">${pzSVG(drop)}${drop === 'bake' ? '<div class="pzbk">Assando…</div>' : ''}</div>
+  <div class="pzmeio"><label class="sw"><input type="checkbox" id="pzm" ${PZ.meio ? 'checked' : ''}><span></span>Meio a meio</label>${PZ.meio ? `<div class="seg">${['a', 'b'].map((s, i) => `<button data-act="pzside" data-s="${s}" class="${PZ.side === s ? 'on' : ''}">Metade ${i + 1}<small>${esc(PZ.h[s].flavor || (Object.keys(PZ.h[s].ing).length ? 'montada' : 'vazia'))}</small></button>`).join('')}</div>` : ''}</div>
+  <div class="pzsec"><h4>Pronta da casa <small>um toque e está montada${PZ.meio ? ' nesta metade' : ''}</small></h4><div class="pzcasa">${PZ_CASA.map(([n]) => `<button data-act="pzcasa" data-f="${esc(n)}" class="${h.flavor === n ? 'on' : ''}"><b>${esc(n)}</b><span class="money">${brl(casaPrice(n, PZ.size))}</span></button>`).join('')}</div></div>
+  <div class="pzsec"><h4>Do seu jeito <small>toque para pôr, de novo para dobrar${h.flavor ? ' · ' + esc(h.flavor) + ' já vem com os marcados' : ''}</small></h4><div class="pzing">${PZ_ING.map(([k, n, p]) => { const c = h.ing[k] || 0; return `<div class="pzi ${c ? 'on' : ''}"><button class="pzadd" data-act="pzing" data-k="${k}">${icoSVG(k)}<b>${n}</b><small class="money">+ ${brl(p * (PZ.size === 'm' ? .8 : 1))}</small>${c ? `<em>${c > 1 ? '×2' : '✓'}</em>` : ''}</button>${c ? `<button class="pzrm" data-act="pzrm" data-k="${k}" aria-label="Tirar ${n}">−</button>` : ''}</div>`; }).join('')}</div></div>
+  <div class="pzsec"><h4>Borda</h4><div class="pzcasa bdr">${BORDAS.map((b, i) => `<button data-act="pzborda" data-i="${i}" class="${PZ.borda === i ? 'on' : ''}"><b>${b[0]}</b><span class="money">${b[1] ? '+ ' + brl(b[1]) : ''}</span></button>`).join('')}</div></div>
+  <div class="pzsum"><b>Vai para a cozinha assim:</b> ${esc(pzDesc())}${PZ.meio ? '<br><small>No meio a meio vale o preço da metade mais cara.</small>' : ''}<br><small>Preços dos adicionais de exemplo; a casa define os dela.</small></div>
+  <div class="addrow pzfoot"><button class="cta" data-act="pzok" ${Object.keys(PZ.h.a.ing).length || PZ.h.a.flavor ? '' : 'disabled'}><span>${PZ.h.a.flavor && !PZ.meio ? 'Pedir ' + esc(PZ.h.a.flavor) : 'Adicionar ao pedido'}</span><span class="money">${brl(pzTotal())}</span></button></div>`;
+  const m = $('#pzm'); if (m) m.onchange = () => { PZ.meio = m.checked; PZ.side = 'a'; if (PZ.meio && !Object.keys(PZ.h.b.ing).length && !PZ.h.b.flavor) PZ.h.b = pzHalf(); paintPizza(); };
+}
+function pzAdd() {
+  const name = PZ.meio ? 'Pizza meio a meio' : PZ.h.a.flavor ? 'Pizza ' + PZ.h.a.flavor : 'Pizza montada';
+  const it = { uid: uid(), key: 'pz-' + uid(), n: name, opt: pzDesc(), unit: Math.round(pzTotal() * 100) / 100, q: 1, st: 'forno', obs: '' };
+  paintPizza('bake'); const btn = document.querySelector('[data-act=pzok]'); if (btn) btn.disabled = true;
+  setTimeout(() => { (S.ctx === 'garcom' ? S.wcart : S.cart).push(it); closeSheet(); toast('1× ' + name + ' no pedido'); if (S.ctx === 'garcom') renderGarcom(); else renderCart(); }, 1300);
+}
+
+// ---------- MONTE SUA MASSA (visual no prato) ----------
+const MS_SAUCE = { Bolonhesa: '#8c2e1a', Branco: '#f3ead2', Pomodoro: '#c9341f', Alfredo: '#efdfb0', 'Rosé': '#e7907d' };
+const MS_ING = { Frango: ['frango'], 'Carne moída': ['dot', '#6b3a24', 26], Bacon: ['bacon'], Calabresa: ['calabresa'], 'Camarão': ['cam'], 'Carne de sol': ['carnesol'], Presunto: ['rect', '#f1a59e'], Champignon: ['champ'], 'Brócolis': ['broc'], 'Tomate seco': ['rect', '#9e2617'], Milho: ['milho'], Ervilha: ['dot', '#6fae3e', 20], Azeitona: ['azeitona'], Cebola: ['cebola'], 'Queijo coalho': ['cube'], Palmito: ['palm'] };
+const MS_PRESET = [['Bolonhesa da casa', 0, [0], ['Carne moída', 'Calabresa', 'Champignon', 'Azeitona', 'Milho', 'Cebola', 'Bacon', 'Tomate seco']], ['Carbonara do Rei', 1, [3], ['Bacon', 'Presunto', 'Champignon', 'Cebola', 'Milho', 'Ervilha', 'Queijo coalho', 'Frango']], ['Frutos do mar', 2, [4], ['Camarão', 'Tomate seco', 'Brócolis', 'Palmito', 'Champignon', 'Cebola', 'Azeitona', 'Milho']], ['Sertaneja', 0, [2], ['Carne de sol', 'Queijo coalho', 'Bacon', 'Cebola', 'Milho', 'Tomate seco', 'Azeitona', 'Ervilha']]];
+let msLast = '';
+function massaSVG(fd) {
+  const massa = MASSAS[+fd.get('massa') || 0], mol = fd.getAll('molho').map(i => MOLHOS[+i]), ing = fd.getAll('ingr').map(i => INGREDIENTES[+i]);
+  const rnd = XSEED(massa); let pasta = '';
+  if (massa === 'Penne') for (let i = 0; i < 46; i++) { const a = rnd() * 6.28, r = Math.sqrt(rnd()) * 70; pasta += `<g transform="translate(${(120 + Math.cos(a) * r).toFixed(1)} ${(120 + Math.sin(a) * r).toFixed(1)}) rotate(${(rnd() * 360) | 0})"><rect x="-11" y="-4.2" width="22" height="8.4" rx="3" fill="#f0cf86" stroke="#c99a48" stroke-width=".8"/><path d="M-6-4v8M0-4v8M6-4v8" stroke="#d9ad5c" stroke-width=".8"/></g>`; }
+  else { const w = massa === 'Fettuccine' ? 6.5 : massa === 'Talharim' ? 4.4 : 2.6, n = massa === 'Spaghetti' ? 34 : 22; for (let i = 0; i < n; i++) { const cx = 120 + (rnd() - .5) * 60, cy = 120 + (rnd() - .5) * 60, r1 = 20 + rnd() * 48; pasta += `<path d="M${(cx - r1).toFixed(1)} ${cy.toFixed(1)} C${(cx - r1 * .4).toFixed(1)} ${(cy - r1 * 1.1).toFixed(1)} ${(cx + r1).toFixed(1)} ${(cy - r1 * .7).toFixed(1)} ${(cx + r1 * .8).toFixed(1)} ${(cy + r1 * .3).toFixed(1)} S${(cx - r1 * .2).toFixed(1)} ${(cy + r1 * .9).toFixed(1)} ${(cx - r1 * .6).toFixed(1)} ${(cy + r1 * .2).toFixed(1)}" fill="none" stroke="#f0cf86" stroke-width="${w}" stroke-linecap="round" opacity=".95"/>`; } }
+  const sauce = mol.map((m, i) => { const r2 = XSEED(m + i); let s = ''; for (let k = 0; k < 9; k++) { const x = (mol.length > 1 ? (i ? 140 : 100) : 120) + (r2() - .5) * (mol.length > 1 ? 50 : 80), y = 120 + (r2() - .5) * 80; s += `<circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(12 + r2() * 14).toFixed(0)}" fill="${MS_SAUCE[m] || '#c9341f'}" opacity=".82"/>`; } return `<g class="tp ${msLast === 'molho' ? 'drop' : ''}">${s}</g>`; }).join('');
+  const shp = (spec, x, y, a) => { const [t, c, n] = spec; const tr = `transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${a | 0})"`;
+    if (t === 'dot') return `<circle ${tr} r="2.6" fill="${c}"/>`; if (t === 'rect') return `<rect ${tr} x="-5" y="-2.5" width="10" height="5" rx="1.5" fill="${c}"/>`;
+    if (t === 'cam') return `<path ${tr} d="M-6 2 A6 6 0 1 1 5 -3" fill="none" stroke="#f08a5d" stroke-width="4.5" stroke-linecap="round"/>`;
+    if (t === 'broc') return `<g ${tr}><rect x="-1.5" y="0" width="3" height="6" fill="#7bb05a"/><circle cx="-3" cy="-1" r="3.4" fill="#3a7f34"/><circle cx="3" cy="-1" r="3.4" fill="#3a7f34"/><circle cx="0" cy="-4" r="3.4" fill="#438d3c"/></g>`;
+    if (t === 'cube') return `<rect ${tr} x="-4" y="-4" width="8" height="8" rx="1.5" fill="#f6e5b2" stroke="#d8b56a" stroke-width=".8"/>`;
+    if (t === 'palm') return `<g ${tr} fill="none" stroke="#e8dcb8" stroke-width="2.4"><circle r="5"/><circle r="2"/></g>`;
+    return piece(t, x, y, .4, a); };
+  const tops = ing.map(n => { const spec = MS_ING[n] || ['dot', '#999']; const r3 = XSEED(n), cnt = spec[2] || (['milho', 'azeitona'].includes(spec[0]) ? 14 : 9); let s = ''; for (let i = 0; i < cnt; i++) { const a = r3() * 6.28, r = Math.sqrt(r3()) * 66; const x = 120 + Math.cos(a) * r, y = 120 + Math.sin(a) * r; s += spec[0] === 'frango' || spec[0] === 'bacon' || spec[0] === 'calabresa' || spec[0] === 'carnesol' || spec[0] === 'champ' || spec[0] === 'azeitona' || spec[0] === 'cebola' || spec[0] === 'milho' ? piece(spec[0], x, y, .4, r3() * 360) : shp(spec, x, y, r3() * 360); } return `<g class="tp ${msLast === 'i' + n ? 'drop' : ''}">${s}</g>`; }).join('');
+  return `<svg viewBox="0 0 240 240" class="pzsvg ms" aria-label="Seu prato"><circle cx="120" cy="120" r="116" fill="#fff" stroke="#e7ddcc" stroke-width="2"/><circle cx="120" cy="120" r="98" fill="#faf6ef" stroke="#efe6d6" stroke-width="1.5"/><g class="${msLast === 'massa' ? 'drop tp' : ''}">${pasta}</g>${sauce}${tops}<g opacity=".9">${[...Array(10)].map((_, i) => { const r = XSEED('t' + i); return `<circle cx="${(120 + (r() - .5) * 120).toFixed(0)}" cy="${(120 + (r() - .5) * 120).toFixed(0)}" r="1.2" fill="#2f6b2a"/>`; }).join('')}</g></svg>`;
+}
+function paintMassa(e) {
+  const f = $('#itf'), box = $('#msv'); if (!f || !box) return;
+  msLast = e && e.target ? (e.target.name === 'ingr' ? (e.target.checked ? 'i' + INGREDIENTES[+e.target.value] : '') : e.target.name === 'molho' ? 'molho' : e.target.name === 'massa' ? 'massa' : '') : '';
+  box.querySelector('.msp').innerHTML = massaSVG(new FormData(f));
+}
+function massaPreset(i) {
+  const f = $('#itf'); if (!f || !cur || !cur.it.monte) return; const [, massa, mols, ings] = MS_PRESET[i]; const lim = cur.it.monte;
+  f.querySelectorAll('input[name=massa]').forEach(x => x.checked = +x.value === massa);
+  f.querySelectorAll('input[name=molho]').forEach(x => x.checked = mols.includes(+x.value));
+  const pick = ings.slice(0, lim).map(n => INGREDIENTES.indexOf(n));
+  f.querySelectorAll('input[name=ingr]').forEach(x => { x.disabled = false; x.checked = pick.includes(+x.value); });
+  document.querySelectorAll('#msv .mspre button').forEach((b, k) => b.classList.toggle('on', k === i));
+  calc(); msLast = 'massa'; paintMassa();
+}
+const massaBox = it => `<div id="msv" class="msv"><div class="msp"></div><div class="mspre"><span>Pronta da casa (um toque):</span>${MS_PRESET.map((p, i) => `<button type="button" data-act="mspre" data-i="${i}">${p[0]}</button>`).join('')}</div></div>`;
 
 // ---------- roteamento ----------
 // ---------- GARÇOM ----------
@@ -591,7 +786,7 @@ function payMesa(m) {
 
 const VIEWS = ['cliente', 'tv', 'cozinha', 'garcom', 'proposta'];
 function route() {
-  closeSheet();
+  closeSheet(); closeReels();
   const v = (location.hash || '#cliente').slice(1); S.view = VIEWS.includes(v) ? v : 'cliente';
   VIEWS.forEach(k => $('#v-' + k).classList.toggle('hide', k !== S.view));
   document.querySelectorAll('#bar nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view));
@@ -630,6 +825,20 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) { if (e.target.id === 'scrim') closeSheet(); return; }
   const a = b.dataset.act;
   if (a === 'close') closeSheet();
+  if (a === 'reels') { S.ctx = 'cliente'; openReels(0); }
+  if (a === 'rlx') closeReels();
+  if (a === 'rlpedir') { const it = ITEMS[b.dataset.id]; if (it) { if (!b.dataset.junto && S.rv[it.n]) S.rv[it.n][1]++; S.ctx = 'cliente'; rlPaused = true; clearTimeout(rlTimer); openItem(it.id); } }
+  if (a === 'pizza') { S.ctx = S.view === 'garcom' ? 'garcom' : 'cliente'; openPizza(); }
+  if (a === 'pzfrom') { const f = b.dataset.f; openPizza(PZ_CASA.some(x => x[0] === f) ? f : PZ_CASA.some(x => x[0] === 'Pizza ' + f) ? 'Pizza ' + f : null); }
+  if (a === 'pzsize') { PZ.size = b.dataset.s; paintPizza(); }
+  if (a === 'pzside') { PZ.side = b.dataset.s; paintPizza(); }
+  if (a === 'pzcasa') pzSetFlavor(b.dataset.f);
+  if (a === 'pzing' || a === 'pzrm') { const h = PZ.h[PZ.meio ? PZ.side : 'a'], k = b.dataset.k, c = h.ing[k] || 0; const n = a === 'pzing' ? (c >= 2 ? 0 : c + 1) : c - 1; if (n > 0) h.ing[k] = n; else delete h.ing[k]; paintPizza(n > c ? (PZ.meio ? PZ.side : 'a') + k : ''); }
+  if (a === 'pzborda') { PZ.borda = +b.dataset.i; paintPizza(); }
+  if (a === 'pzok') pzAdd();
+  if (a === 'massa') { const it = XN('Executiva do Rei'); if (it) { S.ctx = 'cliente'; openItem(it.id); } }
+  if (a === 'mspre') massaPreset(+b.dataset.i);
+  if (a === 'xgo') { const to = b.dataset.to; const go = h => { if (location.hash !== h) location.hash = h; }; if (['tv', 'cozinha', 'garcom'].includes(to)) go('#' + to); else { go('#cliente'); setTimeout(() => { if (to === 'reels') openReels(0); if (to === 'pizza') openPizza(); if (to === 'massa') { const it = XN('Executiva do Rei'); if (it) openItem(it.id); } if (to === '3d') openAR('barca', 'Combinado da Barca', 'Barca de 72 peças · ~60 cm', 1); }, 120); } }
   if (a === 'snd') { S.sound = !S.sound; paintSnd(); if (S.sound) { ac(); setTimeout(() => tone(SND.pronto), 60); } }
   if (a === 'house') { S.house = b.dataset.h; S.q = ''; $('#q').value = ''; renderHouses(); renderMenu(); ($('#phone').scrollTop > 200) && ($('#phone').scrollTop = 0); }
   if (a === 'mode') { S.mode = b.dataset.m; try { localStorage.setItem('rei-mode', S.mode); } catch (e) { } renderModes(); renderCart(); toast(MODES.find(m => m.id === S.mode).t); }
@@ -684,7 +893,7 @@ document.addEventListener('change', e => {
   if (e.target.dataset.cfg) { const v = parseFloat(String(e.target.value).replace(',', '.')); const k = e.target.dataset.cfg; if (v > 0) { if (k.startsWith('meta.')) S.meta[k.slice(5)] = v; else if (k === 'goal') S.goal = Math.min(100, v); else S[k] = v; } e.target.blur(); renderKitchen(); }
   if (e.target.id === 'pfile') { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) readLabels(fs); }
 });
-addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#ar')) closeAR(); else closeSheet(); } });
+addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#ar')) closeAR(); else if ($('#scrim')) closeSheet(); else closeReels(); } });
 window.addEventListener('message', () => { });
 route(); paintPeers(); paintSnd();
 }

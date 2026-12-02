@@ -124,7 +124,7 @@ export function registerKiosk(app, { q, auth, roles, route, bad, valid, audit, u
     const store = (await q(`SELECT count(*)::int n, coalesce(sum(total_cents), 0)::bigint total FROM sales x WHERE x.tenant_id = $1 AND x.canceled_at IS NULL AND ${today}`, [tenant])).rows[0];
     // Comissão: frete não conta (é repasse); o acréscimo conta.
     const monthMine = (await q(`SELECT coalesce(sum(total_cents - shipping_cents), 0)::bigint total FROM sales x WHERE x.tenant_id = $1 AND x.seller_id = $2 AND x.canceled_at IS NULL AND ${month}`, [tenant, s.id])).rows[0];
-    const goal = (await q(`SELECT nullif(target_cents, 0) target FROM store_goals WHERE tenant_id = $1 AND user_id = $2 AND month <= date_trunc('month', now() AT TIME ZONE '${tz}')::date ORDER BY month DESC LIMIT 1`, [tenant, s.id])).rows[0];
+    const goal = (await q(`SELECT nullif(target_cents, 0) target FROM store_goals WHERE tenant_id = $1 AND user_id = $2 AND kind = 'all' AND month <= date_trunc('month', now() AT TIME ZONE '${tz}')::date ORDER BY month DESC LIMIT 1`, [tenant, s.id])).rows[0];
     const monthTotal = Number(monthMine.total), tier = tierFor(await tiersForTenant({ query: q }, tenant), monthTotal), pct = tier ? tier.percent : Number(s.commission_percent || 0);
     // Período escolhido pela vendedora (só as vendas dela): até 1 ano, sem datas futuras.
     let period = null;

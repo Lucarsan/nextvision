@@ -328,7 +328,7 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
         (SELECT coalesce(sum(cashback_used_cents), 0)::bigint FROM s WHERE s.tenant_id = u.id AND s.canceled_at IS NULL) cashback_used_cents,
         EXISTS (SELECT 1 FROM cash_sessions c WHERE c.tenant_id = u.id AND c.status = 'open') cash_open,
         -- Meta do mês da loja (store_goals sem vendedora; 0 = sem meta) e o vendido no mês até agora.
-        (SELECT nullif(g.target_cents, 0) FROM store_goals g WHERE g.tenant_id = u.id AND g.user_id IS NULL AND g.month <= date_trunc('month', (now() AT TIME ZONE $4))::date ORDER BY g.month DESC LIMIT 1) month_goal_cents,
+        (SELECT nullif(g.target_cents, 0) FROM store_goals g WHERE g.tenant_id = u.id AND g.user_id IS NULL AND g.kind = 'all' AND g.month <= date_trunc('month', (now() AT TIME ZONE $4))::date ORDER BY g.month DESC LIMIT 1) month_goal_cents,
         (SELECT coalesce(sum(x.total_cents), 0)::bigint FROM sales x WHERE x.tenant_id = u.id AND x.canceled_at IS NULL AND x.created_at >= (date_trunc('month', now() AT TIME ZONE $4) AT TIME ZONE $4)) month_total_cents
       FROM units u ORDER BY lower(coalesce(u.unit_label, u.name))`, [req.user.network_id, from, to, STORE_TZ, scope(req)]);
     // Alertas do período: cobrança repetida (mesmo valor e forma na mesma unidade em até 2 minutos), cancelamentos e estoque baixo.

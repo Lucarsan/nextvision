@@ -12,7 +12,7 @@ export function registerUnitPanel(app, { q, auth, roles, route, bad, valid, audi
     if (!uuid.safeParse(id).success) return null;
     if (req.user.network_access === 'supervisor' && !(req.user.network_unit_ids || []).includes(id)) return null;
     return (await q(`SELECT t.id, coalesce(t.unit_label,t.name) name,
-        (SELECT nullif(g.target_cents, 0) FROM store_goals g WHERE g.tenant_id = t.id AND g.user_id IS NULL AND g.month <= date_trunc('month', (now() AT TIME ZONE '${TZ}'))::date ORDER BY g.month DESC LIMIT 1) goal_cents
+        (SELECT nullif(g.target_cents, 0) FROM store_goals g WHERE g.tenant_id = t.id AND g.user_id IS NULL AND g.kind = 'all' AND g.month <= date_trunc('month', (now() AT TIME ZONE '${TZ}'))::date ORDER BY g.month DESC LIMIT 1) goal_cents
       FROM tenants t WHERE t.id=$1 AND t.network_id=$2`, [id, req.user.network_id])).rows[0] || null;
   };
 

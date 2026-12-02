@@ -76,13 +76,13 @@ test('rede de lojas: central monta a rede, dono da rede vê o faturamento por un
     assert.equal(ov.alerts.canceled[0].reason, 'Lançada em dobro'); assert.equal(ov.alerts.canceled[0].canceled_by, 'Owner');
     assert.deepEqual(ov.alerts.duplicates, []); assert.deepEqual(ov.alerts.low_stock, []);
     // Cancelamentos por consultora: cupom fiscal cancelado conta à parte (cupom de teste não conta).
-    assert.deepEqual(ov.alerts.canceled_sellers, [{ unit: 'Maracanaú', seller: 'Owner', count: 1, total_cents: 5000, with_nfce: 0 }]);
+    assert.deepEqual(ov.alerts.canceled_sellers, [{ unit: 'Maracanaú', seller: 'Owner', seller_display: null, count: 1, total_cents: 5000, with_nfce: 0 }]);
     await db.query("INSERT INTO fiscal_documents(tenant_id,sale_id,env,series,number,status,payload,is_test) VALUES($1,$2,'producao',10,1,'canceled','{}',false),($1,$2,'homologacao',10,2,'canceled','{}',true)", [tenant, dup.sale.id]);
     assert.equal((await api('/network/overview', { token: netToken })).alerts.canceled_sellers[0].with_nfce, 1);
     await db.query('DELETE FROM fiscal_documents WHERE sale_id=$1', [dup.sale.id]);
 
     // Meta do mês da loja, cobrança repetida e estoque baixo.
-    await db.query("INSERT INTO store_goals(tenant_id, month, target_cents) VALUES($1, date_trunc('month', now() AT TIME ZONE 'America/Fortaleza')::date, 50000)", [tenant]);
+    await db.query("INSERT INTO store_goals(tenant_id, month, target_cents, kind) VALUES($1, date_trunc('month', now() AT TIME ZONE 'America/Fortaleza')::date, 50000, 'all')", [tenant]);
     const again = await api('/store/sales', { method: 'POST', body: { anonymous: true, total_cents: 10000, payment_method: 'credit' } }, 201);
     const prod = (await db.query("INSERT INTO products(tenant_id, name, price_cents, stock_qty) VALUES($1, 'Brinco argola prata', 10000, 1) RETURNING id", [tenant])).rows[0].id;
     await db.query("INSERT INTO sale_items(tenant_id, sale_id, product_id, name, quantity, unit_price_cents, total_cents) VALUES($1, $2, $3, 'Brinco argola prata', 1, 10000, 10000)", [tenant, again.sale.id, prod]);

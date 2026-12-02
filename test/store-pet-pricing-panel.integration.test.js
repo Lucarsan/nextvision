@@ -123,8 +123,8 @@ test('caixa do pet shop: preço por pet, variáveis, dia sem cashback e metas', 
     await page.locator('#fsAdminF button.nv-button').first().click();
     await page.waitForSelector('#fsGoalForm');
     assert.match(await page.locator('.fs-goal-store').innerText(), /R\$\s*80,00[\s\S]*1\s*banhos[\s\S]*1\s*adicionais/);
-    await page.locator('#fsGoalForm [name="goal"]').fill('30.000');
-    await page.getByRole('button', { name: 'Salvar meta' }).click();
+    await page.locator('#fsGoalForm [name="goal_services"]').fill('30.000');
+    await page.getByRole('button', { name: 'Salvar metas' }).click();
     await page.waitForSelector('.fs-goal-store .fs-goal-bar');
     assert.match(await page.locator('.fs-goal-store').innerText(), /de R\$\s*30\.000,00/);
     const row = page.locator(`[data-user="${taina.id}"]`);

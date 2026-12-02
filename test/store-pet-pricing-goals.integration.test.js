@@ -100,6 +100,25 @@ test('pet shop: dia sem cashback, serviços com variáveis, comissão, metas e g
     assert.equal((await api('/store/sales/performance?month=' + month, { admin: true })).store.goal_cents, 3000000);
     assert.equal((await request('/store/sales/performance?month=2026-13', { admin: true })).status, 400);
 
+    // ---- Metas de produtos e do total (além de serviços) ----
+    assert.equal(perf.niche !== undefined, true);
+    await api('/store/sales', { method: 'POST', token: taina.token, body: { anonymous: true, payment_method: 'pix', total_cents: 5000 } }, 201); // venda de produto
+    await api('/store/sales/goals', { admin: true, method: 'PUT', body: { month, kind: 'products', target_cents: 20000 } });
+    await api('/store/sales/goals', { admin: true, method: 'PUT', body: { month, kind: 'all', target_cents: 50000 } });
+    await api('/store/sales/goals', { admin: true, method: 'PUT', body: { month, user_id: taina.id, kind: 'all', target_cents: 40000 } });
+    assert.equal((await request('/store/sales/goals', { admin: true, method: 'PUT', body: { month, kind: 'outra', target_cents: 1 } })).status, 400);
+    perf = await api('/store/sales/performance', { admin: true });
+    assert.deepEqual(perf.store.goals, { services: 3000000, products: 20000, all: 50000 });
+    assert.equal(perf.store.goal_cents, 3000000, 'goal_cents continua sendo a de serviços');
+    assert.equal(perf.store.services_cents, 14400); assert.equal(perf.store.products_cents, perf.store.total_cents - 14400);
+    const t2 = perf.people.find(p => p.user_id === taina.id);
+    assert.deepEqual(t2.goals, { services: 1000000, products: null, all: 40000 }); assert.equal(t2.products_cents, 5000);
+    // Tirar só a meta de produtos não mexe nas outras.
+    await api('/store/sales/goals', { admin: true, method: 'PUT', body: { month, kind: 'products', target_cents: null } });
+    assert.deepEqual((await api('/store/sales/performance', { admin: true })).store.goals, { services: 3000000, products: null, all: 50000 });
+    // Painel da rede/quiosque continuam lendo só a meta do total.
+    assert.equal((await db.query("SELECT count(*)::int n FROM store_goals WHERE tenant_id=$1 AND kind='all' AND user_id IS NULL", [tenant])).rows[0].n, 1);
+
     // ---- Gravação desligada ----
     assert.equal((await api('/store/settings')).recordings_enabled, true);
     assert.equal((await request('/store/recordings', { method: 'PATCH', token: taina.token, body: { enabled: false } })).status, 403);

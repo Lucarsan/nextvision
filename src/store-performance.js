@@ -1,10 +1,12 @@
 // Metas e comissões (dono define; equipe acompanha).
-// - Meta do mês: valor de SERVIÇOS vendidos (itens de serviço das vendas não canceladas, já com desconto e
-//   cashback usado). Da loja (user_id nulo) e, se quiser, de cada pessoa. A meta vale para os meses
-//   seguintes até ser trocada (busca a última definida até o mês pedido).
+// - Meta do mês por tipo (store_goals.kind): SERVIÇOS (itens de serviço das vendas não canceladas, já com
+//   desconto e cashback usado), PRODUTOS (o resto da venda: total menos serviços) ou TUDO (total vendido).
+//   Da loja (user_id nulo) e, se quiser, de cada pessoa. Cada meta vale para os meses seguintes até ser
+//   trocada (busca a última definida até o mês pedido). Nas lojas de rede, o painel da rede e o quiosque usam
+//   a meta do tipo "all".
 // - Comissão por login (quem aparece como vendedor da venda): percentual sobre os adicionais, os serviços
 //   ou o total vendido. "Adicional" é o que estava marcado no cadastro do serviço na hora da venda.
-// - Banhos: itens de serviço com "banho" no nome.
+// - Banhos: itens de serviço com "banho" no nome (só aparecem em pet shop).
 // - A página mostra quanto a loja fatura: ver ou mudar pede a senha do admin (a mesma do "Valor do estoque"),
 //   para não ficar aberta para a atendente.
 import { z } from 'zod';
@@ -12,6 +14,7 @@ import { requireAdmin } from './store-admin.js';
 
 const TZ = process.env.STORE_TIMEZONE || 'America/Fortaleza';
 const monthField = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+const KINDS = ['services', 'products', 'all'];
 const thisMonth = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
 
 export function registerStorePerformance(app, { q, route, bad, valid, audit, guard, owner, tid, uuid }) {
@@ -39,14 +42,18 @@ export function registerStorePerformance(app, { q, route, bad, valid, audit, gua
         coalesce(t.total_cents,0)::bigint total_cents,coalesce(t.sales,0) sales,
         coalesce(i.services_cents,0)::bigint services_cents,coalesce(i.addons_cents,0)::bigint addons_cents,
         coalesce(i.addons,0) addons,coalesce(i.baths,0) baths,coalesce(i.services,0) services,
-        (SELECT g.target_cents FROM store_goals g WHERE g.tenant_id=$1 AND g.user_id=u.id AND g.month<=$2::date ORDER BY g.month DESC LIMIT 1) goal_cents_raw
+        (SELECT json_object_agg(k.kind,(SELECT g.target_cents FROM store_goals g WHERE g.tenant_id=$1 AND g.user_id=u.id AND g.kind=k.kind AND g.month<=$2::date ORDER BY g.month DESC LIMIT 1))
+          FROM unnest(ARRAY['services','products','all']) k(kind)) goals_raw
       FROM users u LEFT JOIN t ON t.seller_id=u.id LEFT JOIN i ON i.seller_id=u.id
       WHERE (u.tenant_id=$1 OR (u.login_kind='pin' AND $1=ANY(u.network_unit_ids))) AND u.role IN ('owner','operator') AND (u.active OR t.sales>0)
       ORDER BY coalesce(i.services_cents,0) DESC,lower(u.name)`, [tid(req), first])).rows;
-    const goal = (await q(`SELECT target_cents,to_char(month,'YYYY-MM') since FROM store_goals WHERE tenant_id=$1 AND user_id IS NULL AND month<=$2::date ORDER BY month DESC LIMIT 1`, [tid(req), first])).rows[0] || null;
+    const storeGoals = Object.fromEntries((await q(`SELECT DISTINCT ON (kind) kind,target_cents FROM store_goals WHERE tenant_id=$1 AND user_id IS NULL AND month<=$2::date ORDER BY kind,month DESC`, [tid(req), first])).rows.map(r => [r.kind, r.target_cents]));
+    const goalsOf = raw => Object.fromEntries(KINDS.map(k => [k, (raw && raw[k]) || null]));
+    const niche = (await q('SELECT niche FROM tenants WHERE id=$1', [tid(req)])).rows[0]?.niche || null;
     const base = p => p.commission_base === 'all' ? Number(p.total_cents) : p.commission_base === 'services' ? Number(p.services_cents) : Number(p.addons_cents);
     const rows = people.map(p => ({ ...p, total_cents: Number(p.total_cents), services_cents: Number(p.services_cents), addons_cents: Number(p.addons_cents),
-      goal_cents: p.goal_cents_raw || null, goal_cents_raw: undefined, commission_percent: Number(p.commission_percent), commission_cents: Math.round(base(p) * Number(p.commission_percent) / 100) }));
+      products_cents: Math.max(0, Number(p.total_cents) - Number(p.services_cents)),
+      goals: goalsOf(p.goals_raw), goal_cents: goalsOf(p.goals_raw).services, goals_raw: undefined, commission_percent: Number(p.commission_percent), commission_cents: Math.round(base(p) * Number(p.commission_percent) / 100) }));
     const sum = k => rows.reduce((a, r) => a + r[k], 0);
     // Dias que faltam no mês (contando hoje), para o "por dia" da meta.
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
@@ -55,23 +62,24 @@ export function registerStorePerformance(app, { q, route, bad, valid, audit, gua
     const isOwner = req.user.role === 'owner';
     res.set('Cache-Control', 'no-store');
     res.json({
-      month, days_left: daysLeft, is_owner: isOwner,
-      store: { goal_cents: goal?.target_cents || null, goal_since: goal?.target_cents ? goal.since : null, services_cents: sum('services_cents'), addons_cents: sum('addons_cents'),
+      month, days_left: daysLeft, is_owner: isOwner, niche,
+      store: { goals: goalsOf(storeGoals), goal_cents: storeGoals.services || null, services_cents: sum('services_cents'), products_cents: sum('products_cents'), addons_cents: sum('addons_cents'),
         total_cents: sum('total_cents'), baths: sum('baths'), addons: sum('addons'), services: sum('services') },
       // Operador vê a meta da loja e a própria linha; o dono vê todos.
       people: isOwner ? rows : rows.filter(r => r.user_id === req.user.id)
     });
   }));
 
-  // Meta do mês (da loja ou de uma pessoa). target_cents nulo = tira a meta a partir deste mês.
+  // Meta do mês (da loja ou de uma pessoa), de um tipo (serviços, produtos ou tudo; padrão serviços).
+  // target_cents nulo = tira a meta daquele tipo a partir deste mês.
   app.put('/api/store/sales/goals', ...owner, requireAdmin, route(async (req, res) => {
-    const v = valid(z.object({ month: monthField, user_id: uuid.nullable().optional(), target_cents: z.number().int().min(1).max(1000000000).nullable() }).strict(), req, res); if (!v) return;
+    const v = valid(z.object({ month: monthField, user_id: uuid.nullable().optional(), target_cents: z.number().int().min(1).max(1000000000).nullable(), kind: z.enum(KINDS).default('services') }).strict(), req, res); if (!v) return;
     const userId = v.user_id || null;
     if (userId && !(await q("SELECT 1 FROM users WHERE id=$1 AND tenant_id=$2 AND role IN ('owner','operator')", [userId, tid(req)])).rowCount) return bad(res, 400, 'Pessoa inválida');
     // Sem meta (null) grava 0 neste mês: a meta anterior deixa de valer daqui para frente.
     const target = v.target_cents ?? 0;
-    const up = await q('UPDATE store_goals SET target_cents=$4,updated_at=now() WHERE tenant_id=$1 AND month=$2::date AND user_id IS NOT DISTINCT FROM $3::uuid', [tid(req), v.month + '-01', userId, target]);
-    if (!up.rowCount) await q('INSERT INTO store_goals(tenant_id,month,user_id,target_cents) VALUES($1,$2::date,$3,$4)', [tid(req), v.month + '-01', userId, target]);
+    const up = await q('UPDATE store_goals SET target_cents=$4,updated_at=now() WHERE tenant_id=$1 AND month=$2::date AND user_id IS NOT DISTINCT FROM $3::uuid AND kind=$5', [tid(req), v.month + '-01', userId, target, v.kind]);
+    if (!up.rowCount) await q('INSERT INTO store_goals(tenant_id,month,user_id,target_cents,kind) VALUES($1,$2::date,$3,$4,$5)', [tid(req), v.month + '-01', userId, target, v.kind]);
     await audit(req, 'update', 'store_goal', userId || tid(req));
     res.json({ ok: true });
   }));

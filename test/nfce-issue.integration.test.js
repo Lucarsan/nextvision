@@ -140,6 +140,7 @@ test('NFC-e no caixa em produção: conta 1 crédito por cupom e 1 por cancelame
     const sent = fake.seen.find(x => x.method === 'POST' && x.url === '/nfce').body;
     assert.equal(sent.infNFe.ide.tpAmb, 1); assert.notEqual(sent.infNFe.det[0].prod.xProd, 'NOTA FISCAL EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL');
     assert.equal(sent.infNFe.pag.detPag[0].tPag, '20', 'Pix sem pinpad = estático');
+    assert.equal(sent.infNFe.pag.detPag[0].card, undefined, 'Pix estático sem grupo de cartão (rejeição 963)');
     await api(`/store/sales/${s.sale.id}/cancel`, { method: 'POST', body: { reason: 'lançada errada' } });
     const ops = (await db.query('SELECT kind, quantity FROM fiscal_operations ORDER BY created_at')).rows;
     assert.deepEqual(ops, [{ kind: 'emissao', quantity: 1 }, { kind: 'cancelamento', quantity: 1 }]);

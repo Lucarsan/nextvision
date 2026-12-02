@@ -74,13 +74,16 @@ export function buildNfce({ tenant, network = null, sale, items, products = new 
     }
     // Unidade ainda sem TEF (pinpad desligado): cobra na maquininha avulsa, pagamento não integrado (tpIntegra 2);
     // Pix pelo QR da maquininha/loja entra como Pix estático (20).
+    // Pix estático (20) não leva o grupo de cartão: a SEFAZ rejeita com 963 ("tipo de pagamento não aceita o grupo
+    // de cartões"). Visto em Benfica, 02/12/2026: Pix na maquininha avulsa com o pinpad desligado.
+    const staticPix = () => ({ tpag: '20', amount_cents: p.amount_cents, method: p.method });
     if (!p.tef && (!tenant.tef_mode || tenant.tef_mode === 'off')) {
-      if (p.method === 'pix') out.tpag = '20';
+      if (p.method === 'pix') return staticPix();
       out.integration = 2; return out;
     }
     if (!p.tef) {
-      if (p.method === 'pix') out.tpag = '20';
       problems.push(p.method === 'pix' ? 'Pix sem dados do pinpad: a IN 87 exige Pix dinâmico vinculado' : `Pagamento no ${p.method === 'credit' ? 'crédito' : 'débito'} sem dados do TEF (autorização e bandeira)`);
+      if (p.method === 'pix') return staticPix();
       out.integration = 2; return out;
     }
     const t = p.tef;
@@ -94,7 +97,10 @@ export function buildNfce({ tenant, network = null, sale, items, products = new 
   });
 
   const cpf = /^\d{11}$/.test(customer?.cpf || '') ? customer.cpf : null;
-  const issued = sale.created_at ? new Date(sale.created_at) : new Date();
+  // Data/hora de emissão = hora da venda; se a nota sai mais de 4 minutos depois (Tentar de novo, emissão que ficou
+  // para trás), vai a hora de agora: a SEFAZ rejeita NFC-e com dhEmi atrasada (704, visto em Sobral 02/12/2026).
+  const sold = sale.created_at ? new Date(sale.created_at) : new Date();
+  const issued = Date.now() - sold.getTime() > 4 * 60 * 1000 ? new Date() : sold;
   const doc = {
     model: 65, env: tenant.fiscal_env || 'homologacao', series: tenant.nfce_series ?? 10, number,
     // Com frete, a SEFAZ exige "entrega a domicílio" (indPres 4) e modalidade de frete diferente de 9 (rejeição 753).

@@ -30,6 +30,14 @@ test('NFC-e: regras do contador, desconto rateado e pagamentos da IN 87', () => 
   // Pix sem pinpad: vira estático e aparece como impedimento; pinpad fora do ar: não integrado + ECONF.
   const pix = buildNfce({ tenant, sale: { ...sale, payment_method: 'pix', payments: null, tef: null }, items, products });
   assert.equal(pix.doc.payments[0].tpag, '20'); assert.match(pix.problems.join(), /Pix dinâmico/);
+  assert.deepEqual(pix.doc.payments[0], { tpag: '20', amount_cents: 18000, method: 'pix' }, 'sem grupo de cartão');
+  // Nota emitida mais de 4 min depois da venda (Tentar de novo): dhEmi é agora, não a hora da venda (rejeição 704).
+  const late = buildNfce({ tenant, sale: { ...sale, created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() }, items, products });
+  assert.ok(Date.now() - new Date(late.doc.issued_at).getTime() < 60 * 1000, 'hora atual');
+  const fresh = buildNfce({ tenant, sale: { ...sale, created_at: new Date(Date.now() - 60 * 1000).toISOString() }, items, products });
+  assert.ok(Date.now() - new Date(fresh.doc.issued_at).getTime() >= 59 * 1000, 'venda recente mantém a hora da venda');
+  const pixOff = buildNfce({ tenant: { ...tenant, tef_mode: 'off' }, sale: { ...sale, payment_method: 'pix', payments: null, tef: null }, items, products });
+  assert.deepEqual(pixOff.problems, []); assert.deepEqual(pixOff.doc.payments[0], { tpag: '20', amount_cents: 18000, method: 'pix' });
   const off = buildNfce({ tenant, sale: { ...sale, payment_method: 'debit', payments: null, tef: null, offline_payment: true, offline_auth: '998877' }, items, products });
   assert.deepEqual(off.problems, []); assert.equal(off.doc.payments[0].integration, 2); assert.equal(off.doc.econf_pending, true);
   // Sem NCM / sem IE.

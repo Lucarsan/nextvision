@@ -256,3 +256,6 @@ a{color:#1E3A5F}a:hover{color:#0F2440}
   .hb-slide[hidden]{display:none}
   .hb-slide .hb-stage>.mk-panel+.hb-phone{margin-top:-24px}
 }
+
+/* Restaurantes: captura da TV do salão com moldura de TV */
+.hb-tv{box-sizing:border-box;border:10px solid #111827;border-radius:14px;background:#111827}

@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ficou Pronto — sistema para pet shops, assistências e lojas</title>
-<meta name="description" content="Sistema da loja com acompanhamento pelo celular para pet shops, assistências técnicas, joalherias e quiosques. A gente instala, treina e cuida da parte técnica.">
+<title>Ficou Pronto — sistema para pet shops, assistências, lojas e restaurantes</title>
+<meta name="description" content="Sistema da loja com acompanhamento pelo celular para pet shops, assistências técnicas, joalherias, quiosques e restaurantes. A gente instala, treina e cuida da parte técnica.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/home.css?v=17">
+<link rel="stylesheet" href="/home.css?v=18">
 </head>
 <body>
 <header class="st-head">
@@ -20,6 +20,7 @@
     <button role="tab" id="tab-pet" aria-controls="sl-pet" aria-selected="true" data-i="0"><span>Pet shop · banho e tosa</span><i aria-hidden="true"></i></button>
     <button role="tab" id="tab-tec" aria-controls="sl-tec" aria-selected="false" tabindex="-1" data-i="1"><span>Assistência técnica</span><i aria-hidden="true"></i></button>
     <button role="tab" id="tab-joia" aria-controls="sl-joia" aria-selected="false" tabindex="-1" data-i="2"><span>Joalherias e quiosques</span><i aria-hidden="true"></i></button>
+    <button role="tab" id="tab-rest" aria-controls="sl-rest" aria-selected="false" tabindex="-1" data-i="3"><span>Restaurantes</span><i aria-hidden="true"></i></button>
   </div>
   <div class="hb-slides" id="slides">
 
@@ -116,6 +117,26 @@
       </div>
     </div>
 
+    <div class="hb-slide" id="sl-rest" role="tabpanel" aria-labelledby="tab-rest" data-msg="Olá! Quero o Ficou Pronto no meu restaurante." hidden>
+      <div class="hb-wrap">
+        <div class="hb-copy">
+          <h2 class="hb-h">O cliente pede pela mesa e vê o pedido sair.</h2>
+          <p class="hb-lead">Cardápio no QR code da mesa, pedido direto em cada cozinha e TV no salão chamando quem está pronto. iFood, WhatsApp e balcão no mesmo painel.</p>
+          <div class="hb-ctas"><a class="en-btn hb-accent js-whats" href="#contato">Quero no meu restaurante</a><a class="en-btn light" href="/reidosushi">Ver a demonstração</a></div>
+          <p class="en-small">Implantação e treinamento pela nossa equipe · Fortaleza, CE</p>
+        </div>
+        <div class="hb-stage">
+          <img class="hb-kit hb-tv" src="/img/site/restaurante-tv.webp" width="1600" height="900" loading="lazy" alt="TV do salão do Rei do Sushi com os pedidos em preparo e os prontos">
+          <div class="en-phone hb-phone">
+            <div class="en-island" aria-hidden="true"></div>
+            <div class="en-screen">
+              <iframe title="Demonstração: o cardápio que o cliente abre pelo QR code da mesa" loading="lazy" tabindex="-1" src="/reidosushi/#cliente"></iframe>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="hb-under">
     <dl id="facts" class="hb-facts" hidden>
       <div><dt>vezes que um cliente abriu o acompanhamento</dt><dd id="fOpens">—</dd></div>
@@ -169,7 +190,7 @@
     const tabs = [...document.querySelectorAll('.hb-tabs [role=tab]')], slides = [...document.querySelectorAll('.hb-slide')];
     const box = $('slides'), DUR = 8000, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let cur = 0, timer = null, paused = false;
-    const hash = { '#pet': 0, '#assistencia': 1, '#joias': 2 }[location.hash];
+    const hash = { '#pet': 0, '#assistencia': 1, '#joias': 2, '#restaurantes': 3 }[location.hash];
     function show(i, focus) {
       cur = (i + slides.length) % slides.length;
       tabs.forEach((t, k) => { const on = k === cur; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; t.classList.remove('run'); });

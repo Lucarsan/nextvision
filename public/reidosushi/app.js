@@ -17,6 +17,8 @@ const KIOSK = (() => { try { const q = new URLSearchParams(location.search); if 
 if (KIOSK) { document.documentElement.classList.add('kiosk'); addEventListener('dblclick', () => { try { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => { }); } catch (e) { } }); }
 try { document.addEventListener('DOMContentLoaded', () => { const i = document.querySelector('.mesa i'); if (i) i.textContent = MESA_N; }); const i0 = document.querySelector('.mesa i'); if (i0) i0.textContent = MESA_N; } catch (e) { }
 const TEAM = { sushi: ['Rafael', 'Diego'], chapa: ['Marcos', 'Ana'], forno: ['Joana', 'Paulo'], balcao: ['Bia'] };
+const STC = { sushi: '#e0333b', chapa: '#f08c1a', forno: '#2fa463', balcao: '#3b7be0' };
+const LOCK = (() => { try { const v = new URLSearchParams(location.search).get('st'); return ['sushi', 'chapa', 'forno', 'balcao', 'ksushi'].includes(v) ? v : null; } catch (e) { return null; } })();
 const STF = { sushi: 'sushiman', chapa: 'hots e quentes', forno: 'massas e pizzas', balcao: 'bar' };
 const HIST = (() => { const prof = { Rafael: [17, 11, 3], Marcos: [11, 14, 5], Ana: [9, 12, 3], Joana: [14, 16, 4], Bia: [8, 4, 1.5] }; let sd = 42; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647; const o = {}; for (const k in prof) { const [n, m, d] = prof[k]; o[k] = Array.from({ length: n }, () => Math.max(2, Math.round((m + (r() + r() + r() - 1.5) * d * .9) * 10) / 10)); } return o; })();
 const MODES = [
@@ -357,20 +359,20 @@ function renderKitchen() {
   const paidApp = S.orders.filter(o => o.paid).reduce((a, o) => a + o.total, 0);
   const calls = S.calls.filter(c => !c.done);
   const goods = S.fb.filter(f => f.google).length, bads = S.fb.filter(f => !f.google);
-  const stations = S.stf === 'all' ? ['sushi', 'chapa', 'forno', 'balcao'] : S.stf === 'ksushi' ? ['sushi', 'chapa'] : [S.stf];
+  const sf = LOCK || S.stf; const stations = sf === 'all' ? ['sushi', 'chapa', 'forno', 'balcao'] : sf === 'ksushi' ? ['sushi', 'chapa'] : [sf];
   const col = st => {
     const ts = S.orders.filter(o => o.st[st] && (o.st[st] !== 'ok' || (o.fim && o.fim[st] && now() - o.fim[st] < 90000))).sort((a, b) => a.t0 - b.t0);
     const act = ts.filter(o => o.st[st] !== 'ok');
-    return `<div class="kc"><h3><span class="kn">${KIT[st]}</span>${STN[st]} <span>${act.length}</span></h3><label class="who">Comanda sai em <select data-prn="${st}">${PRINTERS.map(x => `<option ${S.prn[st] === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="who">Quem está aqui <select data-cook="${st}">${TEAM[st].map(n => `<option ${S.cook[st] === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>${ts.map(o => {
+    return `<div class="kc stc" style="--sc:${STC[st]}"><h3><span class="kn">${KIT[st]}</span>${STN[st]} <span>${act.length}</span></h3><label class="who">Comanda sai em <select data-prn="${st}">${PRINTERS.map(x => `<option ${S.prn[st] === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="who">Quem está aqui <select data-cook="${st}">${TEAM[st].map(n => `<option ${S.cook[st] === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>${ts.map(o => {
       const v = o.st[st], dn = v === 'ok', fz = v === 'f';
       const prep = fz && o.ini && o.ini[st] ? (now() - o.ini[st]) / 60000 : 0, over = fz && prep > S.meta[st];
       const m = mins(o.t0); const cls = dn ? 'dn' : over || m >= 20 ? 'l' : (fz && prep > S.meta[st] * .75) || m >= 12 ? 'w' : '';
       const info = dn ? `${esc((o.who || {})[st] || '')} · ${Math.max(1, Math.round((o.fim[st] - o.ini[st]) / 60000))} min de preparo` : fz ? `${esc((o.who || {})[st] || '')} preparando há ${mmss(o.ini[st])} · meta ${S.meta[st]} min` : `na fila há ${mmss(o.t0)}`;
-      return `<div class="tk ${cls}"><div class="hd"><span class="cd">#${o.code}</span><span class="ms">${esc(lbl(o))}${o.by ? ' · ' + esc(o.by) : ''}${o.paid ? ' · pago' : ''}</span><span class="tm">${mmss(o.t0)}</span></div><div class="inf ${over ? 'over' : ''}">${info}${S.prn[st] !== 'Sem impressora' ? ` · <button class="lnk sm" data-act="ticket" data-id="${o.id}" data-st="${st}">ver comanda</button>` : ''}</div><ul>${o.items.filter(i => i.st === st).map(i => `<li><b>${i.q}×</b> ${esc(i.n)}${i.opt || i.obs ? `<small>${esc(i.opt)}${i.obs ? ' · “' + esc(i.obs) + '”' : ''}</small>` : ''}</li>`).join('')}</ul>${dn ? '<button class="go" disabled>Pronto ✓</button>' : fz ? `<button class="go" data-act="fin" data-id="${o.id}" data-st="${st}">Concluir</button>` : `<button class="go ini" data-act="ini" data-id="${o.id}" data-st="${st}">Iniciar preparo</button>`}</div>`;
+      return `<div class="tk ${cls}"><div class="hd"><span class="cd">#${o.code}</span><span class="ms">${esc(lbl(o))}${o.by ? ' · ' + esc(o.by) : ''}${o.paid ? ' · pago' : ''}</span><span class="tm">${mmss(o.t0)}</span></div><div class="inf ${over ? 'over' : ''}">${info}${S.prn[st] !== 'Sem impressora' ? ` · <button class="lnk sm" data-act="ticket" data-id="${o.id}" data-st="${st}">ver comanda</button>` : ''}</div><ul>${o.items.filter(i => i.st === st).map(i => `<li><b>${i.q}×</b> ${esc(i.n)}${i.opt || i.obs ? `<small>${esc(i.opt)}${i.obs ? ' · “' + esc(i.obs) + '”' : ''}</small>` : ''}</li>`).join('')}</ul>${dn ? '<button class="go" disabled>Pronto ✓</button>' : fz ? `<button class="go" data-act="fin" data-id="${o.id}" data-st="${st}">Concluir · ${STN[st]}</button>` : `<button class="go ini" data-act="ini" data-id="${o.id}" data-st="${st}">Iniciar · ${STN[st]}</button>`}</div>`;
     }).join('') || '<div class="kempty">Nada aqui agora.</div>'}</div>`;
   };
   const ai = sample && sampleImg;
-  $('#v-cozinha').innerHTML = `<div class="kh"><h1 class="h">Cozinha e painel do dono<p>Cada estação vê só o que é dela. Quando todas marcam pronto, o número acende na TV.</p></h1><label class="auto"><input type="checkbox" id="auto" ${S.auto ? 'checked' : ''}>Simular cozinha automática</label></div>
+  $('#v-cozinha').innerHTML = LOCK ? `<div class="klock" style="--sc:${STC[stations[0]]}"><span>Tablet da bancada</span><b>${stations.map(k => STN[k]).join(' + ')}</b><small>Este tablet mostra só os pedidos desta bancada.</small></div>` + `<div class="cols" style="--n:${stations.length}">${stations.map(col).join('')}</div>` : `<div class="kh"><h1 class="h">Cozinha<p>Cada bancada tem a sua cor e vê só o que é dela. Quando todas marcam pronto, o número acende na TV.</p></h1><label class="auto"><input type="checkbox" id="auto" ${S.auto ? 'checked' : ''}>Simular cozinha automática</label></div>
   <div class="kpis"><div class="kpi"><span>Pedidos em preparo</span><b>${open.length}</b></div><div class="kpi ${late >= 20 ? 'al' : ''}"><span>Mais atrasado</span><b>${late} min</b></div><div class="kpi"><span>Tempo médio até ficar pronto</span><b>${avg} min</b></div><div class="kpi"><span>Pago pelo celular hoje</span><b class="money">${brl(paidApp)}</b></div></div>
   <div class="etak"><b>Previsão para quem pedir agora</b>${['sushi', 'chapa', 'forno', 'balcao'].map(k => `<span>${STN[k]} <em>${etaNew(k)} min</em></span>`).join('')}</div>
   ${calls.length ? `<div class="calls">${calls.map(c => `<div class="call">${esc(c.where)} · ${esc(c.why)} · ${mins(c.t)} min<button data-act="calldone" data-id="${c.id}">Atendido</button></div>`).join('')}</div>` : ''}
@@ -909,6 +911,9 @@ function admSave() {
 }
 function admMove(id, dir) { const it = ITEMS[id]; const c = catOf(it); const arr = vis(c); const i = arr.indexOf(it), j = i + dir; if (j < 0 || j >= arr.length || arr[j].top !== it.top) { if (arr[j] && arr[j].top) toast('O “Mais pedido” fica sempre em primeiro'); return; } [arr[i], arr[j]] = [arr[j], arr[i]]; arr.forEach((x, k) => { if (x.ord !== k) moSet(x, { ord: k }); }); }
 
+let UNDO = null, undoT;
+function showUndo(o, prev, txt) { UNDO = { o, prev }; hideUndo(true); document.body.insertAdjacentHTML('beforeend', `<div class="undo" id="undo"><span>${esc(txt)}</span><button data-act="undo">Desfazer</button></div>`); clearTimeout(undoT); undoT = setTimeout(hideUndo, 8000); }
+function hideUndo(keep) { const u = $('#undo'); if (u) u.remove(); if (!keep) UNDO = null; }
 // ---------- roteamento ----------
 // ---------- GARÇOM ----------
 const MESAS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
@@ -1084,7 +1089,8 @@ document.addEventListener('click', e => {
   if (a === 'revsend') { const txt = ($('#revt') || {}).value || ''; S.fb.push({ id: uid(), n: +b.dataset.n, t: now(), where: MESA, google: false, txt: txt.slice(0, 400) }); const o = S.orders.find(x => x.id === $('#rev').dataset.o); if (o) o.rated = true; push(); $('#revx').innerHTML = '<p class="d" style="text-align:center">Recebido. O dono vai ver isso agora no painel dele.</p>'; }
   if (a === 'gdone') setTimeout(() => { const x = $('#revx'); if (x) x.innerHTML = '<p class="d" style="text-align:center">Valeu! Abriu o Google numa nova aba.</p>'; }, 300);
   if (a === 'ticket') { const o = S.orders.find(x => x.id === b.dataset.id); if (o) ticket(o, b.dataset.st); }
-  if (a === 'ini' || a === 'fin') { const o = S.orders.find(x => x.id === b.dataset.id); if (o) { if (a === 'ini') startSt(o, b.dataset.st); else finishSt(o, b.dataset.st); push(); renderKitchen(); } }
+  if (a === 'ini' || a === 'fin') { const o = S.orders.find(x => x.id === b.dataset.id); if (o) { const k = b.dataset.st; const prev = JSON.parse(JSON.stringify({ st: o.st, ini: o.ini, fim: o.fim, who: o.who, readyAt: o.readyAt })); if (a === 'ini') startSt(o, k); else finishSt(o, k); push(); renderKitchen(); showUndo(o, prev, `${a === 'ini' ? 'Iniciado' : 'Concluído'}: #${o.code} · ${STN[k]}`); } }
+  if (a === 'undo' && UNDO) { const { o, prev } = UNDO; Object.assign(o, prev); if (!prev.readyAt) delete o.readyAt; o.u = now(); push(); hideUndo(); renderKitchen(); toast('Desfeito'); }
   if (a === 'stf') { S.stf = b.dataset.s; renderKitchen(); }
   if (a === 'calldone') { const c = S.calls.find(x => x.id === b.dataset.id); if (c) c.done = true; push(); if (S.view === 'garcom') renderGarcom(); else renderKitchen(); }
   if (a === 'pfoto') $('#pfile').click();

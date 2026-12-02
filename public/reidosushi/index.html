@@ -555,6 +555,34 @@ svg.fly{position:fixed;z-index:99;pointer-events:none}
 @media(max-width:640px){.adm-row{grid-template-columns:44px minmax(0,1fr) auto}.adm-th{width:44px;height:44px}.adm-acts{grid-column:1/-1;justify-content:flex-start}.adm-sw i{display:none}}
 .bd.top{color:#a8740a;border-color:#e8b33a;background:#fff6df}.bd.esg{color:#b42318;background:#fdecec}
 .item.off{opacity:.55}.item.off .thumb{filter:grayscale(1)}
+
+/* ===== Cozinha escura, cor por bancada ===== */
+#v-cozinha{background:#121417;color:#eef0f2;min-height:calc(100vh - 56px)}
+#v-cozinha .kh h1{color:#fff}#v-cozinha .kh p,#v-cozinha .auto{color:#9aa3ad}
+#v-cozinha .kpi,#v-cozinha .kc{background:#1b1e23;border-color:#2b3037;color:#eef0f2}
+#v-cozinha .kpi span,#v-cozinha .rule,#v-cozinha small,#v-cozinha .kempty,#v-cozinha .pt th{color:#9aa3ad}
+#v-cozinha .kc h3 span{background:#2b3037;color:#cfd5dc}
+#v-cozinha .stf button{background:#1b1e23;border-color:#2b3037;color:#cfd5dc}#v-cozinha .stf button.on{background:#fff;color:#121417;border-color:#fff}
+#v-cozinha .who{color:#9aa3ad}#v-cozinha .who select,#v-cozinha .mi,#v-cozinha input{background:#262a30;color:#fff;border-color:#363c44}
+#v-cozinha .tk{background:#23272d;border-color:#30353c;color:#eef0f2}
+#v-cozinha .tk .ms{color:#b8c0c9}#v-cozinha .tk li b{color:#ff8a8f}#v-cozinha .tk li small{color:#9aa3ad}
+#v-cozinha .tk.w{background:#33290f}#v-cozinha .tk.l{background:#3a1a1d}
+#v-cozinha .tk.dn .go{background:#2b3037;color:#9aa3ad}
+#v-cozinha .pt td{border-color:#2b3037}#v-cozinha .call{background:#3a1a1d;border-color:#6b2a2f;color:#fff}
+.kc.stc{border-top:0;padding-top:0;overflow:hidden}
+.kc.stc>h3{margin:0 -12px 12px;padding:12px 14px;background:var(--sc);color:#fff;font-size:19px}
+.kc.stc>h3 .kn{color:#ffffffcc}.kc.stc>h3>span:last-child{background:#00000033;color:#fff}
+.kc.stc .tk{border-left:6px solid var(--sc)}
+.kc.stc .tk.w,.kc.stc .tk.l{box-shadow:inset 0 0 0 2px var(--warn)}.kc.stc .tk.l{box-shadow:inset 0 0 0 2px var(--bad)}
+.kc.stc .go.ini{background:var(--sc);color:#fff}
+.klock{background:var(--sc);color:#fff;border-radius:18px;padding:14px 18px;margin-bottom:14px}
+.klock span{display:block;font-size:12px;font-weight:800;opacity:.85;text-transform:uppercase;letter-spacing:.5px}.klock b{display:block;font-size:28px;line-height:1.1}.klock small{color:#ffffffd9!important}
+.kc.stc>h3 .kn{background:none!important;padding:0!important;color:#ffffffcc!important}
+#v-cozinha .etak{background:#1b1e23;border-color:#2b3037;color:#cfd5dc}#v-cozinha .etak em{color:#fff}
+#v-cozinha .call button{background:#fff;color:#121417}
+html:has(#v-cozinha:not(.hide)),html:has(#v-cozinha:not(.hide)) body{background:#121417}
+.undo{position:fixed;left:50%;bottom:calc(18px + var(--safe-b));transform:translateX(-50%);z-index:95;display:flex;align-items:center;gap:14px;background:#fff;color:#121417;border-radius:14px;padding:10px 10px 10px 16px;font-weight:700;box-shadow:0 12px 40px #000a;max-width:94vw}
+.undo button{background:#121417;color:#fff;border-radius:10px;padding:10px 14px;font-weight:800;min-height:44px}
 </style>
 <script>/* Dentro do celular da página inicial: só a tela do cliente, sem a barra da demonstração. */if(self!==top)document.documentElement.classList.add('embed')</script>
 <style>.embed #bar{display:none}</style>

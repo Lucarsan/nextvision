@@ -33,7 +33,9 @@
   .cxmsg{font-size:13px;color:var(--red);font-weight:600}.cxmsg.ok{color:var(--green)}
   table.cxt{min-width:0;width:100%}table.cxt td,table.cxt th{padding:8px 6px;font-size:13px}tr.cxoff td{opacity:.5}tr.cxedit td{background:#faf9f6}
   .cxsplit{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;width:100%}
-  tr.cxunseen td{background:#fff8f6}`;
+  tr.cxunseen td{background:#fff8f6}
+  .cxtag.stone{background:#e6f6d8;color:#2f6b12}.cxtag.avulsa{background:var(--yellow-bg);color:var(--yellow)}.cxtag.rev{background:#efede8;color:var(--muted)}.cxtag.pend{background:var(--red-bg);color:var(--red)}
+  .cxstone{border-color:#bfe3a3;background:#fbfef8}.cxstone .cxk div{background:#fff}.cxmono{font-family:ui-monospace,Consolas,monospace;font-size:12px}`;
   document.head.appendChild(css);
   const dlg = () => { let d = $('cxDlg'); if (!d) { d = document.createElement('dialog'); d.id = 'cxDlg'; d.className = 'fpdlg'; d.style.width = 'min(920px,96vw)'; document.body.appendChild(d); } return d; };
 
@@ -45,10 +47,10 @@
     page.innerHTML = '<div class="top"><div><h1>Caixas</h1><p class="sub">Corrija caixas abertos ou fechados, de qualquer dia. Toda alteração pede o motivo e fica registrada para o dono da rede.</p></div></div>'
       + '<section class="card"><div class="cxbar"><label>Abertos de<input type="date" id="cxFrom"></label><label>até<input type="date" id="cxTo"></label><button type="button" class="cxb" id="cxGo">Ver</button>'
       + '<div class="cxchips" id="cxChips"><button type="button" data-f="all" class="on">Todos</button><button type="button" data-f="open">Abertos</button><button type="button" data-f="diff">Com diferença</button><button type="button" data-f="fixed">Já corrigidos</button></div></div>'
-      + '<div class="wrap"><table><thead><tr><th>Unidade</th><th>Aberto</th><th>Fechado</th><th class="n">Abertura</th><th class="n">Dinheiro esperado</th><th class="n">Contado</th><th class="n">Diferença</th><th></th></tr></thead><tbody id="cxRows"><tr><td colspan="8" class="soft">Carregando…</td></tr></tbody></table></div>'
+      + '<div class="wrap"><table><thead><tr><th>Unidade</th><th>Aberto</th><th>Fechado</th><th class="n">Abertura</th><th class="n">Dinheiro esperado</th><th class="n">Contado</th><th class="n">Diferença</th><th class="n" title="Cobranças aprovadas no pinpad Stone neste caixa (conferir com o app da Stone)">Stone (pinpad)</th><th></th></tr></thead><tbody id="cxRows"><tr><td colspan="9" class="soft">Carregando…</td></tr></tbody></table></div>'
       + '<p class="note" style="padding:0 16px 14px">Dinheiro esperado = abertura + vendas em dinheiro + suprimentos − sangrias − saídas em dinheiro. Caixa aberto aparece sempre, de qualquer dia. Escolha a unidade no menu à esquerda para ver só ela.</p></section>';
     $('cxFrom').value = day(-13); $('cxTo').value = day();
-    $('cxGo').onclick = () => load().catch(e => { $('cxRows').innerHTML = '<tr><td colspan="8" class="cxmsg">' + safe(e.message) + '</td></tr>'; });
+    $('cxGo').onclick = () => load().catch(e => { $('cxRows').innerHTML = '<tr><td colspan="9" class="cxmsg">' + safe(e.message) + '</td></tr>'; });
     $('cxChips').querySelectorAll('button').forEach(b => b.onclick = () => { filter = b.dataset.f; $('cxChips').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); draw(); });
   }
   async function load() {
@@ -61,9 +63,35 @@
       + '<td>' + dt(s.opened_at) + '<br><span class="soft">' + safe((s.opened_by || '').split(' ')[0]) + '</span></td>'
       + '<td>' + (s.status === 'open' ? '<span class="cxtag open">Aberto</span>' : dt(s.closed_at) + '<br><span class="soft">' + (s.closed_by_supervision ? 'pela supervisão' : safe((s.closed_by || '').split(' ')[0])) + '</span>') + '</td>'
       + '<td class="n">' + brl(s.opening_cents) + '</td><td class="n"><strong>' + brl(s.expected_cash_cents) + '</strong></td><td class="n">' + (s.status === 'open' ? '<span class="soft">—</span>' : brl(s.counted_cash_cents)) + '</td>'
-      + '<td class="n">' + (s.status === 'open' ? '<span class="soft">ainda aberto</span>' : diffHtml(s.difference_cents)) + '</td><td><button type="button" class="cxb link">Abrir</button></td></tr>').join('')
-      || '<tr><td colspan="8" class="soft">Nenhum caixa ' + (filter === 'all' ? 'no período' : 'com esse filtro') + '.</td></tr>';
+      + '<td class="n">' + (s.status === 'open' ? '<span class="soft">ainda aberto</span>' : diffHtml(s.difference_cents)) + '</td>'
+      + '<td class="n">' + (s.stone_count ? '<b>' + brl(s.stone_cents) + '</b><br><span class="soft">' + s.stone_count + (s.stone_count === 1 ? ' cobrança' : ' cobranças') + '</span>' : '<span class="soft">—</span>') + '</td><td><button type="button" class="cxb link">Abrir</button></td></tr>').join('')
+      || '<tr><td colspan="9" class="soft">Nenhum caixa ' + (filter === 'all' ? 'no período' : 'com esse filtro') + '.</td></tr>';
     $('cxRows').querySelectorAll('tr.cxr').forEach(tr => tr.onclick = () => openSession(tr.dataset.id));
+  }
+
+  // ---------- Conferência com a Stone ----------
+  // Cada cobrança feita no pinpad (TEF) no período do caixa, para bater com o app da Stone no fim do dia.
+  const TXST = { approved: ['Aprovada', 'stone'], reversed: ['Estornada', 'rev'], pending: ['Sem resposta', 'pend'], unknown: ['Sem resposta', 'pend'] };
+  function stoneHtml(list, s) {
+    if (!list || !list.length) return '<div class="cxsec cxstone"><h3>Conferência com a Stone</h3><p class="soft" style="margin:0;font-size:13px">Nenhuma cobrança no pinpad Stone neste caixa.</p></div>';
+    const ok = list.filter(t => t.status === 'approved'), rev = list.filter(t => t.status === 'reversed'), pend = list.filter(t => t.status === 'pending' || t.status === 'unknown');
+    const sum = a => a.reduce((n, t) => n + t.amount_cents, 0);
+    const byM = m => sum(ok.filter(t => t.method === m));
+    const noSale = ok.filter(t => !t.sale_number || t.sale_canceled_at);
+    const k = (t, v, hl) => '<div' + (hl ? ' class="hl"' : '') + '><small>' + t + '</small><b>' + v + '</b></div>';
+    const card = t => t.method === 'pix' ? (t.e2e_id || t.auth_code ? '<span class="cxmono">' + safe(t.e2e_id || t.auth_code) + '</span>' : '') : safe([t.brand_name, t.card_mask ? 'final ' + String(t.card_mask).slice(-4) : ''].filter(Boolean).join(' · '));
+    return '<div class="cxsec cxstone"><h3>Conferência com a Stone</h3>'
+      + '<p class="soft" style="margin:0 0 6px;font-size:13px">Cobranças feitas no pinpad neste caixa' + (list[0].stone_code ? ' (Stone Code ' + safe(list[0].stone_code) + ')' : '') + '. No fim do dia, confira no app da Stone se cada cobrança aprovada aparece com o mesmo valor e horário (dá para buscar pelo AUT ou pelo Stone ID). As estornadas aparecem no app como canceladas.</p>'
+      + '<div class="cxk cxsk">' + k('Aprovadas na Stone', ok.length + ' · ' + brl(sum(ok)), true) + (byM('debit') ? k('Débito', brl(byM('debit'))) : '') + (byM('credit') ? k('Crédito', brl(byM('credit'))) : '') + (byM('pix') ? k('Pix', brl(byM('pix'))) : '')
+      + (rev.length ? k('Estornadas', rev.length + ' · ' + brl(sum(rev))) : '') + (pend.length ? k('Sem resposta do pinpad', pend.length + ' · ' + brl(sum(pend))) : '') + '</div>'
+      + (noSale.length ? '<div class="cxwarn">' + noSale.length + (noSale.length === 1 ? ' cobrança aprovada está' : ' cobranças aprovadas estão') + ' sem venda ativa (venda cancelada sem estorno ou que não gravou). Ela aparece no app da Stone: estorne no caixa do quiosque, em "Pendências do pinpad", ou pelo app da Stone.</div>' : '')
+      + (pend.length ? '<div class="cxwarn">Cobrança sem resposta do pinpad: confira no app da Stone se passou antes de cobrar de novo.</div>' : '')
+      + '<div class="wrap"><table class="cxt"><thead><tr><th>Hora</th><th>Venda</th><th>Forma</th><th>Cartão / Pix</th><th>AUT</th><th>Stone ID</th><th class="n">Valor</th><th>Situação</th></tr></thead><tbody>'
+      + list.map(t => '<tr class="' + (t.status === 'reversed' ? 'cxoff' : '') + '"><td>' + dt(t.created_at) + '</td><td>' + (t.sale_number ? 'nº ' + t.sale_number + (t.sale_canceled_at ? ' <span class="cxtag">cancelada</span>' : '') : '<span class="soft">sem venda</span>') + '</td>'
+        + '<td>' + (PAY[t.method] || t.method) + (t.method === 'credit' && t.installments > 1 ? ' ' + t.installments + 'x' : '') + (t.mode === 'simulator' ? ' <span class="cxtag">simulador</span>' : '') + '</td><td>' + card(t) + '</td>'
+        + '<td class="cxmono">' + (t.method === 'pix' ? '' : safe(t.auth_code || '')) + '</td><td class="cxmono">' + safe(t.provider_tx || '') + '</td><td class="n"><b>' + brl(t.amount_cents) + '</b></td>'
+        + '<td><span class="cxtag ' + (TXST[t.status] || ['', ''])[1] + '">' + (TXST[t.status] || [t.status])[0] + '</span>' + (t.resolved_note ? '<br><span class="soft">' + safe(t.resolved_note) + '</span>' : '') + '</td></tr>').join('')
+      + '</tbody></table></div></div>';
   }
 
   // ---------- Um caixa ----------
@@ -81,6 +109,7 @@
       + k('Suprimentos', brl(m.deposits_cents)) + k('Sangrias', '− ' + brl(m.withdrawals_cents)) + k('Saídas em dinheiro', '− ' + brl(m.cash_expenses_cents))
       + k('Dinheiro esperado', brl(s.expected_cash_cents), true) + (open ? '' : k('Contado no fechamento', brl(s.counted_cash_cents), true) + k('Diferença', diffHtml(s.difference_cents), true)) + '</div>'
       + '<p class="soft" style="margin:4px 0 0;font-size:12px">Vendas do caixa: ' + m.sales_count + ' · ' + brl(m.sales_total_cents) + ' (' + Object.entries(m.by_method).filter(([, v]) => v).map(([kk, v]) => PAY[kk] + ' ' + brl(v)).join(' · ') + ')</p>'
+      + stoneHtml(x.stone, s)
       // Valores
       + '<div class="cxsec"><h3>' + (open ? 'Valor de abertura' : 'Valores do caixa') + '</h3><div class="cxf"><label>Abertura (R$)<input class="m" id="cxOpen" inputmode="decimal" value="' + money(s.opening_cents) + '"></label>'
       + (open ? '' : '<label>Contado no fechamento (R$)<input class="m" id="cxCount" inputmode="decimal" value="' + money(s.counted_cash_cents) + '"></label>')
@@ -97,7 +126,7 @@
       // Vendas
       + '<div class="cxsec"><h3>Vendas do caixa</h3><p class="soft" style="margin:0 0 6px;font-size:12px">Venda lançada na forma errada (ex.: dinheiro quando foi cartão ou Pix): corrija a forma. Venda com cupom fiscal já emitido precisa ser cancelada e refeita no quiosque.</p><div class="wrap"><table class="cxt"><thead><tr><th>Nº</th><th>Hora</th><th>Vendedora</th><th>Cliente</th><th class="n">Total</th><th>Pagamento</th><th></th></tr></thead><tbody>'
       + (x.sales.map(v => '<tr class="' + (v.canceled_at ? 'cxoff' : '') + '"><td>' + v.sale_number + '</td><td>' + dt(v.created_at) + '</td><td>' + safe(v.seller || '') + '</td><td>' + (N.cn ? N.cn(v.customer_id, v.customer) : safe(v.customer || '—')) + '</td><td class="n">' + brl(v.total_cents) + '</td>'
-        + '<td>' + safe(payText(v.parts)) + (v.canceled_at ? ' <span class="cxtag">cancelada</span>' : '') + '</td><td class="n">' + (v.canceled_at ? '' : ['authorized', 'processing', 'contingency'].includes(v.fiscal_status) ? '<span class="soft" title="O cupom fiscal já saiu com esta forma">com cupom fiscal</span>' : '<button type="button" class="cxb link slEd" data-id="' + safe(v.id) + '">Corrigir pagamento</button>') + '</td></tr>'
+        + '<td>' + safe(payText(v.parts)) + (v.stone ? ' <span class="cxtag stone" title="Cobrada no pinpad Stone (TEF)">Stone</span>' : v.offline_payment ? ' <span class="cxtag avulsa" title="Pinpad fora do ar: cobrada na maquininha avulsa">maquininha avulsa' + (v.offline_auth ? ' · aut. ' + safe(v.offline_auth) : '') + '</span>' : '') + (v.canceled_at ? ' <span class="cxtag">cancelada</span>' : '') + '</td><td class="n">' + (v.canceled_at ? '' : ['authorized', 'processing', 'contingency'].includes(v.fiscal_status) ? '<span class="soft" title="O cupom fiscal já saiu com esta forma">com cupom fiscal</span>' : '<button type="button" class="cxb link slEd" data-id="' + safe(v.id) + '">Corrigir pagamento</button>') + '</td></tr>'
         + '<tr class="cxedit" data-for="' + safe(v.id) + '" hidden><td colspan="7"></td></tr>').join('') || '<tr><td colspan="7" class="soft">Nenhuma venda neste caixa.</td></tr>')
       + '</tbody></table></div></div>'
       // Histórico
@@ -196,7 +225,7 @@
     $('cxlRows').querySelectorAll('tr.cxr').forEach(tr => tr.onclick = () => openSession(tr.dataset.s));
   }
 
-  N.cash = { show: () => { build(); load().catch(e => { $('cxRows').innerHTML = '<tr><td colspan="8" class="cxmsg">' + safe(e.message) + '</td></tr>'; }); }, reload: () => { if (built) load().catch(() => {}); }, open: openSession };
+  N.cash = { show: () => { build(); load().catch(e => { $('cxRows').innerHTML = '<tr><td colspan="9" class="cxmsg">' + safe(e.message) + '</td></tr>'; }); }, reload: () => { if (built) load().catch(() => {}); }, open: openSession };
   N.cashLog = { reload: () => loadLog().catch(e => { if ($('cxlMsg')) $('cxlMsg').textContent = e.message; }) };
   N.cashLog.reload();
 })();

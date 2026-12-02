@@ -33,6 +33,17 @@ test('rede: correções nos caixas pela supervisão, com registro para o dono', 
     let row = list.sessions.find(s => s.id === sid);
     assert.equal(row.unit, 'Grand Shopping'); assert.equal(row.difference_cents, -13000); assert.equal(row.corrections, 0);
 
+    // Conferência com a Stone: cobranças do pinpad no período do caixa (aprovada, estornada; recusada não entra).
+    await db.query(`INSERT INTO tef_transactions(tenant_id,mode,method,amount_cents,status,auth_code,provider_tx,brand_name,card_mask,created_at)
+      SELECT $1,'production',m,v,st,'AUT'||v,'ATK'||v,'VISA DEBITO','407267*********2998',cs.opened_at
+      FROM cash_sessions cs, (VALUES ('debit',7000,'approved'),('credit',1300,'reversed'),('credit',999,'declined')) x(m,v,st) WHERE cs.id=$2`, [tenant, sid]);
+    list = await api('/network/cash/sessions', { token: sup });
+    row = list.sessions.find(s => s.id === sid);
+    assert.equal(row.stone_count, 1); assert.equal(row.stone_cents, 7000);
+    const st = (await api(`/network/cash/sessions/${sid}`, { token: sup })).stone;
+    assert.deepEqual(st.map(t => [t.method, t.amount_cents, t.status, t.auth_code, t.sale_number]).sort((a, b) => b[1] - a[1]), [['debit', 7000, 'approved', 'AUT7000', null], ['credit', 1300, 'reversed', 'AUT1300', null]]);
+    await db.query(`DELETE FROM tef_transactions WHERE tenant_id=$1`, [tenant]);
+
     // Motivo obrigatório; valor contado só em caixa fechado.
     assert.equal((await request(`/network/cash/sessions/${sid}/fix`, { method: 'POST', token: sup, body: { counted_cash_cents: 13000 } })).status, 400);
     await api(`/network/cash/sessions/${sid}/fix`, { method: 'POST', token: sup, body: { counted_cash_cents: 13000, reason: 'Fechou digitando zero; contei 130,00' } });

@@ -71,8 +71,11 @@ export function registerCashCorrections(app, { q, db, auth, roles, route, bad, v
     const r = await q(`SELECT cs.id, cs.tenant_id, coalesce(t.unit_label,t.name) unit, cs.status, cs.opened_at, cs.closed_at, cs.opening_cents, cs.expected_cash_cents, cs.counted_cash_cents,
         cs.close_note, cs.closed_by_supervision, ob.name opened_by, cb.name closed_by, cs.reviewed_at IS NOT NULL reviewed,
         (SELECT count(*)::int FROM sales x WHERE x.session_id=cs.id AND x.canceled_at IS NULL) sales_count,
-        (SELECT count(*)::int FROM cash_corrections k WHERE k.session_id=cs.id) corrections
-      FROM cash_sessions cs JOIN tenants t ON t.id=cs.tenant_id LEFT JOIN users ob ON ob.id=cs.opened_by LEFT JOIN users cb ON cb.id=cs.closed_by
+        (SELECT count(*)::int FROM cash_corrections k WHERE k.session_id=cs.id) corrections,
+        stone.count stone_count, stone.cents stone_cents
+      FROM cash_sessions cs
+      LEFT JOIN LATERAL (SELECT count(*)::int count, coalesce(sum(x.amount_cents),0)::int cents FROM tef_transactions x
+        WHERE x.tenant_id=cs.tenant_id AND x.status='approved' AND x.created_at >= cs.opened_at AND (cs.closed_at IS NULL OR x.created_at <= cs.closed_at)) stone ON true JOIN tenants t ON t.id=cs.tenant_id LEFT JOIN users ob ON ob.id=cs.opened_by LEFT JOIN users cb ON cb.id=cs.closed_by
       WHERE t.network_id=$1 AND ($2::uuid[] IS NULL OR t.id=ANY($2)) AND ($3::uuid IS NULL OR t.id=$3)
         AND (cs.status='open' OR ((cs.opened_at AT TIME ZONE $6)::date BETWEEN $4::date AND $5::date))
       ORDER BY cs.status='open' DESC, cs.opened_at DESC LIMIT 400`, [req.user.network_id, scope(req), unit, from, to, TZ]);
@@ -89,6 +92,7 @@ export function registerCashCorrections(app, { q, db, auth, roles, route, bad, v
     if (!s || s.network_id !== req.user.network_id || !inScope(req, s.tenant_id)) return bad(res, 404, 'Caixa não encontrado');
     const summary = await cashSummaryFor(s.tenant_id, s.id, { query: q });
     const sales = (await q(`SELECT x.id, x.sale_number, x.created_at, x.total_cents, x.payment_method, x.payments, x.change_cashback_cents, x.canceled_at, x.cancel_reason,
+        x.offline_payment, x.offline_auth, (x.tef IS NOT NULL AND CASE jsonb_typeof(x.tef) WHEN 'array' THEN jsonb_array_length(x.tef) > 0 WHEN 'object' THEN true ELSE false END) stone,
         coalesce(sl.name, u.name) seller, x.customer_id, c.name customer,
         (SELECT f.status FROM fiscal_documents f WHERE f.sale_id=x.id ORDER BY f.created_at DESC LIMIT 1) fiscal_status
       FROM sales x LEFT JOIN users sl ON sl.id=x.seller_id LEFT JOIN users u ON u.id=x.created_by LEFT JOIN customers c ON c.id=x.customer_id
@@ -99,6 +103,14 @@ export function registerCashCorrections(app, { q, db, auth, roles, route, bad, v
       WHERE m.session_id=$1 ORDER BY m.created_at DESC`, [s.id])).rows;
     const history = (await q(`SELECT k.id, k.action, k.old_value, k.new_value, k.expected_before_cents, k.expected_after_cents, k.reason, k.created_at, u.name by_name, x.sale_number
       FROM cash_corrections k JOIN users u ON u.id=k.created_by LEFT JOIN sales x ON x.id=k.sale_id WHERE k.session_id=$1 ORDER BY k.created_at DESC`, [s.id])).rows;
+    // Cobranças no pinpad Stone (TEF) no período do caixa, para conferir com o app da Stone no fim do dia.
+    // Só as que mexem em dinheiro: aprovadas, estornadas e sem resposta (recusadas/erros não entram).
+    const stone = (await q(`SELECT x.id, x.created_at, x.mode, x.method, x.amount_cents, x.installments, x.status, x.auth_code, x.provider_tx, x.e2e_id, x.brand_name, x.card_mask,
+        x.stone_code, x.reversed_at, x.resolved_note, v.sale_number, v.canceled_at sale_canceled_at
+      FROM tef_transactions x LEFT JOIN sales v ON v.id=x.sale_id
+      WHERE x.tenant_id=$1 AND x.status IN ('approved','reversed','pending','unknown')
+        AND ((x.created_at >= $2 AND ($3::timestamptz IS NULL OR x.created_at <= $3)) OR v.session_id=$4)
+      ORDER BY x.created_at`, [s.tenant_id, s.opened_at, s.closed_at, s.id])).rows;
     const expected = s.status === 'closed' ? s.expected_cash_cents : summary.expected_cash_cents;
     res.set('Cache-Control', 'no-store').json({
       session: { id: s.id, tenant_id: s.tenant_id, unit: s.unit, status: s.status, opened_at: s.opened_at, closed_at: s.closed_at, opened_by: s.opened_by_name, closed_by: s.closed_by_name,
@@ -107,7 +119,7 @@ export function registerCashCorrections(app, { q, db, auth, roles, route, bad, v
       summary: { opening_cents: summary.opening_cents, cash_sales_cents: summary.by_method.cash?.total_cents || 0, change_cashback_cents: summary.change_cashback_cents,
         deposits_cents: summary.deposits_cents, withdrawals_cents: summary.withdrawals_cents, cash_expenses_cents: summary.expenses_by_method.cash?.total_cents || 0,
         by_method: Object.fromEntries(METHODS.map(m => [m, summary.by_method[m]?.total_cents || 0])), sales_count: summary.sales_count, sales_total_cents: summary.sales_total_cents },
-      sales: sales.map(x => ({ ...x, parts: payParts(x) })), movements, history
+      sales: sales.map(x => ({ ...x, parts: payParts(x) })), movements, history, stone
     });
   }));
 

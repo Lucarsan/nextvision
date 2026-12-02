@@ -30,6 +30,12 @@ test('rede: aba Caixas da supervisão e alterações para o dono', {
     await api('/store/cash/open', { method: 'POST', body: { opening_cents: 63350 } }, 201);
     const wrong = await api('/store/sales', { method: 'POST', body: { anonymous: true, total_cents: 29540, payment_method: 'cash' } }, 201);
     await api('/store/sales', { method: 'POST', body: { anonymous: true, total_cents: 4000, payment_method: 'cash' } }, 201);
+    // Venda no débito cobrada no pinpad Stone + uma cobrança de teste estornada (conferência com a Stone).
+    const deb = await api('/store/sales', { method: 'POST', body: { anonymous: true, total_cents: 27800, payment_method: 'debit' } }, 201);
+    await db.query(`UPDATE sales SET tef='[{"auth":"210477","nsu":"43662100457455","brand":"02","method":"debit"}]'::jsonb WHERE id=$1`, [deb.id || deb.sale?.id]);
+    await db.query(`INSERT INTO tef_transactions(tenant_id,sale_id,mode,method,amount_cents,status,auth_code,provider_tx,brand_name,card_mask,stone_code,reversed_at)
+      VALUES ($1,$2,'production','debit',27800,'approved','210477','43662100457455','MASTER DEBITO','549743*********8705','100532137',NULL),
+             ($1,NULL,'production','credit',130,'reversed','0FPRXY','43662100459999','VISA CREDITO','407267*********2998','100532137',now())`, [tenant, deb.id || deb.sale?.id]);
 
     const require = createRequire(import.meta.url);
     let pw; try { pw = require('playwright'); } catch { pw = require('playwright-core'); }
@@ -41,6 +47,7 @@ test('rede: aba Caixas da supervisão e alterações para o dono', {
     await page.goto(base + '/rede.html#caixas');
     await page.waitForSelector('#cxRows tr.cxr');
     assert.equal(await page.locator('#cxRows tr.cxr').count(), 2);
+    assert.match(await page.locator('#cxRows tr.cxr').first().innerText(), /R\$ 278,00\s*1 cobrança/);
     const firstRow = await page.locator('#cxRows tr.cxr').first().innerText();
     assert.match(firstRow, /Aberto/); assert.match(firstRow, /R\$ 968,90/, 'esperado do caixa aberto: 633,50 + 295,40 + 40,00');
     assert.match(await page.locator('#cxRows tr.cxr').nth(1).innerText(), /− R\$ 633,50/);
@@ -56,13 +63,18 @@ test('rede: aba Caixas da supervisão e alterações para o dono', {
     await page.click('#cxSave');
     await page.waitForSelector('#cxDlg .cxmsg.ok');
     assert.match(await page.locator('#cxDlg').innerText(), /Valor contado no fechamento[\s\S]*R\$ 0,00 → R\$ 633,50/);
-    assert.match(await page.locator('#cxDlg .cxk').innerText(), /sem diferença/);
+    assert.match(await page.locator('#cxDlg .cxk:not(.cxsk)').innerText(), /sem diferença/);
     await page.screenshot(shot('caixa-fechado-corrigido'));
     await page.click('#cxClose');
 
     // Caixa aberto: venda de 295,40 era no crédito; depois fecha com 673,50 contados.
     await page.locator('#cxRows tr.cxr').first().click();
     await page.waitForSelector('#cxDlg[open] #cxClCount');
+    const stoneTxt = await page.locator('#cxDlg .cxstone').innerText();
+    assert.match(stoneTxt, /Aprovadas na Stone\s*1 · R\$ 278,00/); assert.match(stoneTxt, /Estornadas\s*1 · R\$ 1,30/);
+    assert.match(stoneTxt, /210477[\s\S]*43662100457455/); assert.match(stoneTxt, /Stone Code 100532137/);
+    assert.match(await page.locator('#cxDlg').innerText(), /Débito\s*Stone/);
+    await page.screenshot(shot('caixa-conferencia-stone'));
     const saleId = wrong.id || wrong.sale?.id;
     await page.click(`.slEd[data-id="${saleId}"]`);
     const ed = page.locator(`tr.cxedit[data-for="${saleId}"]`);
@@ -70,7 +82,7 @@ test('rede: aba Caixas da supervisão e alterações para o dono', {
     await ed.locator('.slW').fill('Cliente pagou no cartão de crédito');
     await ed.locator('.slGo').click();
     await page.waitForSelector('#cxDlg .cxmsg.ok');
-    assert.match(await page.locator('#cxDlg .cxk').innerText(), /Dinheiro esperado\s*R\$ 673,50/);
+    assert.match(await page.locator('#cxDlg .cxk:not(.cxsk)').innerText(), /Dinheiro esperado\s*R\$ 673,50/);
     await page.screenshot(shot('caixa-aberto-venda-corrigida'));
     await page.fill('#cxClCount', '673,50'); await page.fill('#cxClWhy', 'Caixa ficou aberto; contei a gaveta');
     await page.click('#cxCl');

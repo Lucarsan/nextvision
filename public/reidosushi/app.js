@@ -750,7 +750,15 @@ function halfDesc(h) {
 function paintPizza(drop) {
   const st = $('#bstage'); if (!st) return; const h = PZ.h[PZ.meio ? PZ.side : 'a'];
   $('#pzseg').innerHTML = [['m', 'Média'], ['g', 'Grande']].map(([k, t]) => `<button data-act="pzsize" data-s="${k}" class="${PZ.size === k ? 'on' : ''}">${t}</button>`).join('');
-  st.innerHTML = `<div class="pzwrap ${drop === 'bake' ? 'bake' : ''}">${pzSVG(drop)}${drop === 'bake' ? '<div class="pzbk">Assando…</div>' : ''}</div>`;
+  let svg = pzSVG(drop);
+  if (PZ.meio && drop !== 'bake') {
+    const L = 'M120 6 A114 114 0 0 0 120 234 Z', R = 'M120 6 A114 114 0 0 1 120 234 Z', sel = PZ.side;
+    const half = (s2, d) => `<path d="${d}" class="pzhalf ${sel === s2 ? 'sel' : ''}" data-act="pzside" data-s="${s2}" role="button" aria-label="Montar a metade ${s2 === 'a' ? 1 : 2}"/>`;
+    const badge = (s2, x) => `<g class="pzbadge ${sel === s2 ? 'sel' : ''}" data-act="pzside" data-s="${s2}"><circle cx="${x}" cy="30" r="13"/><text x="${x}" y="35" text-anchor="middle">${s2 === 'a' ? 1 : 2}</text></g>`;
+    const arc = sel === 'a' ? 'M120 4 A116 116 0 0 0 120 236' : 'M120 4 A116 116 0 0 1 120 236';
+    svg = svg.replace(/<\/svg>$/, `${half('a', L)}${half('b', R)}<path d="${arc}" class="pzarc"/>${badge('a', 62)}${badge('b', 178)}</svg>`);
+  }
+  st.innerHTML = `<div class="pzwrap ${drop === 'bake' ? 'bake' : ''}">${svg}${drop === 'bake' ? '<div class="pzbk">Assando…</div>' : ''}</div>${PZ.meio && drop !== 'bake' ? `<div class="pzhint">Montando a <b>metade ${PZ.side === 'a' ? 1 : 2}</b>${(PZ.h[PZ.side].flavor ? ' · ' + esc(PZ.h[PZ.side].flavor) : '')} · toque na outra para trocar</div>` : ''}`;
   const flv = SAVORY().map(i => `<option value="${esc(i.n)}" ${h.flavor === i.n ? 'selected' : ''}>${esc(i.n)}</option>`).join('');
   $('#bbody').innerHTML = `<div class="brow"><label class="sw"><input type="checkbox" id="pzm" ${PZ.meio ? 'checked' : ''}><span></span>Meio a meio</label>${PZ.meio ? `<div class="seg">${['a', 'b'].map((s, i) => `<button data-act="pzside" data-s="${s}" class="${PZ.side === s ? 'on' : ''}">Metade ${i + 1}</button>`).join('')}</div>` : ''}</div>
     ${PZ.meio ? `<label class="bsel">Sabor da metade ${PZ.side === 'a' ? 1 : 2}<select id="pzflv"><option value="">Montar do meu jeito</option>${flv}</select></label>` : ''}

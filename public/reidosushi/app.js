@@ -1,0 +1,654 @@
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const brl = v => 'R$ ' + Number(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const now = () => Date.now();
+const lbl = o => o.where + (o.nome ? ' · ' + o.nome : '');
+const mins = t => Math.max(0, Math.floor((now() - t) / 60000));
+const mmss = t => { const s = Math.max(0, Math.floor((now() - t) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const uid = () => Math.random().toString(36).slice(2, 9);
+const STN = { sushi: 'Sushi à mão', chapa: 'Hots e quentes', forno: 'Cozinha das massas', balcao: 'Bar e sobremesas' };
+const KIT = { sushi: 'Cozinha do sushi', chapa: 'Cozinha do sushi', forno: 'Cozinha das massas', balcao: 'Bar' };
+const PRINTERS = ['Caixa', 'Cozinha do sushi', 'Cozinha das massas', 'Sem impressora'];
+const MESA = 'Mesa 6';
+const TEAM = { sushi: ['Rafael', 'Diego'], chapa: ['Marcos', 'Ana'], forno: ['Joana', 'Paulo'], balcao: ['Bia'] };
+const STF = { sushi: 'sushiman', chapa: 'hots e quentes', forno: 'massas e pizzas', balcao: 'bar' };
+const HIST = (() => { const prof = { Rafael: [17, 11, 3], Marcos: [11, 14, 5], Ana: [9, 12, 3], Joana: [14, 16, 4], Bia: [8, 4, 1.5] }; let sd = 42; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647; const o = {}; for (const k in prof) { const [n, m, d] = prof[k]; o[k] = Array.from({ length: n }, () => Math.max(2, Math.round((m + (r() + r() + r() - 1.5) * d * .9) * 10) / 10)); } return o; })();
+const MODES = [
+  { id: 'escolha', t: 'Cliente escolhe', d: 'Paga agora pelo celular ou deixa na conta e paga no fim.' },
+  { id: 'agora', t: 'A · Paga na hora', d: 'O pedido só entra na cozinha depois de pago (Pix ou cartão).' },
+  { id: 'fim', t: 'B · Pede agora, paga no fim', d: 'Vai tudo pra conta da mesa; fecha pelo celular ou com o garçom.' },
+  { id: 'cardapio', t: 'C · Só cardápio', d: 'Cardápio digital + TV. O garçom continua anotando.' },
+];
+const D3 = { pizza: ['Pizza', 'Ø 35 cm na grande'], barca: ['Barca de 72 peças', 'cerca de 60 cm de comprimento'], teppan: ['Chapa para duas pessoas', 'cerca de 45 cm, com missoshiro'], temaki: ['Temaki', 'cerca de 14 cm'], hot: ['Hot', 'travessa com 20 peças'] };
+
+// ---------- itens ----------
+const ITEMS = {};
+for (const hk of ['sushi', 'massas']) MENU[hk].cats.forEach(c => c.itens.forEach((it, i) => { it.id = hk + '-' + c.id + '-' + i; it.house = hk; it.st = it.st || c.st; it.pizza = !!c.pizza; ITEMS[it.id] = it; }));
+const fromP = it => it.p ?? (it.v ? Math.min(...it.v.map(v => v[1])) : it.m);
+
+// ---------- estado ----------
+const S = { prn: { sushi: 'Caixa', chapa: 'Caixa', forno: 'Cozinha das massas', balcao: 'Caixa' }, cname: '', wnames: {}, ctx: 'cliente', gm: null, wcart: [], waiter: 'Carlos', pq: '', ph: 'sushi', cook: { sushi: 'Rafael', chapa: 'Marcos', forno: 'Joana', balcao: 'Bia' }, meta: { sushi: 12, chapa: 15, forno: 18, balcao: 6 }, goal: 85, bonus: 50, house: 'sushi', q: '', mode: 'escolha', cart: [], orders: [], calls: [], fb: [], products: [], mine: [], stf: 'all', auto: true, counter: 46, peers: 1 };
+try { const m = localStorage.getItem('rei-mode'); if (m) S.mode = m; S.cname = localStorage.getItem('rei-nome') || ''; } catch (e) { }
+function seed() {
+  const T = now(), m = 60000;
+  const it = (n, st, q = 1, opt = '') => ({ n, st, q, opt });
+  S.orders = [
+    { id: 's39', code: 39, where: 'Mesa 3', nome: 'Paula', items: [it('Combinado 20 peças', 'sushi')], st: { sushi: 'ok' }, t0: T - 19 * m, readyAt: T - 2 * m, paid: true, total: 53.9, u: 1 },
+    { id: 's40', code: 40, where: 'Mesa 8', nome: 'Roberto', items: [it('Pizza Calabresa', 'forno', 1, 'Grande 35 cm'), it('Spaghetti à Bolonhesa', 'forno', 1, '2 pessoas')], st: { forno: 'ok' }, t0: T - 24 * m, readyAt: T - 1 * m, paid: false, total: 103.8, u: 1 },
+    { id: 's41', code: 41, where: 'Mesa 2', nome: 'Ana', items: [it('Combinado do Rei', 'sushi', 1, 'Tradicional'), it('Yakissoba Clássico Chinês', 'chapa')], st: { sushi: 'ok', chapa: 'f' }, ini: { sushi: T - 13 * m, chapa: T - 5 * m }, fim: { sushi: T - 2 * m }, who: { sushi: 'Rafael', chapa: 'Marcos' }, t0: T - 14 * m, paid: true, total: 183.8, u: 1, due: { chapa: T + 40000 } },
+    { id: 's42', code: 42, where: 'iFood · motoboy', nome: 'Pedro', items: [it('Pizza Pepperoni', 'forno', 1, 'Grande 35 cm · borda cheddar'), it('Temaki Tradicional', 'sushi', 2, 'Salmão')], st: { forno: 'f', sushi: 'p' }, ini: { forno: T - 6 * m }, who: { forno: 'Joana' }, t0: T - 9 * m, paid: true, total: 152.6, u: 1, due: { sushi: T + 25000, forno: T + 70000 } },
+    { id: 's43', code: 43, where: 'Mesa 11', nome: 'Júnior', items: [it('Teppan de Filé Mignon', 'chapa')], st: { chapa: 'p' }, t0: T - 6 * m, paid: false, total: 119.9, u: 1, due: { chapa: T + 95000 } },
+    { id: 's44', code: 44, where: 'Retirada no balcão', nome: 'Fernanda', items: [it('Combinado 30 peças', 'sushi'), it('Hot', 'chapa', 2)], st: { sushi: 'p', chapa: 'p' }, t0: T - 23 * m, paid: true, total: 93.7, u: 1 },
+    { id: 's45', code: 45, where: 'Mesa 4', nome: 'Camila', items: [it('Executivo Frango Xadrez', 'chapa'), it('Temaki Especial', 'sushi'), it('Taça da Felicidade', 'balcao')], st: { chapa: 'p', sushi: 'p', balcao: 'ok' }, ini: { balcao: T - 3 * m }, fim: { balcao: T - 1 * m }, who: { balcao: 'Bia' }, t0: T - 3 * m, paid: false, total: 95.7, u: 1, due: { sushi: T + 50000, chapa: T + 80000 } },
+  ];
+  S.calls = [{ id: 'c1', where: 'Mesa 9', t: T - 2 * m, why: 'Chamou o garçom' }];
+}
+seed();
+
+// ---------- sincronização entre telas (quando disponível) ----------
+let room = null, sample = null, sampleImg = false, pushT;
+function snapshot() { return { orders: S.orders, calls: S.calls, fb: S.fb, products: S.products, counter: S.counter }; }
+function push() { sounds(); if (!room) return; clearTimeout(pushT); pushT = setTimeout(() => { try { room.emit('state', snapshot()); } catch (e) { } }, 250); }
+function merge(d) {
+  if (!d || typeof d !== 'object') return;
+  const mg = (key, arr, ver) => { if (!Array.isArray(arr)) return; const map = new Map(S[key].map(x => [x.id, x])); for (const x of arr) { if (!x || typeof x.id !== 'string') continue; const cur = map.get(x.id); if (!cur || (ver(x) > ver(cur))) map.set(x.id, x); } S[key] = [...map.values()]; };
+  mg('orders', d.orders, x => +x.u || 0); mg('calls', d.calls, x => (x.done ? 1 : 0)); mg('fb', d.fb, () => 0); mg('products', d.products, x => +x.u || 0);
+  if (+d.counter > S.counter) S.counter = +d.counter;
+  sounds();
+  if (Array.isArray(d.products) && d.products.length) S.dirtyMenu = true;
+  render();
+}
+(async () => {
+  if (!window.claude || !claude.use) return;
+  claude.use('room').then(r => {
+    if (!r) return; room = r;
+    try { r.on('state', (d) => merge(d && d.data !== undefined ? d.data : d)); r.on('hello', () => push()); r.onPeers(p => { S.peers = Math.max(1, (p || []).length); paintPeers(); }); r.emit('hello', {}); } catch (e) { }
+  }).catch(() => { });
+  claude.use('sample').then(async s => { if (!s) return; sample = s; try { sampleImg = !!(await s.limits()).images; } catch (e) { sampleImg = false; } if (S.view === 'cozinha') render(); }).catch(() => { });
+})();
+function paintPeers() { const b = $('#bar .brand'); if (!b) return; b.innerHTML = `<b>Demo FicouPronto</b>${S.peers > 1 ? `<span style="color:#13824a">● ${S.peers} telas ao vivo</span>` : 'Rei do Sushi &amp; Massas do Rei'}`; }
+
+// ---------- avisos sonoros ----------
+let AC = null; S.sound = true;
+function ac() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; } } if (AC && AC.state === 'suspended') AC.resume().catch(() => { }); return AC; }
+addEventListener('pointerdown', ac, true);
+function tone(seq) { const c = ac(); if (!c || !S.sound || c.state !== 'running') return; let t = c.currentTime + .02; for (const [f, d, ty] of seq) { const o = c.createOscillator(), g = c.createGain(); o.type = ty || 'sine'; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.35, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + d + .05); t += d * .75; } }
+const SND = { novo: [[988, .16, 'square'], [988, .16, 'square'], [1319, .3, 'triangle']], pronto: [[659, .22], [784, .22], [1047, .5]] };
+const seenNew = new Set(), seenReady = new Set();
+S.orders.forEach(o => { seenNew.add(o.id); if (o.readyAt) seenReady.add(o.id); });
+function sounds() {
+  let nNew = 0, nReady = 0;
+  for (const o of S.orders) { if (!seenNew.has(o.id)) { seenNew.add(o.id); nNew++; } if (o.readyAt && !seenReady.has(o.id)) { seenReady.add(o.id); nReady++; } }
+  if (nReady) { tone(SND.pronto); flashBar('Pedido pronto'); } else if (nNew) { tone(SND.novo); flashBar('Pedido novo na cozinha'); }
+  if (nNew && S.view !== 'cliente') { const o = S.orders[S.orders.length - 1]; const ps = Object.keys(o.st).filter(k => S.prn[k] !== 'Sem impressora').map(k => STN[k] + ' → ' + S.prn[k]); if (ps.length) setTimeout(() => toast(`Comandas do #${o.code} impressas: ${ps.join(' · ')}`), 900); }
+}
+function flashBar(t) { const b = $('#sndb'); if (!b) return; b.classList.add('ring'); b.title = t; setTimeout(() => b.classList.remove('ring'), 1600); }
+function paintSnd() { const b = $('#sndb'); if (b) { b.classList.toggle('off', !S.sound); b.lastElementChild.textContent = S.sound ? 'Som ligado' : 'Som desligado'; } }
+// ---------- início e fim por estação ----------
+function startSt(o, k) { o.st[k] = 'f'; o.ini = { ...(o.ini || {}), [k]: now() }; o.who = { ...(o.who || {}), [k]: S.cook[k] }; o.u = now(); }
+function finishSt(o, k, simMin) { const T = now(); o.st[k] = 'ok'; o.ini = o.ini || {}; o.who = o.who || {}; if (!o.ini[k]) o.ini[k] = o.t0; if (simMin) o.ini[k] = T - simMin * 60000; if (!o.who[k]) o.who[k] = S.cook[k]; o.fim = { ...(o.fim || {}), [k]: T }; o.u = T; if (Object.values(o.st).every(v => v === 'ok')) o.readyAt = T; }
+const stTxt = v => v === 'ok' ? 'pronto' : v === 'f' ? 'preparando' : 'na fila';
+// ---------- utilidades ----------
+function toast(t) { document.querySelectorAll('.toast').forEach(x => x.remove()); const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 3600); }
+window.toast = toast;
+function qr(seed = 7, n = 25) {
+  let s = seed * 9301 + 49297; const r = () => (s = (s * 16807) % 2147483647) / 2147483647; let p = '';
+  const fin = (x, y) => { p += `M${x} ${y}h7v7h-7zM${x + 1} ${y + 1}v5h5v-5zM${x + 2} ${y + 2}h3v3h-3z`; };
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const inF = (x < 8 && y < 8) || (x > n - 9 && y < 8) || (x < 8 && y > n - 9); if (!inF && r() > .52) p += `M${x} ${y}h1v1h-1z`; }
+  fin(0, 0); fin(n - 7, 0); fin(0, n - 7);
+  return `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" aria-label="QR code de exemplo"><path fill-rule="evenodd" fill="#111" d="${p}"/></svg>`;
+}
+function sheet(html, cls = '') { closeSheet(); $('#layer').insertAdjacentHTML('beforeend', `<div class="scrim" id="scrim"><div class="sheet ${cls}" role="dialog" aria-modal="true"><button class="x" data-act="close" aria-label="Fechar">×</button>${html}</div></div>`); return $('#scrim .sheet'); }
+function closeSheet() { const s = $('#scrim'); if (s) s.remove(); clearTimeout(payT); }
+const img = (k, cls = '') => k ? `<img class="${cls}" src="${k.startsWith('data:') || k.startsWith('blob:') ? k : 'img/' + k + '.jpg'}" alt="" loading="lazy">` : '';
+
+// ---------- CLIENTE ----------
+function wineCat() { return S.products.length ? { id: 'vinh', nome: 'Carta de vinhos', st: 'balcao', itens: S.products.map(p => ({ id: p.id, n: p.nome, d: [p.tipo, p.uva, [p.pais, p.regiao].filter(Boolean).join(' · '), p.safra].filter(Boolean).join(' · ') + (p.descricao ? '. ' + p.descricao : ''), p: +p.preco || 0, v: +p.taca ? [['Garrafa', +p.preco], ['Taça', +p.taca]] : null, img: p.img, st: 'balcao', house: S.house, wine: p })) } : null; }
+function cats() { const cs = MENU[S.house].cats.slice(); const w = wineCat(); if (w) { w.itens.forEach(i => ITEMS[i.id] = i); cs.splice(cs.length - 1, 0, w); } return cs; }
+function renderHouses() {
+  $('#houses').innerHTML = ['sushi', 'massas'].map(h => `<button class="house ${S.house === h ? 'on' : ''}" data-act="house" data-h="${h}"><img src="${MENU[h].logo}" alt=""><span><b>${MENU[h].nome}</b><small>${h === 'sushi' ? 'Japonês e chinês' : 'Massas e pizzas'}</small></span></button>`).join('');
+  document.documentElement.style.setProperty('--acc', S.house === 'sushi' ? '#d7262e' : '#e07a2e');
+}
+function renderModes() {
+  $('#modes').innerHTML = MODES.map(m => `<button class="mode ${S.mode === m.id ? 'on' : ''}" data-act="mode" data-m="${m.id}"><b>${m.t}</b><span>${m.d}</span></button>`).join('');
+  $('#modesM').innerHTML = MODES.map(m => `<button class="${S.mode === m.id ? 'on' : ''}" data-act="mode" data-m="${m.id}">${m.t}</button>`).join('');
+}
+function itemRow(it) {
+  const tags = [it.tag === 'novo' && '<span class="bd novo">Novo</span>', it.tag === 'veg' && '<span class="bd veg">Vegetariano</span>', it.tag === 'premium' && '<span class="bd premium">Premium</span>', it.tag === 'destaque' && '<span class="bd destaque">Destaque</span>', it.m3d && '<span class="bd d3">Ver em 3D</span>'].filter(Boolean).join('');
+  const pr = it.pizza ? `<span class="tagp money"><small>M</small> ${brl(it.m)} · <small>G</small> ${brl(it.g)}</span>` : `<span class="tagp money">${it.v ? '<small>a partir de</small> ' : ''}${brl(fromP(it))}</span>`;
+  const th = it.img ? `<div class="thumb">${img(it.img)}${it.m3d ? '<span class="d3m">3D</span>' : ''}</div>` : `<div class="thumb"><div class="ph">${esc(it.n[0])}</div>${it.m3d ? '<span class="d3m">3D</span>' : ''}</div>`;
+  return `<button class="item" data-act="item" data-id="${esc(it.id)}"><div><div class="t">${esc(it.n)}</div><div class="d">${esc(it.d)}</div><div class="p">${pr}${tags}</div></div>${th}</button>`;
+}
+function renderMenu() {
+  const q = S.q.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const norm = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  let cs = cats();
+  if (q) { const all = ['sushi', 'massas'].flatMap(h => (h === S.house ? cs : MENU[h].cats)); cs = all.map(c => ({ ...c, itens: c.itens.filter(i => norm(i.n + ' ' + i.d).includes(q)) })).filter(c => c.itens.length); }
+  $('#chips').innerHTML = cs.map(c => `<button data-act="chip" data-c="${c.id}">${esc(c.nome)}</button>`).join('');
+  $('#menu').innerHTML = cs.length ? cs.map(c => `<section class="cat" id="cat-${c.id}"><h2 class="h">${esc(c.nome)}</h2>${c.id === 'tema' ? '<div class="hint">Hot adiciona R$ 3,00 por unidade.</div>' : ''}${c.pizza ? '<div class="hint">Média 25 cm · Grande 35 cm</div>' : ''}${c.itens.map(itemRow).join('')}</section>`).join('') : `<div class="empty">Nada encontrado para “${esc(S.q)}”.</div>`;
+  spy();
+}
+let spyObs;
+function spy() {
+  if (spyObs) spyObs.disconnect();
+  const root = matchMedia('(min-width:960px)').matches ? $('#phone') : null;
+  spyObs = new IntersectionObserver(es => { es.forEach(e => { if (e.isIntersecting) { const id = e.target.id.slice(4); document.querySelectorAll('#chips button').forEach(b => { const on = b.dataset.c === id; b.classList.toggle('on', on); if (on) b.scrollIntoView({ block: 'nearest', inline: 'center' }); }); } }); }, { root, rootMargin: '-30% 0px -65% 0px' });
+  document.querySelectorAll('.cat').forEach(s => spyObs.observe(s));
+}
+function renderCart() {
+  const n = S.cart.reduce((a, c) => a + c.q, 0), t = S.cart.reduce((a, c) => a + c.q * c.unit, 0);
+  $('#cartbar').classList.toggle('hide', !n || S.mode === 'cardapio');
+  $('#cartN').textContent = n; $('#cartT').textContent = brl(t);
+  $('#cartL').textContent = 'Ver pedido';
+  const mine = S.orders.filter(o => S.mine.includes(o.id)).sort((a, b) => b.t0 - a.t0)[0];
+  $('#trackSlot').innerHTML = mine ? (() => { const st = Object.keys(mine.st); const ok = st.filter(k => mine.st[k] === 'ok').length; return `<button class="track" data-act="track" data-id="${mine.id}"><span class="code">#${mine.code}</span><span class="st"><b>${mine.readyAt ? 'Pronto! Já está saindo para a mesa' : 'Em preparo'}</b><br>${st.map(k => STN[k] + (mine.st[k] === 'ok' ? ' ✓' : mine.st[k] === 'f' ? ' (preparando)' : ' (na fila)')).join(' · ')}</span><span style="margin-left:auto;color:var(--mute);font-size:13px">${ok}/${st.length}</span></button>`; })() : '';
+  $('#btnConta').classList.toggle('hide', S.mode === 'cardapio');
+}
+const D3LIST = [['barca', 'Combinado da Barca', 'Barca de 72 peças · ~60 cm', 'barca'], ['teppan', 'Teppan de Filé Mignon', 'Chapa para 2 · ~45 cm', 'file-mignon'], ['pizza', 'Pizza grande', 'Ø 35 cm', 'pizza-trad'], ['temaki', 'Temaki', '~14 cm', 'temaki-trad'], ['hot', 'Combinado Hot', '20 peças', 'comb-hot']];
+function renderD3() { const d = $('#d3s'); if (!d || d.children.length) return; d.innerHTML = `<h4>Veja no tamanho real <span>3D em cima da mesa</span></h4><div class="d3r">${D3LIST.map(([k, t, sub, im]) => `<button class="d3c" data-act="ar3" data-k="${k}" data-t="${t}" data-s="${sub}"><img src="img/${im}.jpg" alt=""><b>${t}</b><span>Ver em 3D</span></button>`).join('')}</div>`; }
+function renderCliente() { renderHouses(); renderModes(); renderMenu(); renderCart(); }
+
+// folha do item
+let cur = null;
+function openItem(id) {
+  const it = ITEMS[id]; if (!it) return;
+  cur = { it, q: 1 };
+  const g = [];
+  if (it.v) g.push(`<div class="grp"><h4>Escolha uma opção <small>obrigatório</small></h4>${it.v.map((v, i) => `<label class="opt"><input type="radio" name="v" value="${i}" ${i ? '' : 'checked'}><span class="l">${esc(v[0])}</span><span class="r money">${brl(v[1])}</span></label>`).join('')}</div>`);
+  if (it.pizza) {
+    g.push(`<div class="grp"><h4>Tamanho</h4><div class="grid2"><label class="opt"><input type="radio" name="size" value="m"><span class="l">Média · 25 cm</span></label><label class="opt"><input type="radio" name="size" value="g" checked><span class="l">Grande · 35 cm</span></label></div></div>`);
+    g.push(`<div class="grp"><h4>Borda recheada <small>opcional</small></h4>${BORDAS.map((b, i) => `<label class="opt"><input type="radio" name="borda" value="${i}" ${i ? '' : 'checked'}><span class="l">${b[0]}</span><span class="r money">${b[1] ? '+ ' + brl(b[1]) : ''}</span></label>`).join('')}</div>`);
+  }
+  if (it.hot) g.push(`<div class="grp"><label class="opt"><input type="checkbox" name="hot"><span class="l">Fazer hot (empanado)</span><span class="r money">+ R$ 3,00</span></label></div>`);
+  if (it.monte) {
+    g.push(`<div class="grp"><h4>Massa</h4><div class="grid2">${MASSAS.map((m, i) => `<label class="opt"><input type="radio" name="massa" value="${i}" ${i ? '' : 'checked'}><span class="l">${m}</span></label>`).join('')}</div></div>`);
+    const nm = it.monte >= 8 ? 2 : 1;
+    g.push(`<div class="grp"><h4>Molho <small>${nm === 2 ? 'até 2' : '1'}</small></h4><div class="grid2">${MOLHOS.map((m, i) => `<label class="opt"><input type="${nm === 2 ? 'checkbox' : 'radio'}" name="molho" value="${i}" ${i ? '' : 'checked'}><span class="l">${m}</span></label>`).join('')}</div></div>`);
+    g.push(`<div class="grp"><h4>Ingredientes <small id="ingc">0 de ${it.monte}</small></h4><div class="grid2">${INGREDIENTES.map((m, i) => `<label class="opt"><input type="checkbox" name="ingr" value="${i}"><span class="l">${m}</span></label>`).join('')}</div></div>`);
+  }
+  const d3 = it.m3d ? `<button class="btn3d" data-act="3d"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#1d64a8" stroke-width="1.6"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10"/></svg><span><b>Ver na minha mesa em 3D</b><span>${esc(D3[it.m3d][0])} no tamanho real, em cima da mesa</span></span></button>` : '';
+  const wine = it.wine && it.wine.harmoniza ? `<div class="note">Harmoniza com: ${esc(it.wine.harmoniza)}</div>` : '';
+  const buy = S.mode === 'cardapio' && S.ctx !== 'garcom'
+    ? `<div class="note">Neste modo o cliente só consulta. Para pedir, chama o garçom.</div><div class="addrow"><button class="cta gold" data-act="garcom"><span>Chamar garçom</span><span>Mesa 6</span></button></div>`
+    : `<div class="grp"><h4>Alguma observação?</h4><textarea name="obs" placeholder="Ex.: sem cebolinha, molho à parte"></textarea></div>
+       <div class="addrow"><div class="qty"><button type="button" data-act="q-" aria-label="Menos">−</button><span id="qv">1</span><button type="button" data-act="q+" aria-label="Mais">+</button></div><button class="cta" data-act="add" id="addb"><span>Adicionar</span><span class="money" id="addp"></span></button></div>`;
+  const sh = sheet(`${it.img ? img(it.img, 'pic') : `<div class="pic ph">${esc(it.n[0])}</div>`}<form class="in" id="itf" onsubmit="return false"><h3>${esc(it.n)}</h3><p class="d">${esc(it.d)}</p>${wine}${d3}${g.join('')}${buy}</form>`);
+  sh.querySelector('#itf').addEventListener('input', calc); sh.querySelector('#itf').addEventListener('change', calc);
+  calc();
+}
+function readItem() {
+  const it = cur.it, f = $('#itf'); if (!f) return null; const fd = new FormData(f);
+  let unit, parts = [];
+  if (it.pizza) { const sz = fd.get('size') || 'g'; unit = sz === 'm' ? it.m : it.g; parts.push(sz === 'm' ? 'Média 25 cm' : 'Grande 35 cm'); const b = BORDAS[+fd.get('borda') || 0]; if (b[1]) { unit += b[1]; parts.push('borda ' + b[0].toLowerCase()); } }
+  else if (it.v) { const v = it.v[+fd.get('v') || 0]; unit = v[1]; parts.push(v[0]); }
+  else unit = it.p;
+  if (fd.get('hot')) { unit += 3; parts.push('hot'); }
+  const hotSt = !!fd.get('hot');
+  let ok = true;
+  if (it.monte) { const ing = fd.getAll('ingr').map(i => INGREDIENTES[+i]); const mol = fd.getAll('molho').map(i => MOLHOS[+i]); parts.push(MASSAS[+fd.get('massa') || 0], 'molho ' + (mol.join(' + ') || '—').toLowerCase()); if (ing.length) parts.push(ing.join(', ').toLowerCase()); ok = ing.length > 0 && mol.length > 0; }
+  return { unit, opt: parts.join(' · '), obs: (fd.get('obs') || '').trim(), ok, hot: hotSt };
+}
+function calc() {
+  const it = cur.it, f = $('#itf'); if (!f) return;
+  if (it.monte) { const boxes = [...f.querySelectorAll('input[name=ingr]')]; const n = boxes.filter(b => b.checked).length; boxes.forEach(b => { b.disabled = !b.checked && n >= it.monte; b.closest('.opt').classList.toggle('dis', b.disabled); }); $('#ingc').textContent = n + ' de ' + it.monte; const mb = [...f.querySelectorAll('input[name=molho][type=checkbox]')]; if (mb.length) { const k = mb.filter(b => b.checked).length; mb.forEach(b => { b.disabled = !b.checked && k >= 2; b.closest('.opt').classList.toggle('dis', b.disabled); }); } }
+  const r = readItem(); if (!r || !$('#addp')) return;
+  $('#qv').textContent = cur.q; $('#addp').textContent = brl(r.unit * cur.q);
+  $('#addb').disabled = !r.ok; $('#addb').firstElementChild.textContent = r.ok ? 'Adicionar' : 'Escolha os ingredientes';
+}
+function addItem() {
+  const r = readItem(); if (!r || !r.ok) return; const it = cur.it;
+  const name = it.pizza ? 'Pizza ' + it.n : it.n;
+  const C = S.ctx === 'garcom' ? S.wcart : S.cart;
+  const same = C.find(c => c.key === it.id && c.opt === r.opt && c.obs === r.obs);
+  if (same) same.q += cur.q; else C.push({ uid: uid(), key: it.id, n: name, opt: r.opt, unit: r.unit, q: cur.q, st: r.hot ? 'chapa' : it.st, obs: r.obs });
+  closeSheet(); toast(`${cur.q}× ${name} ${S.ctx === 'garcom' ? 'na Mesa ' + S.gm : 'no pedido'}`);
+  if (S.ctx === 'garcom') { renderGarcom(); openPicker(); } else renderCart();
+}
+function open3D() {
+  const it = cur.it; const r = readItem(); let f = 1, sub = D3[it.m3d][1];
+  if (it.pizza) { const m = r && r.opt.startsWith('Média'); f = m ? 25 / 35 : 1; sub = m ? 'Pizza média · Ø 25 cm' : 'Pizza grande · Ø 35 cm'; }
+  openAR(it.m3d, it.pizza ? 'Pizza ' + it.n : it.n, sub, f);
+}
+
+// carrinho
+function openCart() {
+  const t = S.cart.reduce((a, c) => a + c.q * c.unit, 0);
+  const lines = S.cart.map(c => `<div class="line"><div class="t">${esc(c.n)}<small>${esc(c.opt)}${c.obs ? ' · “' + esc(c.obs) + '”' : ''}</small><small class="money">${brl(c.unit)}</small></div><div class="qty"><button data-act="cq" data-u="${c.uid}" data-d="-1" aria-label="Menos">−</button><span>${c.q}</span><button data-act="cq" data-u="${c.uid}" data-d="1" aria-label="Mais">+</button></div></div>`).join('');
+  let act = '';
+  if (S.mode === 'escolha') act = `<div class="addrow" style="flex-direction:column;align-items:stretch"><button class="cta gold" data-act="paynow"><span>Pagar agora pelo celular</span><span class="money">${brl(t)}</span></button><button class="cta" data-act="send" style="background:var(--s2);color:var(--ink);border:1px solid var(--line)"><span>Enviar e pagar no fim</span><span style="font-size:13px;color:var(--mute)">vai pra conta da mesa</span></button></div><p class="d" style="margin-top:10px">Pix ou cartão no próprio celular, ou deixa na conta e paga quando terminar. Você escolhe.</p>`;
+  if (S.mode === 'agora') act = `<div class="addrow"><button class="cta gold" data-act="paynow"><span>Pagar e enviar pra cozinha</span><span class="money">${brl(t)}</span></button></div><p class="d" style="margin-top:10px">O pedido entra na cozinha assim que o pagamento for aprovado.</p>`;
+  if (S.mode === 'fim') act = `<div class="addrow"><button class="cta" data-act="send"><span>Enviar pra cozinha</span><span class="money">${brl(t)}</span></button></div><p class="d" style="margin-top:10px">Vai para a conta da Mesa 6. Você fecha no fim, pelo celular ou com o garçom.</p>`;
+  sheet(`<div class="in"><h3 class="h" style="font-size:30px">Seu pedido</h3><p class="d">Mesa 6</p><div class="field" style="margin-top:10px"><label for="cname">Seu nome <small style="color:var(--mute)">(aparece na TV: Mesa 6 · nome)</small></label><input id="cname" autocomplete="given-name" maxlength="20" placeholder="Ex.: Lucas" value="${esc(S.cname)}"></div><div class="nferr" id="cnerr"></div>${lines || '<p class="d">Vazio.</p>'}<div class="tot big"><span>Total</span><span class="money">${brl(t)}</span></div>${S.cart.length ? act : ''}</div>`);
+}
+function needName() { const i = $('#cname'); if (!i) return true; const v = i.value.trim().replace(/\s+/g, ' ').slice(0, 20); if (!v) { $('#cnerr').textContent = 'Digite seu nome para chamarmos você quando ficar pronto.'; i.focus(); return false; } S.cname = v; try { localStorage.setItem('rei-nome', v); } catch (e) { } return true; }
+function placeOrder(paid, method) {
+  const sts = [...new Set(S.cart.map(c => c.st))]; const T = now();
+  const o = { id: uid(), code: ++S.counter, where: MESA, nome: S.cname, src: 'qr', items: S.cart.map(c => ({ n: c.n, opt: c.opt, q: c.q, st: c.st, obs: c.obs })), st: Object.fromEntries(sts.map(s => [s, 'p'])), t0: T, u: T, paid, method: method || '', total: S.cart.reduce((a, c) => a + c.q * c.unit, 0), lines: S.cart.map(c => ({ n: c.n, opt: c.opt, q: c.q, unit: c.unit })), due: Object.fromEntries(sts.map(s => [s, T + (18 + Math.random() * 30) * 1000])) };
+  S.orders.push(o); S.mine.push(o.id); S.cart = []; push(); renderCart(); showOrder(o.id, true);
+}
+function showOrder(id, fresh) {
+  const o = S.orders.find(x => x.id === id); if (!o) return;
+  const steps = Object.keys(o.st).map(k => `<div class="step ${o.st[k] === 'ok' ? 'ok' : ''}"><span class="dot"></span><span class="l">${STN[k]}</span><span class="r">${stTxt(o.st[k])}</span></div>`).join('');
+  const rev = o.readyAt && o.paid && !o.rated ? reviewBlock(o.id) : '';
+  sheet(`<div class="done" id="od" data-id="${o.id}"><div class="d">${fresh ? (o.paid ? 'Pagamento aprovado · pedido enviado' : 'Pedido enviado pra cozinha') : ''}</div><div class="big">#${o.code}</div><div style="font-weight:800;font-size:18px">${esc(lbl(o))}</div><div style="font-weight:800;margin-top:4px">${o.readyAt ? 'Pronto! Já está saindo pra sua mesa' : 'Seu pedido está sendo preparado'}</div><div class="steps">${steps}</div><p class="d">Acompanhe também pela TV do salão. ${o.paid ? 'Pago pelo celular.' : 'Na conta da mesa.'}</p>${fresh && o.paid ? nfLine() : ''}${rev}<div class="addrow"><button class="cta gold" data-act="close"><span>Voltar ao cardápio</span><span></span></button></div></div>`);
+}
+// conta
+function openConta() {
+  const os = S.orders.filter(o => o.where === MESA && S.mine.includes(o.id));
+  const open = os.filter(o => !o.paid), paidO = os.filter(o => o.paid);
+  const sub = open.reduce((a, o) => a + o.total, 0); const tx = Math.round(sub * 10) / 100;
+  const ls = o => (o.lines || []).map(l => `<div class="line"><div class="t">${l.q}× ${esc(l.n)}<small>${esc(l.opt)}</small></div><span class="money">${brl(l.q * l.unit)}</span></div>`).join('');
+  sheet(`<div class="in"><h3 class="h" style="font-size:30px">Conta da Mesa 6</h3>
+    ${open.length ? open.map(ls).join('') + `<div class="tot"><span>Consumo</span><span class="money">${brl(sub)}</span></div><label class="opt" style="margin-top:6px"><input type="checkbox" id="tx" checked><span class="l">Taxa de serviço (10%) · opcional</span><span class="r money">${brl(tx)}</span></label><div class="tot big"><span>Total</span><span class="money" id="ctot">${brl(sub + tx)}</span></div>
+      <div class="addrow" style="flex-direction:column;align-items:stretch"><button class="cta gold" data-act="payconta"><span>Pagar pelo celular</span><span>Pix ou cartão</span></button><button class="cta" data-act="garcom-maq" style="background:var(--s2);color:var(--ink);border:1px solid var(--line)"><span>Chamar garçom com a maquininha</span><span></span></button></div>`
+      : '<p class="d">Nenhum consumo em aberto.</p>'}
+    ${paidO.length ? `<p class="d" style="margin-top:16px">Já pago pelo celular: ${paidO.map(o => '#' + o.code + ' (' + brl(o.total) + ')').join(', ')}</p>` : ''}
+    ${S.mine.length ? '' : '<p class="d" style="margin-top:12px">Faça um pedido pelo cardápio para ver a conta aqui.</p>'}</div>`);
+  const tx2 = $('#tx'); if (tx2) tx2.addEventListener('change', () => { $('#ctot').textContent = brl(sub + (tx2.checked ? tx : 0)); });
+}
+// pagamento
+let payT;
+// ---------- nota fiscal CPF/CNPJ ----------
+const digits = x => String(x || '').replace(/\D/g, '');
+function validCPF(c) { if (c.length !== 11 || /^(\d)\1+$/.test(c)) return false; const dv = n => { let t = 0; for (let i = 0; i < n; i++) t += +c[i] * (n + 1 - i); const r = (t * 10) % 11; return r === 10 ? 0 : r; }; return dv(9) === +c[9] && dv(10) === +c[10]; }
+function validCNPJ(c) { if (c.length !== 14 || /^(\d)\1+$/.test(c)) return false; const dv = n => { const w = n === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]; let t = 0; for (let i = 0; i < n; i++) t += +c[i] * w[i]; const r = t % 11; return r < 2 ? 0 : 11 - r; }; return dv(12) === +c[12] && dv(13) === +c[13]; }
+function fmtDoc(d) { return d.length <= 11 ? d.replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2') : d.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2'); }
+function nfBlock() { const p = S.nfPre || {}; return `<details class="nf" ${p.doc ? 'open' : ''}><summary>Quero nota fiscal no CPF ou CNPJ</summary><div class="field"><label for="nfdoc">CPF ou CNPJ</label><input id="nfdoc" inputmode="numeric" maxlength="18" placeholder="000.000.000-00 ou 00.000.000/0000-00" value="${esc(p.doc || '')}"></div><div class="field"><label for="nfmail">E-mail para receber a nota</label><input id="nfmail" type="email" inputmode="email" placeholder="financeiro@empresa.com.br" value="${esc(p.mail || '')}"></div><div class="nferr" id="nferr"></div></details>`; }
+function readNF() {
+  const d = $('#nfdoc'); if (!d) return { ok: true, nf: S.nfPre || null }; const raw = digits(d.value), mail = ($('#nfmail') || {}).value || '';
+  if (!raw) return { ok: true, nf: null };
+  const tipo = raw.length === 11 ? 'CPF' : raw.length === 14 ? 'CNPJ' : '';
+  const err = m => { const e = $('#nferr'); if (e) e.textContent = m; d.closest('details').open = true; d.focus(); return { ok: false }; };
+  if (!tipo) return err('Digite um CPF (11 números) ou CNPJ (14 números).');
+  if (tipo === 'CPF' ? !validCPF(raw) : !validCNPJ(raw)) return err(tipo + ' inválido. Confira os números.');
+  if (mail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) return err('E-mail inválido.');
+  return { ok: true, nf: { tipo, doc: fmtDoc(raw), mail: mail.trim() } };
+}
+function nfLine() { const n = S.nf; return n ? `<div class="note" style="text-align:left">Nota fiscal no ${n.tipo} ${esc(n.doc)}${n.mail ? ' enviada para ' + esc(n.mail) : ' gerada; o cliente baixa pelo link'}. Sem ir até o caixa.<br><small>Na demonstração a nota não é emitida de verdade.</small></div>` : ''; }
+document.addEventListener('input', e => { if (e.target.id === 'nfdoc') { const d = digits(e.target.value).slice(0, 14); e.target.value = fmtDoc(d); const er = $('#nferr'); if (er) er.textContent = ''; } });
+
+function pay(amount, onOk) {
+  const code = '00020126580014br.gov.bcb.pix0136reidosushi-demo-' + uid() + '5204000053039865406' + amount.toFixed(2) + '5802BR5913REI DO SUSHI6009FORTALEZA';
+  const sh = sheet(`<div class="in"><h3 class="h" style="font-size:30px">Pagamento</h3><div class="tot big"><span>Total</span><span class="money">${brl(amount)}</span></div>
+    ${nfBlock()}
+    <div class="tabs"><button class="on" data-pt="pix">Pix</button><button data-pt="card">Cartão</button></div>
+    <div id="ppix" class="pix">${qr(Math.floor(amount * 100))}<div class="copy"><code>${esc(code)}</code><button class="pill" data-act="copypix">Copiar</button></div><div class="wait"><span class="spin"></span>Aguardando o pagamento no app do banco…</div><button class="cta ok" data-act="payok" style="width:100%"><span>Simular pagamento aprovado</span><span></span></button><p class="d" style="font-size:12px">Demonstração: nenhum valor é cobrado.</p></div>
+    <div id="pcard" class="hide"><button class="wallet" data-act="payok">Pagar com Google Pay / Apple Pay</button><div class="field"><label for="cn">Número do cartão</label><input id="cn" inputmode="numeric" placeholder="0000 0000 0000 0000"></div><div class="grid2"><div class="field"><label for="cv">Validade</label><input id="cv" placeholder="MM/AA"></div><div class="field"><label for="cc">CVV</label><input id="cc" inputmode="numeric" placeholder="123"></div></div><button class="cta gold" data-act="payok" style="width:100%"><span>Pagar</span><span class="money">${brl(amount)}</span></button><p class="d" style="font-size:12px">Demonstração: não digite um cartão real.</p></div></div>`);
+  sh.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('[data-pt]'); if (!b) return; sh.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b)); $('#ppix').classList.toggle('hide', b.dataset.pt !== 'pix'); $('#pcard').classList.toggle('hide', b.dataset.pt !== 'card'); });
+  payOk = () => { const r = readNF(); if (!r.ok) return; S.nf = r.nf; clearTimeout(payT); const w = sh.querySelector('#ppix .wait'); if (w) w.innerHTML = '<span class="spin"></span>Confirmando…'; setTimeout(onOk, 700); };
+  clearTimeout(payT); payT = setTimeout(() => payOk && $('#ppix') && !$('#ppix').classList.contains('hide') && !(document.querySelector('details.nf') || {}).open && payOk(), 9000);
+}
+let payOk = null;
+function reviewBlock(oid) {
+  return `<div class="grp" id="rev" data-o="${oid}" style="text-align:left;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:14px"><h4 style="justify-content:center">Como foi hoje?</h4><div style="display:flex;justify-content:center;gap:6px">${[1, 2, 3, 4, 5].map(n => `<button data-act="star" data-n="${n}" aria-label="${n} estrelas" style="font-size:34px;color:#cfc4b4;width:46px;height:46px">★</button>`).join('')}</div><div id="revx"></div></div>`;
+}
+function star(n) {
+  const r = $('#rev'); if (!r) return; r.querySelectorAll('[data-act=star]').forEach(b => b.style.color = +b.dataset.n <= n ? '#e8a913' : '#cfc4b4');
+  const o = S.orders.find(x => x.id === r.dataset.o);
+  if (n >= 4) { $('#revx').innerHTML = `<p class="d" style="text-align:center">Que bom! Deixa essa nota no Google? Leva 10 segundos e ajuda muito a casa.</p><a class="cta gold" style="text-decoration:none;margin-top:8px" href="https://www.google.com/maps/search/?api=1&query=Rei+do+Sushi" target="_blank" rel="noopener" data-act="gdone"><span>Avaliar no Google</span><span>★★★★★</span></a>`; S.fb.push({ id: uid(), n, t: now(), where: MESA, google: true, txt: '' }); if (o) o.rated = true; push(); }
+  else { $('#revx').innerHTML = `<p class="d">Poxa. Conta pra gente o que aconteceu: vai direto pro dono, não sai em lugar público.</p><textarea id="revt" placeholder="Ex.: demorou para chegar o temaki"></textarea><button class="cta" data-act="revsend" data-n="${n}" style="width:100%;margin-top:8px"><span>Enviar para o dono</span><span></span></button>`; }
+}
+
+// ---------- TV ----------
+function tvList() {
+  const open = S.orders.filter(o => !o.readyAt).sort((a, b) => a.t0 - b.t0);
+  const ready = S.orders.filter(o => o.readyAt && now() - o.readyAt < 8 * 60000).sort((a, b) => b.readyAt - a.readyAt).slice(0, 6);
+  return { open, ready };
+}
+function renderTV() {
+  const { open, ready } = tvList();
+  const card = (o, rd) => `<div class="tvo ${rd && now() - o.readyAt < 6000 ? 'fresh' : ''}"><div class="c">#${o.code}</div><div class="w">${esc(lbl(o))}<small>${o.items.map(i => (i.q > 1 ? i.q + '× ' : '') + esc(i.n)).join(' · ')}</small>${rd ? '' : `<div class="stc">${Object.keys(o.st).map(k => `<span class="sc ${o.st[k] === 'ok' ? 'ok' : ''}">${STN[k]}${o.st[k] === 'ok' ? ' ✓' : o.st[k] === 'f' ? ' · fazendo' : ''}</span>`).join('')}</div>`}</div><div class="tm">${rd ? 'pronto' : mins(o.t0) + ' min'}</div></div>`;
+  $('#v-tv').innerHTML = `<div class="tvh"><img src="img/logo-sushi.jpg" alt=""><img src="img/logo-massas.jpg" alt=""><div><div class="h">Acompanhe seu pedido</div><div style="color:var(--mute);font-size:clamp(13px,1.1vw,18px)">Rei do Sushi &amp; Massas do Rei</div></div><span class="sp"></span><div class="clock" id="clk"></div></div>
+  <div class="tvb"><div class="col"><h2><span class="dot"></span>Em preparo</h2><div class="tvl">${open.map(o => card(o, false)).join('') || '<div class="kempty">Nenhum pedido em preparo.</div>'}</div></div>
+  <div class="col rd"><h2><span class="dot"></span>Pronto</h2><div class="tvl">${ready.map(o => card(o, true)).join('') || '<div class="kempty">—</div>'}</div></div></div>
+  <div class="tvf"><b>Peça e pague pelo QR code da sua mesa. Seu número aparece aqui quando ficar pronto.</b>${qr(3)}</div>`;
+  clock();
+}
+function clock() { const c = $('#clk'); if (c) c.textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); }
+
+// ---------- COZINHA + DONO ----------
+function renderKitchen() {
+  const open = S.orders.filter(o => !o.readyAt);
+  const done = S.orders.filter(o => o.readyAt);
+  const avg = done.length ? Math.round(done.reduce((a, o) => a + (o.readyAt - o.t0), 0) / done.length / 60000) : 0;
+  const late = open.length ? Math.max(...open.map(o => mins(o.t0))) : 0;
+  const paidApp = S.orders.filter(o => o.paid).reduce((a, o) => a + o.total, 0);
+  const calls = S.calls.filter(c => !c.done);
+  const goods = S.fb.filter(f => f.google).length, bads = S.fb.filter(f => !f.google);
+  const stations = S.stf === 'all' ? ['sushi', 'chapa', 'forno', 'balcao'] : S.stf === 'ksushi' ? ['sushi', 'chapa'] : [S.stf];
+  const col = st => {
+    const ts = S.orders.filter(o => o.st[st] && (o.st[st] !== 'ok' || (o.fim && o.fim[st] && now() - o.fim[st] < 90000))).sort((a, b) => a.t0 - b.t0);
+    const act = ts.filter(o => o.st[st] !== 'ok');
+    return `<div class="kc"><h3><span class="kn">${KIT[st]}</span>${STN[st]} <span>${act.length}</span></h3><label class="who">Comanda sai em <select data-prn="${st}">${PRINTERS.map(x => `<option ${S.prn[st] === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="who">Quem está aqui <select data-cook="${st}">${TEAM[st].map(n => `<option ${S.cook[st] === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>${ts.map(o => {
+      const v = o.st[st], dn = v === 'ok', fz = v === 'f';
+      const prep = fz && o.ini && o.ini[st] ? (now() - o.ini[st]) / 60000 : 0, over = fz && prep > S.meta[st];
+      const m = mins(o.t0); const cls = dn ? 'dn' : over || m >= 20 ? 'l' : (fz && prep > S.meta[st] * .75) || m >= 12 ? 'w' : '';
+      const info = dn ? `${esc((o.who || {})[st] || '')} · ${Math.max(1, Math.round((o.fim[st] - o.ini[st]) / 60000))} min de preparo` : fz ? `${esc((o.who || {})[st] || '')} preparando há ${mmss(o.ini[st])} · meta ${S.meta[st]} min` : `na fila há ${mmss(o.t0)}`;
+      return `<div class="tk ${cls}"><div class="hd"><span class="cd">#${o.code}</span><span class="ms">${esc(lbl(o))}${o.by ? ' · ' + esc(o.by) : ''}${o.paid ? ' · pago' : ''}</span><span class="tm">${mmss(o.t0)}</span></div><div class="inf ${over ? 'over' : ''}">${info}${S.prn[st] !== 'Sem impressora' ? ` · <button class="lnk sm" data-act="ticket" data-id="${o.id}" data-st="${st}">ver comanda</button>` : ''}</div><ul>${o.items.filter(i => i.st === st).map(i => `<li><b>${i.q}×</b> ${esc(i.n)}${i.opt || i.obs ? `<small>${esc(i.opt)}${i.obs ? ' · “' + esc(i.obs) + '”' : ''}</small>` : ''}</li>`).join('')}</ul>${dn ? '<button class="go" disabled>Pronto ✓</button>' : fz ? `<button class="go" data-act="fin" data-id="${o.id}" data-st="${st}">Concluir</button>` : `<button class="go ini" data-act="ini" data-id="${o.id}" data-st="${st}">Iniciar preparo</button>`}</div>`;
+    }).join('') || '<div class="kempty">Nada aqui agora.</div>'}</div>`;
+  };
+  const ai = sample && sampleImg;
+  $('#v-cozinha').innerHTML = `<div class="kh"><h1 class="h">Cozinha e painel do dono<p>Cada estação vê só o que é dela. Quando todas marcam pronto, o número acende na TV.</p></h1><label class="auto"><input type="checkbox" id="auto" ${S.auto ? 'checked' : ''}>Simular cozinha automática</label></div>
+  <div class="kpis"><div class="kpi"><span>Pedidos em preparo</span><b>${open.length}</b></div><div class="kpi ${late >= 20 ? 'al' : ''}"><span>Mais atrasado</span><b>${late} min</b></div><div class="kpi"><span>Tempo médio até ficar pronto</span><b>${avg} min</b></div><div class="kpi"><span>Pago pelo celular hoje</span><b class="money">${brl(paidApp)}</b></div></div>
+  ${calls.length ? `<div class="calls">${calls.map(c => `<div class="call">${esc(c.where)} · ${esc(c.why)} · ${mins(c.t)} min<button data-act="calldone" data-id="${c.id}">Atendido</button></div>`).join('')}</div>` : ''}
+  <div class="stf">${[['all', 'Tudo'], ['ksushi', 'Cozinha do sushi (2 bancadas)'], ['forno', 'Cozinha das massas'], ['balcao', 'Bar']].map(([k, t]) => `<button data-act="stf" data-s="${k}" class="${S.stf === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+  <div class="cols" style="--n:${stations.length > 2 ? 4 : stations.length}">${stations.map(col).join('')}</div>
+  ${perfPanel()}
+  <div class="cols" style="--n:2;margin-top:18px">
+    <div class="kc"><h3>Avaliações <span>${goods} foram pro Google · ${bads.length} privadas</span></h3>${bads.length ? bads.map(f => `<div class="tk w"><div class="hd"><span class="ms">${esc(f.where)} · ${'★'.repeat(f.n)}</span><span class="tm">${mins(f.t)} min</span></div><p style="margin:6px 0 0">${esc(f.txt || '(sem comentário)')}</p></div>`).join('') : '<div class="kempty">Notas 4 e 5 vão direto pro Google. Notas baixas chegam só aqui, pro dono resolver antes de virar reclamação pública.</div>'}</div>
+    <div class="kc" id="prod"><h3>Chegou produto novo? <span>${S.products.length} no cardápio</span></h3>
+      <p style="margin:0 6px 10px;color:var(--mute);font-size:14px">Tire foto dos rótulos (pode ser vários de uma vez). ${ai ? 'O sistema lê o rótulo e preenche nome, uva, país e safra; você só põe o preço.' : 'Preencha nome e preço e publique: aparece no cardápio na hora.'}</p>
+      <button class="cta gold" data-act="pfoto" style="width:100%"><span>Fotografar rótulos</span><span>${ai ? 'leitura automática' : ''}</span></button><input type="file" id="pfile" accept="image/*" multiple class="hide">
+      <div id="plist" style="margin-top:12px"></div></div></div>`;
+  renderDrafts();
+}
+// comanda térmica (80 mm)
+function ticket(o, st) {
+  const pad = (a, b, w = 32) => a + ' '.repeat(Math.max(1, w - a.length - b.length)) + b;
+  const t = new Date(o.t0).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const its = o.items.filter(i => i.st === st);
+  const lines = [st === 'forno' ? 'MASSAS DO REI' : 'REI DO SUSHI', 'COMANDA · ' + STN[st].toUpperCase(), '-'.repeat(32), pad('PEDIDO #' + o.code, t), lbl(o).toUpperCase(), o.by ? 'Garçom: ' + o.by : o.src === 'qr' ? 'Pedido pelo QR da mesa' : 'Origem: ' + o.where, '-'.repeat(32)];
+  its.forEach(i => { lines.push(pad(i.q + 'x ' + i.n.toUpperCase().slice(0, 26), '')); if (i.opt) lines.push('   ' + i.opt); if (i.obs) lines.push('   OBS: ' + i.obs); });
+  lines.push('-'.repeat(32), o.paid ? 'PAGO PELO CELULAR' : 'NA CONTA DA MESA', 'Impressa em: ' + S.prn[st]);
+  sheet(`<div class="in"><h3 class="h" style="font-size:26px">Comanda impressa</h3><p class="d">Sai sozinha na térmica de 80 mm assim que o pedido entra. Cada estação recebe só a parte dela, mesmo sendo um pedido só.</p><pre class="tkt">${esc(lines.join('\n'))}<span class="bc">${'▌▍▎▌▋▍▌▎▍▌▋▍▌▎▌▍▋▌▍▎▌▋'.split('').join('')}</span></pre><p class="small" style="color:var(--mute);font-size:12px">No sistema da casa a impressão vai direto pra impressora da rede. Aqui é só a prévia.</p></div>`);
+}
+// desempenho da equipe
+function perf() {
+  const rows = [];
+  for (const st of ['sushi', 'chapa', 'forno', 'balcao']) for (const n of TEAM[st]) {
+    const ts = (HIST[n] || []).slice();
+    for (const o of S.orders) if (o.fim && o.fim[st] && o.who && o.who[st] === n && o.ini && o.ini[st]) ts.push(Math.max(1, (o.fim[st] - o.ini[st]) / 60000));
+    if (!ts.length && S.cook[st] !== n) continue;
+    const ok = ts.filter(t => t <= S.meta[st]).length, pct = ts.length ? Math.round(ok / ts.length * 100) : 0;
+    const g = S.goal / 100, need = pct >= S.goal ? 0 : Math.ceil((g * ts.length - ok) / (1 - g));
+    rows.push({ n, st, q: ts.length, avg: ts.length ? ts.reduce((a, b) => a + b, 0) / ts.length : 0, pct, need, ok });
+  }
+  return rows;
+}
+function perfPanel() {
+  const rows = perf(); const inMeta = rows.filter(r => r.q && r.pct >= S.goal).length;
+  const inp = (k, v, w = 52) => `<input class="mi" data-cfg="${k}" value="${v}" inputmode="numeric" style="width:${w}px">`;
+  return `<div class="kc perf" style="margin-top:18px"><h3>Equipe e metas de hoje <span>${inMeta} de ${rows.length} no caminho do bônus</span></h3>
+  <p class="rule">Meta de preparo: até ${inp('meta.sushi', S.meta.sushi)} min no sushi à mão, ${inp('meta.chapa', S.meta.chapa)} nos hots e quentes, ${inp('meta.forno', S.meta.forno)} nas massas e ${inp('meta.balcao', S.meta.balcao)} no bar. Bônus de R$ ${inp('bonus', S.bonus, 64)} para quem fechar a noite com ${inp('goal', S.goal)}% dos pedidos dentro da meta.</p>
+  <div class="scroll"><table class="pt"><thead><tr><th>Quem</th><th>Pedidos</th><th>Tempo médio</th><th>Dentro da meta</th><th>Bônus</th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td><b>${esc(r.n)}</b><small>${STF[r.st]}</small></td><td class="nu">${r.q}</td><td class="nu ${r.avg > S.meta[r.st] ? 'bad' : ''}">${r.q ? r.avg.toFixed(1).replace('.', ',') + ' min' : '—'}</td><td><div class="bar"><i style="width:${r.pct}%" class="${r.pct >= S.goal ? 'ok' : ''}"></i><em style="left:${S.goal}%"></em></div><small>${r.pct}% · ${r.ok} de ${r.q}</small></td><td>${!r.q ? '<small>sem pedidos ainda</small>' : r.pct >= S.goal ? `<span class="okt">Garantido até agora · ${brl(S.bonus)}</span>` : (r.need <= 8 ? `<small>Faltam ${r.need} pedido${r.need > 1 ? 's' : ''} seguidos na meta</small>` : `<small>Abaixo da meta: ${r.pct}% de ${S.goal}%</small>`)}</td></tr>`).join('')}
+  </tbody></table></div>
+  <p class="rule" style="font-size:12px;margin-top:8px">O tempo conta do “Iniciar preparo” até o “Concluir”, que o próprio sushiman ou cozinheiro toca. O tempo de fila aparece separado e não pesa contra ele. Nomes e histórico da noite são de exemplo; os pedidos feitos na demo entram na conta.</p></div>`;
+}
+// rascunhos de produtos (vinhos)
+const drafts = [];
+function renderDrafts() {
+  const L = $('#plist'); if (!L) return;
+  const done = S.products.slice(-4).reverse().map(p => `<div class="tk"><div class="hd">${p.img ? `<img src="${p.img}" alt="" style="width:44px;height:58px;object-fit:cover;border-radius:6px">` : ''}<span class="ms" style="color:var(--ink)">${esc(p.nome)}<br><small style="color:var(--mute)">${esc([p.tipo, p.uva, p.pais].filter(Boolean).join(' · '))}</small></span><span class="tm money">${brl(+p.preco || 0)}</span></div></div>`).join('');
+  L.innerHTML = drafts.map((d, i) => `<div class="tk w" data-i="${i}"><div class="hd"><img src="${d.img}" alt="" style="width:54px;height:72px;object-fit:cover;border-radius:8px"><span class="ms">${d.status === 'lendo' ? '<span class="spin" style="display:inline-block;vertical-align:middle"></span> Lendo o rótulo…' : d.status === 'erro' ? 'Não consegui ler, preencha à mão' : 'Confira e ponha o preço'}</span><button class="pill" data-act="pdel" data-i="${i}" aria-label="Descartar">Descartar</button></div>
+    <div class="grid2" style="margin-top:8px">${[['nome', 'Nome do vinho'], ['tipo', 'Tipo'], ['uva', 'Uva'], ['pais', 'País'], ['regiao', 'Região'], ['safra', 'Safra'], ['preco', 'Preço garrafa (R$)'], ['taca', 'Preço taça (R$, opcional)']].map(([k, l]) => `<div class="field" style="margin:0"><label>${l}</label><input data-pf="${k}" data-i="${i}" value="${esc(d[k] || '')}" ${k === 'preco' || k === 'taca' ? 'inputmode="decimal"' : ''}></div>`).join('')}</div>
+    <div class="field" style="margin-top:8px"><label>Descrição para o cardápio</label><input data-pf="descricao" data-i="${i}" value="${esc(d.descricao || '')}"></div>
+    <div class="field"><label>Harmoniza com</label><input data-pf="harmoniza" data-i="${i}" value="${esc(d.harmoniza || '')}"></div>
+    <button class="go" data-act="ppub" data-i="${i}" ${d.status === 'lendo' ? 'disabled' : ''}>Publicar no cardápio</button></div>`).join('') + done;
+}
+function shrink(file, max = 360) {
+  return new Promise(ok => { const im = new Image(); im.onload = () => { const s = Math.min(1, max / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = im.width * s; c.height = im.height * s; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); c.toBlob(b => ok({ url: c.toDataURL('image/jpeg', .6), blob: b }), 'image/jpeg', .8); URL.revokeObjectURL(im.src); }; im.onerror = () => ok(null); im.src = URL.createObjectURL(file); });
+}
+async function readLabels(files) {
+  for (const f of files) { const r = await shrink(f, 360); if (!r) continue; const big = await shrink(f, 1100); drafts.push({ img: r.url, blob: big ? big.blob : r.blob, status: sample && sampleImg ? 'lendo' : 'manual' }); }
+  renderDrafts();
+  if (!(sample && sampleImg)) return;
+  for (const d of drafts.filter(x => x.status === 'lendo')) {
+    try {
+      const v = await sample.json('Você está ajudando o dono de um restaurante japonês e de massas em Fortaleza a cadastrar vinhos no cardápio digital. Leia o rótulo na foto e responda SOMENTE um objeto JSON com estas chaves (strings em português): nome (nome do vinho como aparece no rótulo), produtor, tipo (Tinto, Branco, Rosé, Espumante ou Outro), uva, pais, regiao, safra (ano ou ""), descricao (uma frase de cardápio, até 120 caracteres, sem exageros), harmoniza (um ou dois tipos de prato da casa: sushis e sashimis, temakis, pratos da chapa, carnes no teppan, pizzas, massas). Campo que não der para ler: "".', { images: [d.blob], modelTier: 'quick' });
+      if (v && typeof v === 'object') for (const k of ['nome', 'produtor', 'tipo', 'uva', 'pais', 'regiao', 'safra', 'descricao', 'harmoniza']) if (typeof v[k] === 'string' || typeof v[k] === 'number') d[k] = String(v[k]).slice(0, 160);
+      if (d.produtor && d.nome && !d.nome.toLowerCase().includes(d.produtor.toLowerCase())) d.nome = d.nome;
+      d.status = 'ok';
+    } catch (e) { d.status = 'erro'; if (e && e.code === 'not_granted') { sample = null; } if (e && e.code === 'rate_limited') { drafts.forEach(x => { if (x.status === 'lendo') x.status = 'erro'; }); renderDrafts(); break; } }
+    renderDrafts();
+  }
+}
+
+// ---------- PROPOSTA ----------
+function calcOut() {
+  const g = k => { const i = document.querySelector(`[data-calc=${k}]`); return i ? parseFloat(String(i.value).replace(',', '.')) : NaN; };
+  const un = Math.max(1, g('un') || 1), mq = g('mq') || 0, vm = g('vm') || 0, vs = g('vs') || 0, kp = Math.min(mq, g('kp') || 0), fp = g('fp');
+  const hoje = un * (mq * vm + vs), resto = un * kp * vm;
+  const el = $('#cout'); if (!el) return;
+  const row = (l, v, c = '') => `<div class="crow ${c}"><span>${l}</span><b class="money">${v}</b></div>`;
+  el.innerHTML = row('Gasto hoje por mês', brl(hoje)) + row('Por ano', brl(hoje * 12)) + row('Maquininhas que ficam, por mês', brl(resto)) +
+    (fp > 0 ? row('FicouPronto, por mês', brl(un * fp)) + row('Economia por mês', brl(hoje - resto - un * fp), hoje - resto - un * fp >= 0 ? 'eco' : 'neg') + row('Economia por ano', brl((hoje - resto - un * fp) * 12), 'eco') : row('Sai do custo por mês', brl(hoje - resto), 'eco') + row('Por ano', brl((hoje - resto) * 12), 'eco'));
+}
+function renderProposta() {
+  $('#v-proposta').innerHTML = `<div class="wrap">
+  <h1>Proposta para o Rei do Sushi &amp; Massas do Rei</h1>
+  <p class="lead">Um cardápio só, no celular de cada mesa. O cliente pede, escolhe se paga na hora ou no fim, e acompanha o pedido numa TV do salão. A cozinha recebe tudo separado por estação, e o dono para de ser quem leva recado.</p>
+  <div class="meta"><span>Por Lucas · FicouPronto</span><span>Visita em 1º de dezembro de 2026</span><span>13 mesas · 2 casas · 1 cozinha</span><span>Outras unidades na rede</span></div>
+  <p><a class="cta2" href="#cliente">Testar como cliente</a><a class="cta2 l" href="#tv">Ver a TV</a><a class="cta2 l" href="#cozinha">Ver a cozinha</a><a class="cta2 l" href="#garcom">Ver o app do garçom</a></p>
+
+  <h2>O que eu vi numa noite de terça</h2>
+  <div class="obs">
+    <div><b>O dono faz tudo</b><span>De touca na cozinha, servindo mesa, fechando caixa de pizza e conferindo pedido. Toda informação passa por ele.</span></div>
+    <div><b>Três cardápios diferentes</b><span>Dois do sushi, que se repetem, e um de massas e pizzas. O da minha mesa foi levado duas vezes para outra mesa.</span></div>
+    <div><b>Cliente perguntando da demora</b><span>A mesa do lado reclamou. Com um sushiman só, a espera vem, mas ninguém sabe em que pé está o pedido.</span></div>
+    <div><b>Duas cozinhas, três bancadas</b><span>Sushi à mão, hots e a cozinha das massas. Um pedido de mesa vira comandas separadas, e quem junta tudo na cabeça é o dono.</span></div>
+  </div>
+
+  <h2>Quanto custa o lançamento hoje</h2>
+  <p>O dono contou que paga cerca de <b>R$ 90 por maquininha</b> e mais <b>R$ 200 pelo sistema</b> de lançamento. Com o garçom lançando pelo celular, esse sistema sai, e as maquininhas podem ficar só no caixa, para passar cartão.</p>
+  <div class="calc" id="calc">
+    <div class="cin">
+      <label>Unidades<input data-calc="un" value="1" inputmode="numeric"></label>
+      <label>Maquininhas por unidade hoje<input data-calc="mq" value="3" inputmode="numeric"></label>
+      <label>Aluguel por maquininha (R$/mês)<input data-calc="vm" value="90" inputmode="decimal"></label>
+      <label>Sistema de lançamento (R$/mês)<input data-calc="vs" value="200" inputmode="decimal"></label>
+      <label>Maquininhas que continuam por unidade<input data-calc="kp" value="1" inputmode="numeric"></label>
+      <label>Mensalidade FicouPronto por unidade (R$)<input data-calc="fp" value="" placeholder="combinar" inputmode="decimal"></label>
+    </div>
+    <div class="cout" id="cout"></div>
+  </div>
+  <p class="small">Valores informados de cabeça pelo dono; confirmar se são mensais e quantas maquininhas tem em cada unidade. Pagamento por Pix e cartão pelo celular tem taxa do meio de pagamento, à parte.</p>
+
+  <h2>Uma rede, um sistema</h2>
+  <p>Ele tem outras unidades. O mesmo cardápio, a mesma tela de cozinha e o mesmo app do garçom servem para todas. O dono vê num painel só quanto cada casa vendeu, o tempo de preparo de cada uma e as avaliações, e muda um preço uma vez para valer em todas. Dá para começar por esta unidade e levar para as outras depois que funcionar aqui.</p>
+
+  <h2>Como fica</h2>
+  <div class="phases">
+    <div class="phase"><div class="n">1</div><div><h3>QR code na mesa + TV no salão</h3><p>Cardápio único das duas casas, com foto, busca e preço sempre certo. O cliente pede e paga pelo celular (Pix ou cartão), ou deixa na conta. O número do pedido aparece na TV quando fica pronto.</p><p class="need">Precisa de: adesivo com QR nas 13 mesas, uma TV com Wi-Fi, um celular ou tablet na cozinha.</p></div></div>
+    <div class="phase"><div class="n">2</div><div><h3>Comanda na térmica e tela por bancada</h3><p>As comandas continuam saindo separadas na impressora térmica que já existe (a do sushi no caixa), agora sem ninguém digitar. Com um celular ou tablet simples em cada bancada, sushi à mão, hots e massas veem só o que é deles, com o tempo correndo. Pedido atrasando fica vermelho antes do cliente reclamar. O garçom chamado pela mesa aparece na hora.</p><p class="need">Precisa de: uma tela por estação (pode ser tablet simples).</p></div></div>
+    <div class="phase"><div class="n">3</div><div><h3>Tablet em cada mesa e câmera na produção</h3><p>A mesma tela do QR, fixa na mesa. Pratos em 3D em cima da mesa para vender os combinados maiores. Câmera acompanhando a produção, sem o dono precisar entrar na cozinha.</p><p class="need">Quando a fase 1 estiver rodando.</p></div></div>
+  </div>
+
+  <h2>Como o cliente paga: a casa escolhe</h2>
+  <table class="cmp stack"><thead><tr><th></th><th>Cliente escolhe</th><th>Paga na hora</th><th>Paga no fim</th></tr></thead><tbody>
+    <tr><td>Como funciona</td><td data-l="Cliente escolhe">Na hora de enviar, o cliente decide: paga agora ou vai pra conta.</td><td data-l="Paga na hora">Só entra na cozinha depois de pago.</td><td data-l="Paga no fim">Tudo vai pra conta da mesa e fecha no fim.</td></tr>
+    <tr><td>Maquininha rodando</td><td data-l="Cliente escolhe">Bem menos</td><td data-l="Paga na hora">Quase nunca</td><td data-l="Paga no fim">Só no fechamento, ou nenhuma se pagar no celular</td></tr>
+    <tr><td>Risco de calote</td><td data-l="Cliente escolhe">Baixo</td><td data-l="Paga na hora">Zero</td><td data-l="Paga no fim">Igual ao de hoje</td></tr>
+    <tr><td>Bom para</td><td data-l="Cliente escolhe">A maioria das noites</td><td data-l="Paga na hora">Área externa e movimento alto</td><td data-l="Paga no fim">Mesa grande que vai jantar com calma</td></tr>
+  </tbody></table>
+  <p class="small">Dá para trocar o modo a qualquer momento, até por mesa. No celular do cliente, a opção “só cardápio” também existe, se a casa quiser começar devagar.</p>
+
+  <h2>Garçom lança pelo celular</h2>
+  <p>Para o cliente que não quer usar o QR, o garçom lança pelo próprio celular: escolhe a mesa, busca o prato e envia. O pedido cai na estação certa da cozinha e aparece na TV, igual ao do QR. Na hora de fechar, ele mostra o Pix na tela ou passa o cartão na maquininha. Se o cliente quer nota no CNPJ da empresa, digita ali mesmo e a nota vai por e-mail, sem ninguém ir até o caixa. A maquininha fica só para passar cartão, sem pagar à parte o sistema de lançamento.</p>
+
+  <h2>Nota fiscal no CPF ou CNPJ, da mesa</h2>
+  <p>Na hora de pagar pelo celular, o cliente marca “quero nota”, digita o CPF ou CNPJ e o e-mail. O sistema confere se o número é válido e a nota chega no e-mail. Acaba a cena do cliente levantando, indo ao caixa e esperando para dizer o CNPJ. A emissão de verdade entra com a integração de NFC-e da casa.</p>
+
+  <h2>Meta e bônus para a equipe</h2>
+  <p>O sushiman e o cozinheiro tocam “Iniciar” e “Concluir” em cada pedido. Assim o dono sabe quanto tempo cada um leva, por estação e por pessoa, sem cronometrar ninguém. Dá para definir a meta (por exemplo, sushi em até 12 minutos) e um bônus para quem fechar a noite com a maior parte dos pedidos dentro dela. O tempo de fila aparece separado e não pesa contra quem está na bancada.</p>
+
+  <h2>Avaliação no Google sem pedir na mesa</h2>
+  <p>Depois que o cliente paga, o celular pergunta como foi. Nota 4 ou 5 vai direto para a página da casa no Google. Nota baixa chega só no painel do dono, com o comentário, para ele resolver antes de virar reclamação pública.</p>
+
+  <h2>Produto novo no cardápio em um minuto</h2>
+  <p>Chegaram os 70 vinhos? O dono tira foto dos rótulos no próprio painel, o sistema lê nome, uva, país e safra, ele confere e põe o preço. Na hora o vinho aparece na carta, com a sugestão de prato para harmonizar. Nada de reimprimir cardápio.</p>
+
+  <h2>A plaquinha da mesa</h2>
+  <div class="tent"><div class="tcard"><div class="h">Rei do Sushi</div>${qr(6)}<b>Mesa 6</b><small>Aponte a câmera, peça e pague por aqui</small></div><div><p style="color:#e9dcc6;margin-top:0">Um adesivo ou plaquinha por mesa, com o número dela. O cliente aponta a câmera do celular e o cardápio já abre sabendo de qual mesa é o pedido.</p><p style="color:#bcae97;font-size:14px">O QR desta página é ilustrativo.</p></div></div>
+
+  <h2>Próximo passo</h2>
+  <ul><li>Conferir com o dono os preços e os pratos que saíram ou entraram (montei a partir dos cardápios impressos).</li><li>Testar uma noite com o QR em parte das mesas e a TV ligada.</li><li>Combinar com o dono a meta de tempo de cada estação e se vai ter bônus.</li><li>Medir: tempo de preparo, quantas vezes o cliente pergunta do pedido e quanto foi pago pelo celular.</li></ul>
+  <p class="small" style="margin-top:28px">Esta é uma demonstração. Pedidos, pagamentos e avaliações são simulados; nada é cobrado.</p>
+  </div>`;
+}
+
+// ---------- roteamento ----------
+// ---------- GARÇOM ----------
+const MESAS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+const WAITERS = ['Carlos', 'Júlia', 'Renan'];
+const mesaOf = w => { const m = /Mesa (\d+)/.exec(w || ''); return m ? +m[1] : 0; };
+function mesaInfo(n) {
+  const os = S.orders.filter(o => mesaOf(o.where) === n);
+  const open = os.filter(o => !o.paid), prep = os.filter(o => !o.readyAt);
+  const call = S.calls.find(c => !c.done && mesaOf(c.where) === n);
+  return { os, open, prep, call, total: open.reduce((a, o) => a + o.total, 0) };
+}
+function renderGarcom() {
+  const el = $('#v-garcom'); if (!el) return;
+  if (!S.gm) {
+    const calls = S.calls.filter(c => !c.done);
+    el.innerHTML = `<div class="gw"><div class="gh"><h1 class="h">Garçom</h1><label class="who" style="margin:0">Quem está lançando <select data-waiter>${WAITERS.map(w => `<option ${S.waiter === w ? 'selected' : ''}>${w}</option>`).join('')}</select></label></div>
+    <p class="gsub">Lance o pedido pelo celular quando o cliente não quiser usar o QR code. Vai direto pra estação certa da cozinha e pra TV.</p>
+    ${calls.length ? `<div class="calls">${calls.map(c => `<div class="call">${esc(c.where)} · ${esc(c.why)} · ${mins(c.t)} min<button data-act="calldone" data-id="${c.id}">Atendido</button></div>`).join('')}</div>` : ''}
+    ${[['Salão', MESAS.slice(0, 9)], ['Área externa', MESAS.slice(9)]].map(([t, ms]) => `<h3 class="gt">${t}</h3><div class="mg">${ms.map(n => { const i = mesaInfo(n); const st = i.call ? 'chama' : i.open.length || i.prep.length ? 'ocup' : ''; return `<button class="mc ${st}" data-act="gmesa" data-n="${n}"><b>${n}</b><span>${i.call ? 'Chamando' : i.prep.length ? 'Em preparo' : i.open.length ? 'Comendo' : 'Livre'}</span>${i.total ? `<em class="money">${brl(i.total)}</em>` : ''}${(() => { const ns = [...new Set(i.os.filter(o => !o.paid || !o.readyAt).map(o => o.nome).filter(Boolean))]; return ns.length ? `<small class="mn">${esc(ns.join(', '))}</small>` : ''; })()}</button>`; }).join('')}</div>`).join('')}
+    <p class="gsub" style="margin-top:18px">Verde: livre · amarelo: mesa ocupada · vermelho: cliente chamando.</p></div>`;
+    return;
+  }
+  const n = S.gm, i = mesaInfo(n); const wt = S.wcart.reduce((a, c) => a + c.q * c.unit, 0);
+  const cons = i.os.map(o => `<div class="go-o ${o.paid ? 'pg' : ''}"><div class="hd"><b>#${o.code}${o.nome ? ' · ' + esc(o.nome) : ''}</b><span>${o.by ? 'lançado por ' + esc(o.by) : o.src === 'qr' || S.mine.includes(o.id) ? 'pedido pelo QR' : ''}${o.paid ? ' · pago' : ''}</span><span class="st">${o.readyAt ? 'entregue' : Object.keys(o.st).map(k => STN[k].split(' ')[0] + (o.st[k] === 'ok' ? ' ✓' : '')).join(' · ')}</span></div>${o.items.map(it => `<div class="li">${it.q}× ${esc(it.n)}${it.opt ? `<small>${esc(it.opt)}</small>` : ''}</div>`).join('')}<div class="ot money">${brl(o.total)}</div></div>`).join('');
+  el.innerHTML = `<div class="gw"><button class="pill" data-act="gback">← Todas as mesas</button>
+  <div class="gh" style="margin-top:12px"><h1 class="h">Mesa ${n}</h1><span class="gsub" style="margin:0">${n > 9 ? 'Área externa' : 'Salão'} · ${esc(S.waiter)}</span></div>
+  ${i.call ? `<div class="calls"><div class="call">${esc(i.call.why)} · ${mins(i.call.t)} min<button data-act="calldone" data-id="${i.call.id}">Atendido</button></div></div>` : ''}
+  <div class="gcard"><h3>Lançar agora</h3><div class="field"><label for="wname">Nome do cliente <small style="color:var(--mute)">(opcional, aparece na TV)</small></label><input id="wname" data-wname maxlength="20" placeholder="Ex.: Carla" value="${esc(S.wnames[n] || '')}"></div>${S.wcart.length ? S.wcart.map(c => `<div class="line"><div class="t">${esc(c.n)}<small>${esc(c.opt)}${c.obs ? ' · “' + esc(c.obs) + '”' : ''}</small><small class="money">${brl(c.unit)}</small></div><div class="qty"><button data-act="wq" data-u="${c.uid}" data-d="-1" aria-label="Menos">−</button><span>${c.q}</span><button data-act="wq" data-u="${c.uid}" data-d="1" aria-label="Mais">+</button></div></div>`).join('') : '<p class="gsub">Nenhum item ainda.</p>'}
+    <div class="addrow" style="flex-direction:column;align-items:stretch"><button class="cta" data-act="gpick" style="background:var(--s2);color:var(--ink);border:1px solid var(--line)"><span>+ Adicionar itens</span><span>busca no cardápio</span></button>
+    <button class="cta" data-act="gsend" ${S.wcart.length ? '' : 'disabled'}><span>Enviar pra cozinha</span><span class="money">${brl(wt)}</span></button></div></div>
+  <div class="gcard"><h3>Consumo da mesa <span class="money">${brl(i.total)} em aberto</span></h3>${cons || '<p class="gsub">Mesa sem consumo.</p>'}
+    ${i.total ? `<div class="addrow"><button class="cta gold" data-act="gfechar"><span>Fechar conta</span><span class="money">${brl(i.total)}</span></button></div>` : ''}</div></div>`;
+}
+function openPicker() {
+  const q = S.pq.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const norm = x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const cs = (q ? ['sushi', 'massas'].flatMap(h => MENU[h].cats) : MENU[S.ph].cats).map(c => ({ ...c, itens: c.itens.filter(i => !q || norm(i.n + ' ' + i.d).includes(q)) })).filter(c => c.itens.length);
+  const sh = sheet(`<div class="in"><h3 class="h" style="font-size:28px">Lançar na Mesa ${S.gm}</h3>
+    <div class="tabs"><button data-act="ph" data-h="sushi" class="${S.ph === 'sushi' ? 'on' : ''}">Rei do Sushi</button><button data-act="ph" data-h="massas" class="${S.ph === 'massas' ? 'on' : ''}">Massas do Rei</button></div>
+    <div class="search" style="margin:0 0 6px"><input id="pq" type="search" placeholder="Digite: temaki, calab, yakis…" value="${esc(S.pq)}" autocomplete="off"></div>
+    <div id="plst">${cs.map(c => `<div class="pc">${esc(c.nome)}</div>${c.itens.map(it => `<button class="pr" data-act="pitem" data-id="${esc(it.id)}"><span>${esc(it.n)}</span><span class="money">${it.pizza ? brl(it.m) + ' / ' + brl(it.g) : brl(fromP(it))}</span></button>`).join('')}`).join('') || '<p class="gsub">Nada encontrado.</p>'}</div>
+    <div class="addrow"><button class="cta gold" data-act="close"><span>Pronto, voltar pra mesa</span><span>${S.wcart.reduce((a, c) => a + c.q, 0)} itens</span></button></div></div>`);
+  const inp = sh.querySelector('#pq'); inp.addEventListener('input', () => { S.pq = inp.value; const pos = inp.selectionStart; openPicker(); const ni = $('#pq'); ni.focus(); try { ni.setSelectionRange(pos, pos); } catch (e) { } });
+}
+function sendWaiter() {
+  if (!S.wcart.length) return; const C = S.wcart; const sts = [...new Set(C.map(c => c.st))]; const T = now();
+  const o = { id: uid(), code: ++S.counter, where: 'Mesa ' + S.gm, nome: (S.wnames[S.gm] || '').trim(), by: S.waiter, src: 'garcom', items: C.map(c => ({ n: c.n, opt: c.opt, q: c.q, st: c.st, obs: c.obs })), st: Object.fromEntries(sts.map(x => [x, 'p'])), t0: T, u: T, paid: false, total: C.reduce((a, c) => a + c.q * c.unit, 0), lines: C.map(c => ({ n: c.n, opt: c.opt, q: c.q, unit: c.unit })), due: Object.fromEntries(sts.map(x => [x, T + (18 + Math.random() * 30) * 1000])) };
+  S.orders.push(o); S.wcart = []; push(); renderGarcom(); toast(`Pedido #${o.code} da Mesa ${o.where.slice(5)} enviado pra cozinha`);
+}
+function closeMesa() {
+  S.nf = null; S.nfPre = null;
+  const n = S.gm, i = mesaInfo(n); const sub = i.total, tx = Math.round(sub * 10) / 100;
+  sheet(`<div class="in"><h3 class="h" style="font-size:30px">Fechar Mesa ${n}</h3><div class="tot"><span>Consumo</span><span class="money">${brl(sub)}</span></div><label class="opt"><input type="checkbox" id="gtx" checked><span class="l">Taxa de serviço (10%)</span><span class="r money">${brl(tx)}</span></label><div class="tot big"><span>Total</span><span class="money" id="gtot">${brl(sub + tx)}</span></div>
+  ${nfBlock()}
+  <div class="addrow" style="flex-direction:column;align-items:stretch"><button class="cta gold" data-act="gpay" data-m="pix"><span>Pix: mostrar QR pro cliente</span><span>sem taxa de maquininha</span></button><button class="cta" data-act="gpay" data-m="cartao" style="background:var(--s2);color:var(--ink);border:1px solid var(--line)"><span>Cartão na maquininha</span><span></span></button></div>
+  <p class="d" style="margin-top:10px">A maquininha só passa o cartão; o lançamento fica todo aqui. <button class="lnk" data-act="gpay" data-m="dinheiro">Recebeu em dinheiro?</button></p></div>`);
+  const t = $('#gtx'); t.addEventListener('change', () => { $('#gtot').textContent = brl(sub + (t.checked ? tx : 0)); });
+}
+function payMesa(m) {
+  const n = S.gm, i = mesaInfo(n); const tx = $('#gtx') && $('#gtx').checked ? Math.round(i.total * 10) / 100 : 0; const total = i.total + tx;
+  const r = readNF(); if (!r.ok) return; S.nf = r.nf; S.nfPre = r.nf ? { doc: r.nf.doc, mail: r.nf.mail } : null;
+  const done = () => { i.open.forEach(o => { o.paid = true; o.method = m; o.u = now(); }); push(); closeSheet(); toast(`Mesa ${n} fechada · ${brl(total)} (${m === 'pix' ? 'Pix' : m === 'cartao' ? 'cartão' : 'dinheiro'})${S.nf ? ' · nota no ' + S.nf.tipo + ' enviada' : ''}`); S.gm = null; S.nfPre = null; renderGarcom(); };
+  if (m === 'pix') pay(total, done); else done();
+}
+
+const VIEWS = ['cliente', 'tv', 'cozinha', 'garcom', 'proposta'];
+function route() {
+  closeSheet();
+  const v = (location.hash || '#cliente').slice(1); S.view = VIEWS.includes(v) ? v : 'cliente';
+  VIEWS.forEach(k => $('#v-' + k).classList.toggle('hide', k !== S.view));
+  document.querySelectorAll('#bar nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view));
+  render(); if (S.view !== 'cliente') scrollTo(0, 0);
+}
+function render() {
+  if (S.view === 'cliente') { renderD3(); renderHouses(); renderModes(); renderCart(); if (!$('#menu').children.length || S.dirtyMenu) { renderMenu(); S.dirtyMenu = false; } }
+  if (S.view === 'tv') renderTV();
+  if (S.view === 'cozinha') { if (!document.activeElement || !document.activeElement.matches('#v-cozinha input')) renderKitchen(); }
+  if (S.view === 'garcom') { if ((!$('#scrim') || !$('#pq')) && document.activeElement?.id !== 'wname') renderGarcom(); }
+  if (S.view === 'proposta' && !$('#v-proposta').children.length) { renderProposta(); calcOut(); }
+}
+addEventListener('hashchange', route);
+
+// ---------- relógio da simulação ----------
+let lastSig = '';
+setInterval(() => {
+  const T = now(); let changed = false;
+  for (const o of S.orders) {
+    if (o.readyAt) continue;
+    if (S.auto && o.due) for (const k in o.st) { if (o.st[k] === 'p' && o.due[k] && T > o.due[k] - 12000) { startSt(o, k); changed = true; } else if (o.st[k] === 'f' && o.due[k] && T > o.due[k]) { finishSt(o, k, Math.round((S.meta[k] * (.55 + Math.random() * .7)) * 10) / 10); changed = true; } }
+    if (Object.values(o.st).every(v => v === 'ok')) { o.readyAt = o.readyAt || T; o.u = T; changed = true; if (S.mine.includes(o.id) && S.view === 'cliente') toast(`Pedido #${o.code} pronto! Já está saindo pra mesa`); }
+  }
+  if (changed) push();
+  const od = $('#od'); if (od && changed) { const id = od.dataset.id; showOrder(id); }
+  const sig = S.view + changed + Math.floor(T / 15000);
+  if (S.view === 'tv') { if (changed || sig !== lastSig) renderTV(); clock(); }
+  if (S.view === 'cozinha') { if (changed || T % 5000 < 1000) render(); }
+  if (S.view === 'cliente' && changed) renderCart();
+  if (S.view === 'garcom' && changed && !$('#scrim') && document.activeElement?.id !== 'wname') renderGarcom();
+  lastSig = sig;
+}, 1000);
+
+// ---------- eventos ----------
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) { if (e.target.id === 'scrim') closeSheet(); return; }
+  const a = b.dataset.act;
+  if (a === 'close') closeSheet();
+  if (a === 'snd') { S.sound = !S.sound; paintSnd(); if (S.sound) { ac(); setTimeout(() => tone(SND.pronto), 60); } }
+  if (a === 'house') { S.house = b.dataset.h; S.q = ''; $('#q').value = ''; renderHouses(); renderMenu(); ($('#phone').scrollTop > 200) && ($('#phone').scrollTop = 0); }
+  if (a === 'mode') { S.mode = b.dataset.m; try { localStorage.setItem('rei-mode', S.mode); } catch (e) { } renderModes(); renderCart(); toast(MODES.find(m => m.id === S.mode).t); }
+  if (a === 'chip') { const s = $('#cat-' + b.dataset.c); if (s) { const ph = $('#phone'); if (matchMedia('(min-width:960px)').matches) ph.scrollTo({ top: s.offsetTop - 60, behavior: 'smooth' }); else scrollTo({ top: s.getBoundingClientRect().top + scrollY - 110, behavior: 'smooth' }); } }
+  if (a === 'item') { S.ctx = 'cliente'; openItem(b.dataset.id); }
+  if (a === 'pitem') { S.ctx = 'garcom'; openItem(b.dataset.id); }
+  if (a === 'gmesa') { S.gm = +b.dataset.n; if (S.wcart.length && S.wcart._m !== S.gm) S.wcart = []; S.wcart._m = S.gm; renderGarcom(); scrollTo(0, 0); }
+  if (a === 'gback') { S.gm = null; renderGarcom(); }
+  if (a === 'gpick') { S.pq = ''; openPicker(); }
+  if (a === 'ph') { S.ph = b.dataset.h; openPicker(); }
+  if (a === 'wq') { const c = S.wcart.find(x => x.uid === b.dataset.u); if (c) { c.q += +b.dataset.d; if (c.q <= 0) S.wcart.splice(S.wcart.indexOf(c), 1); } renderGarcom(); }
+  if (a === 'gsend') sendWaiter();
+  if (a === 'gfechar') closeMesa();
+  if (a === 'gpay') payMesa(b.dataset.m);
+  if (a === 'q+' || a === 'q-') { cur.q = Math.max(1, cur.q + (a === 'q+' ? 1 : -1)); calc(); }
+  if (a === 'add') addItem();
+  if (a === '3d') open3D();
+  if (a === 'ar3') openAR(b.dataset.k, b.dataset.t, b.dataset.s, 1);
+  if (a === 'cart') openCart();
+  if (a === 'cq') { const c = S.cart.find(x => x.uid === b.dataset.u); if (c) { c.q += +b.dataset.d; if (c.q <= 0) S.cart = S.cart.filter(x => x !== c); } renderCart(); S.cart.length ? openCart() : closeSheet(); }
+  if ((a === 'send' || a === 'paynow') && !needName()) return;
+  if (a === 'send') placeOrder(false);
+  if (a === 'paynow') { S.nf = null; S.nfPre = null; const t = S.cart.reduce((x, c) => x + c.q * c.unit, 0); pay(t, () => placeOrder(true, 'celular')); }
+  if (a === 'payok') payOk && payOk();
+  if (a === 'copypix') { const c = b.parentElement.querySelector('code').textContent; (navigator.clipboard ? navigator.clipboard.writeText(c) : Promise.reject()).then(() => toast('Código Pix copiado'), () => toast('Copie o código acima')); }
+  if (a === 'track') showOrder(b.dataset.id);
+  if (a === 'conta') openConta();
+  if (a === 'payconta') { S.nf = null; S.nfPre = null; const os = S.orders.filter(o => o.where === MESA && S.mine.includes(o.id) && !o.paid); const sub = os.reduce((x, o) => x + o.total, 0); const t = sub + ($('#tx') && $('#tx').checked ? Math.round(sub * 10) / 100 : 0); pay(t, () => { os.forEach(o => { o.paid = true; o.u = now(); }); push(); sheet(`<div class="done"><div class="d">Pagamento aprovado</div><div class="big" style="font-size:48px">Obrigado!</div><p class="d">Conta da Mesa 6 fechada pelo celular. Não precisa esperar o garçom.</p>${nfLine()}${reviewBlock(os[0] ? os[0].id : '')}<div class="addrow"><button class="cta gold" data-act="close"><span>Fechar</span><span></span></button></div></div>`); }); }
+  if (a === 'garcom' || a === 'garcom-maq') { S.calls.push({ id: uid(), where: MESA, t: now(), why: a === 'garcom' ? 'Chamou o garçom' : 'Quer pagar com maquininha' }); push(); closeSheet(); toast('Garçom chamado para a Mesa 6'); }
+  if (a === 'star') star(+b.dataset.n);
+  if (a === 'revsend') { const txt = ($('#revt') || {}).value || ''; S.fb.push({ id: uid(), n: +b.dataset.n, t: now(), where: MESA, google: false, txt: txt.slice(0, 400) }); const o = S.orders.find(x => x.id === $('#rev').dataset.o); if (o) o.rated = true; push(); $('#revx').innerHTML = '<p class="d" style="text-align:center">Recebido. O dono vai ver isso agora no painel dele.</p>'; }
+  if (a === 'gdone') setTimeout(() => { const x = $('#revx'); if (x) x.innerHTML = '<p class="d" style="text-align:center">Valeu! Abriu o Google numa nova aba.</p>'; }, 300);
+  if (a === 'ticket') { const o = S.orders.find(x => x.id === b.dataset.id); if (o) ticket(o, b.dataset.st); }
+  if (a === 'ini' || a === 'fin') { const o = S.orders.find(x => x.id === b.dataset.id); if (o) { if (a === 'ini') startSt(o, b.dataset.st); else finishSt(o, b.dataset.st); push(); renderKitchen(); } }
+  if (a === 'stf') { S.stf = b.dataset.s; renderKitchen(); }
+  if (a === 'calldone') { const c = S.calls.find(x => x.id === b.dataset.id); if (c) c.done = true; push(); if (S.view === 'garcom') renderGarcom(); else renderKitchen(); }
+  if (a === 'pfoto') $('#pfile').click();
+  if (a === 'pdel') { drafts.splice(+b.dataset.i, 1); renderDrafts(); }
+  if (a === 'ppub') { const d = drafts[+b.dataset.i]; if (!d) return; if (!d.nome || !(+String(d.preco || '').replace(',', '.') > 0)) { toast('Preencha pelo menos o nome e o preço da garrafa'); return; } const p = { id: 'w-' + uid(), u: now(), img: d.img }; for (const k of ['nome', 'tipo', 'uva', 'pais', 'regiao', 'safra', 'descricao', 'harmoniza']) p[k] = (d[k] || '').trim(); p.preco = +String(d.preco).replace(',', '.'); p.taca = +String(d.taca || '').replace(',', '.') || 0; S.products.push(p); drafts.splice(+b.dataset.i, 1); S.dirtyMenu = true; push(); renderKitchen(); toast(`${p.nome} publicado na Carta de vinhos`); }
+});
+document.addEventListener('input', e => {
+  if (e.target.dataset.calc) calcOut();
+  if (e.target.id === 'q') { S.q = e.target.value; renderMenu(); }
+  if (e.target.dataset.wname !== undefined) S.wnames[S.gm] = e.target.value.slice(0, 20);
+  if (e.target.dataset.pf) { const d = drafts[+e.target.dataset.i]; if (d) d[e.target.dataset.pf] = e.target.value; }
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'auto') S.auto = e.target.checked;
+  if (e.target.dataset.waiter !== undefined) { S.waiter = e.target.value; renderGarcom(); }
+  if (e.target.dataset.prn) { S.prn[e.target.dataset.prn] = e.target.value; renderKitchen(); }
+  if (e.target.dataset.cook) { S.cook[e.target.dataset.cook] = e.target.value; renderKitchen(); }
+  if (e.target.dataset.cfg) { const v = parseFloat(String(e.target.value).replace(',', '.')); const k = e.target.dataset.cfg; if (v > 0) { if (k.startsWith('meta.')) S.meta[k.slice(5)] = v; else if (k === 'goal') S.goal = Math.min(100, v); else S[k] = v; } e.target.blur(); renderKitchen(); }
+  if (e.target.id === 'pfile') { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) readLabels(fs); }
+});
+addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#ar')) closeAR(); else closeSheet(); } });
+window.addEventListener('message', () => { });
+route(); paintPeers(); paintSnd();
+}

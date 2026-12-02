@@ -69,6 +69,33 @@ function merge(d) {
   }).catch(() => { });
   claude.use('sample').then(async s => { if (!s) return; sample = s; try { sampleImg = !!(await s.limits()).images; } catch (e) { sampleImg = false; } if (S.view === 'cozinha') render(); }).catch(() => { });
 })();
+// sincronização pelo site (fora do Claude): celular, tablet, TV e garçom na mesma sala
+(() => {
+  if (window.claude && claude.use) return;
+  if (!/^https?:$/.test(location.protocol)) return;
+  const URLS = '/api/demo-sync/reidosushi';
+  let v = 0, busy = false, first = true;
+  const post = body => fetch(URLS, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { });
+  try { if (new URLSearchParams(location.search).get('zerar') === '1') post({ reset: true }); } catch (e) { }
+  room = { emit: (t, d) => { if (t === 'state') post({ state: d }); } };
+  const poll = async () => {
+    if (busy) return; busy = true;
+    try {
+      const r = await fetch(URLS + '?v=' + v, { cache: 'no-store' });
+      const j = await r.json();
+      if (first) {
+        first = false;
+        if (j && j.state) { S.orders = []; S.calls = []; S.fb = []; S.counter = 0; for (const c of j.state.calls || []) if (c && c.id) seenCall.add(c.id); for (const o of j.state.orders || []) if (o && o.id) { seenNew.add(o.id); if (o.readyAt) seenReady.add(o.id); } }
+        else push();
+      }
+      if (j && j.state && j.v > v) { v = j.v; merge(j.state); }
+      else if (j && j.v === 0 && v > 0) { v = 0; push(); }
+    } catch (e) { }
+    busy = false;
+  };
+  poll(); setInterval(poll, 1500);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+})();
 function paintPeers() { const b = $('#bar .brand'); if (!b) return; b.innerHTML = `<b>Demo FicouPronto</b>${S.peers > 1 ? `<span style="color:#13824a">● ${S.peers} telas ao vivo</span>` : 'Rei do Sushi &amp; Massas do Rei'}`; }
 
 // ---------- avisos sonoros ----------
@@ -79,8 +106,11 @@ function tone(seq) { const c = ac(); if (!c || !S.sound || c.state !== 'running'
 const SND = { novo: [[988, .16, 'square'], [988, .16, 'square'], [1319, .3, 'triangle']], pronto: [[659, .22], [784, .22], [1047, .5]] };
 const seenNew = new Set(), seenReady = new Set();
 S.orders.forEach(o => { seenNew.add(o.id); if (o.readyAt) seenReady.add(o.id); });
+const seenCall = new Set(S.calls.map(c => c.id));
 function sounds() {
-  let nNew = 0, nReady = 0;
+  let nNew = 0, nReady = 0, nCall = 0;
+  for (const c of S.calls) { if (c && !c.done && !seenCall.has(c.id)) { seenCall.add(c.id); nCall++; } }
+  if (nCall && S.view !== 'cliente') { tone(SND.novo); try { navigator.vibrate && navigator.vibrate([400, 150, 400, 150, 400]); } catch (e) { } const c = S.calls[S.calls.length - 1]; flashBar('Mesa chamando'); if (c) setTimeout(() => toast(`${c.where}: ${c.why}`), 300); }
   for (const o of S.orders) { if (!seenNew.has(o.id)) { seenNew.add(o.id); nNew++; } if (o.readyAt && !seenReady.has(o.id)) { seenReady.add(o.id); nReady++; } }
   if (nReady) { tone(SND.pronto); flashBar('Pedido pronto'); } else if (nNew) { tone(SND.novo); flashBar('Pedido novo na cozinha'); }
   if (nNew && S.view !== 'cliente') { const o = S.orders[S.orders.length - 1]; const ps = Object.keys(o.st).filter(k => S.prn[k] !== 'Sem impressora').map(k => STN[k] + ' → ' + S.prn[k]); if (ps.length) setTimeout(() => toast(`Comandas do #${o.code} impressas: ${ps.join(' · ')}`), 900); }
@@ -302,6 +332,7 @@ function renderTV() {
   const { open, ready } = tvList();
   const card = (o, rd) => `<div class="tvo ${rd && now() - o.readyAt < 6000 ? 'fresh' : ''}"><div class="c">#${o.code}</div><div class="w">${esc(lbl(o))}<small>${o.items.map(i => (i.q > 1 ? i.q + '× ' : '') + esc(i.n)).join(' · ')}</small>${rd ? '' : `<div class="stc">${Object.keys(o.st).map(k => `<span class="sc ${o.st[k] === 'ok' ? 'ok' : ''}">${STN[k]}${o.st[k] === 'ok' ? ' ✓' : o.st[k] === 'f' ? ' · fazendo' : ''}</span>`).join('')}</div>`}</div><div class="tm">${rd ? 'pronto' : mins(o.t0) + ' min'}</div></div>`;
   $('#v-tv').innerHTML = `<div class="tvh"><img src="img/logo-sushi.jpg" alt=""><img src="img/logo-massas.jpg" alt=""><div><div class="h">Acompanhe seu pedido</div><div style="color:var(--mute);font-size:clamp(13px,1.1vw,18px)">Rei do Sushi &amp; Massas do Rei</div></div><span class="sp"></span><div class="clock" id="clk"></div></div>
+  ${S.calls.filter(c => !c.done).length ? `<div class="tvcall">${S.calls.filter(c => !c.done).slice(-4).map(c => `<span><b>${esc(c.where)}</b> ${esc(c.why === 'Quer pagar com maquininha' ? 'quer pagar' : 'chamando o garçom')}</span>`).join('')}</div>` : ''}
   <div class="tvb"><div class="col"><h2><span class="dot"></span>Em preparo</h2><div class="tvl">${open.map(o => card(o, false)).join('') || '<div class="kempty">Nenhum pedido em preparo.</div>'}</div></div>
   <div class="col rd"><h2><span class="dot"></span>Pronto</h2><div class="tvl">${ready.map(o => card(o, true)).join('') || '<div class="kempty">—</div>'}</div></div></div>
   <div class="tvf"><b>Peça e pague pelo QR code da sua mesa. Seu número aparece aqui quando ficar pronto.</b>${qr(3)}</div>`;

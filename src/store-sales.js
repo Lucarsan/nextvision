@@ -1702,6 +1702,53 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
   }
 
+  // Ligar cliente a uma venda já feita (loja cheia: vendeu sem cadastro e cadastra depois). Só venda de hoje,
+  // sem cliente e não cancelada. Mesmo WhatsApp/CPF reaproveita a ficha que já existe. A cliente ganha o cashback
+  // e conta na fidelidade como se estivesse na venda; o cupom fiscal já emitido continua sem consumidor (não muda).
+  app.post('/api/store/sales/:id/customer', ...guard, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Venda inválida');
+    const v = valid(z.object({ customer_id: uuid.optional(), new_customer: newCustomerSchema.optional() }).strict(), req, res); if (!v) return;
+    if (!v.customer_id === !v.new_customer) return bad(res, 400, 'Escolha a cliente ou preencha o cadastro');
+    const c = await db.connect();
+    try {
+      await c.query('BEGIN');
+      const sale = (await c.query(`SELECT id,sale_number,customer_id,canceled_at,backdated_at,total_cents,created_at,receipt_code,
+          (created_at AT TIME ZONE $3)::date = (now() AT TIME ZONE $3)::date today FROM sales WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, [req.params.id, tid(req), TZ])).rows[0];
+      const stop = async (st, m) => { await c.query('ROLLBACK'); return bad(res, st, m); };
+      if (!sale) return stop(404, 'Venda não encontrada');
+      if (sale.canceled_at) return stop(409, 'Venda cancelada');
+      if (sale.customer_id) return stop(409, 'Esta venda já tem cliente');
+      if (!sale.today || sale.backdated_at) return stop(409, 'Só dá para ligar a cliente em venda de hoje');
+      let customerId = v.customer_id, created = false;
+      if (customerId && !(await c.query('SELECT 1 FROM customers WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL', [customerId, tid(req)])).rowCount) return stop(400, 'Cliente inválida');
+      if (v.new_customer) { const nc = await saveNewCustomer(c, tid(req), v.new_customer); customerId = nc.id; created = nc.created; }
+      await c.query('UPDATE sales SET customer_id=$2 WHERE id=$1', [sale.id, customerId]);
+      // Cashback: mesma regra da venda (valor das peças que geram cashback, mínimo da loja, dia da semana da venda).
+      const cbCfg = (await c.query(`SELECT ${CB_CONFIG} FROM tenants WHERE id=$1`, [tid(req)])).rows[0];
+      const it = (await c.query(`SELECT count(*)::int n, coalesce(sum(i.total_cents) FILTER (WHERE p.id IS NULL OR p.cashback),0)::int base,
+          json_agg(json_build_object('catalog_id',i.catalog_id,'name',i.name)) items
+        FROM sale_items i LEFT JOIN products p ON p.id=i.product_id WHERE i.sale_id=$1`, [sale.id])).rows[0];
+      const cbBase = it.n ? it.base : sale.total_cents;
+      let earned = 0;
+      if (cbCfg.cashback_enabled && sale.total_cents >= cbCfg.cashback_min_sale_cents && !(cbCfg.cashback_off_weekdays || []).includes(weekdayNow(new Date(sale.created_at)))) {
+        earned = cbEarn(cbBase, cbCfg.cashback_percent);
+        if (earned >= 1) {
+          await c.query(`INSERT INTO cashback_lots(tenant_id,customer_id,sale_id,amount_cents,remaining_cents,percent_snapshot,expires_on)
+            VALUES($1,$2,$3,$4,$4,$5,(now() AT TIME ZONE $6)::date+$7::int)`, [tid(req), customerId, sale.id, earned, cbCfg.cashback_percent, TZ, cbCfg.cashback_valid_days]);
+          await c.query('UPDATE sales SET cashback_earned_cents=$1 WHERE id=$2', [earned, sale.id]);
+        } else earned = 0;
+      }
+      const block = await loyaltyBlock(c, tid(req), { items: it.items || [] });
+      if (!block) await c.query(`INSERT INTO loyalty_checkins(tenant_id,customer_id,sale_id) SELECT $1,$2,$3
+        WHERE EXISTS(SELECT 1 FROM tenants WHERE id=$1 AND loyalty_enabled AND $4>=loyalty_min_sale_cents) ON CONFLICT DO NOTHING`, [tid(req), customerId, sale.id, sale.total_cents]);
+      await c.query('INSERT INTO audit_events(tenant_id,actor_id,action,target_type,target_id) VALUES($1,$2,$3,$4,$5)', [tid(req), req.user.id, 'link_customer', 'sale', sale.id]);
+      await c.query('COMMIT');
+      const customer = (await q('SELECT id,name,phone,offers_opt_out FROM customers WHERE id=$1', [customerId])).rows[0];
+      const cashback = (await cashbackFor(tid(req), [customerId])).get(customerId) || null;
+      res.json({ sale: { id: sale.id, sale_number: sale.sale_number, total_cents: sale.total_cents, receipt_code: sale.receipt_code, cashback_earned_cents: earned }, customer, customer_created: created, cashback });
+    } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+  }));
+
   // Comprovante de uma venda (impressora térmica 80 mm). Não é documento fiscal.
   app.get('/api/store/sales/:id/receipt', ...guard, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Venda inválida');

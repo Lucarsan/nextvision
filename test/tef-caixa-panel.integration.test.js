@@ -131,6 +131,25 @@ test('caixa: cobrança no pinpad (simulador) antes de gravar a venda', {
     assert.equal(await nTx(), tx1, 'não cobrou de novo');
     assert.ok((await db.query('SELECT sale_id FROM tef_transactions WHERE id=$1', [orphan])).rows[0].sale_id);
     assert.match(await page.locator('#okDlg .oksteps').textContent(), /aut\. REUSO1/);
+    await page.locator('#newSale').click();
+
+    // 7) Loja cheia: vendeu sem cadastro e liga a cliente depois, em Vendas. Ganha o cashback da compra;
+    // o mesmo WhatsApp reaproveita a ficha.
+    await db.query("UPDATE tenants SET cashback_enabled=true, cashback_percent=10, cashback_min_sale_cents=0, cashback_off_weekdays='{}' WHERE id=$1", [tenant]);
+    const lastSale = (await db.query('SELECT id,sale_number FROM sales WHERE tenant_id=$1 AND canceled_at IS NULL AND customer_id IS NULL ORDER BY created_at DESC LIMIT 1', [tenant])).rows[0];
+    await page.locator('[data-view="sales"]').click();
+    await page.waitForSelector('#tSales [data-lk="' + lastSale.id + '"]');
+    await page.locator('#tSales [data-lk="' + lastSale.id + '"]').click();
+    await page.locator('#lk_name').fill('Joana Depois'); await page.locator('#lk_phone').fill('85 99999-1234');
+    await page.locator('#lkSave').click();
+    await page.waitForSelector('#lkDone:not([hidden])');
+    assert.match(await page.locator('#lkDone').textContent(), new RegExp('Joana Depois ligada à venda nº ' + lastSale.sale_number + '[\\s\\S]*Cadastro novo · cashback de R\\$ 4,90'));
+    assert.match(await page.locator('#lkWa').getAttribute('href'), /wa\.me\/5585999991234/);
+    const linked = (await db.query('SELECT s.customer_id, s.cashback_earned_cents, c.name FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.id=$1', [lastSale.id])).rows[0];
+    assert.equal(linked.name, 'Joana Depois'); assert.equal(linked.cashback_earned_cents, 490);
+    await page.screenshot(shot('ligar-cliente'));
+    await page.locator('#lkOk').click();
+    await page.waitForFunction(id => !document.querySelector('#tSales [data-lk="' + id + '"]'), lastSale.id);
     assert.deepEqual(errors, []);
   } finally { await browser?.close(); await f.cleanup(); }
 });

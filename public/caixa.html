@@ -156,7 +156,7 @@
   tr.clrow{cursor:pointer}tr.clrow:hover td{background:#faf8f3}tr.clrow td b{color:var(--ink)}
   .ckpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}.ckpis div{background:#faf9f6;border-radius:10px;padding:10px}.ckpis small{display:block;color:var(--muted);font-size:11px}.ckpis b{font-size:17px;color:var(--ink)}
   .hsale{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;font-size:13px}.hsale.cx{opacity:.55}.hsale ul{margin:6px 0 0;padding-left:18px}.hsale .r{float:right}
-  #cuDlg,#chDlg,#clDlg{width:min(620px,94vw)}#chDlg{max-height:90vh}
+  #cuDlg,#chDlg,#clDlg,#lkDlg{width:min(620px,94vw)}#chDlg{max-height:90vh}
   /* Mensagens (mesmo modelo do painel da loja: lista, "Ver mensagem", Enviar próximo) */
   .mgbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--line)}.mggrow{flex:1}.mgbar b{color:var(--ink);font-size:14px}
   .mgwa{border:0;border-radius:10px;background:#15803D;color:#fff;font-weight:700;font-size:15px;padding:12px 20px;cursor:pointer}.mgwa:hover{background:#116c33}.mgwa:disabled{opacity:.5;cursor:default}
@@ -466,6 +466,14 @@
   <div class="ncgrid" data-cf="cu"></div>
   <p class="msg err" id="cuMsg"></p>
   <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px"><button type="button" class="linkbtn" id="cuCancel">Cancelar</button><button type="button" class="go" id="cuSave" style="margin:0;width:auto;padding:10px 18px">Salvar</button></div>
+</dialog>
+<dialog id="lkDlg">
+  <h2 style="margin:0 0 4px;font-size:18px" id="lkTitle">Ligar cliente à venda</h2>
+  <p class="sub" style="margin:0 0 10px" id="lkSub"></p>
+  <div id="lkForm"><div class="ncgrid" data-cf="lk"></div>
+  <p class="msg err" id="lkMsg"></p>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px"><button type="button" class="linkbtn" id="lkCancel">Cancelar</button><button type="button" class="go" id="lkSave" style="margin:0;width:auto;padding:10px 18px">Ligar à venda</button></div></div>
+  <div id="lkDone" class="done" hidden></div>
 </dialog>
 <dialog id="tefDlg" style="border:0;border-radius:14px;padding:18px;max-width:360px;width:92%"><pre id="tefRc" style="font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;margin:0"></pre>
   <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="linkbtn" id="tefRcPrint">Imprimir</button><button type="button" class="linkbtn" id="tefRcClose">Fechar</button></div></dialog>
@@ -1215,13 +1223,42 @@
     if (!d.session) { $('salesSub').textContent = 'O caixa está fechado.'; $('tSales').innerHTML = ''; return; }
     $('salesSub').textContent = 'Caixa aberto às ' + hhmm(d.session.opened_at).replace(':', 'h') + ' · ' + d.sales.filter(x => !x.canceled_at).length + ' vendas';
     $('tSales').innerHTML = d.sales.map(x => '<tr' + (x.canceled_at ? ' class="canceled"' : '') + '><td>' + x.sale_number + '</td><td>' + hhmm(x.created_at) + '</td><td>' + safe(x.seller_name ? short(x.seller_name) : '') + '</td><td>' + cn(x.customer_id, x.customer_name) + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + safe(METHOD[x.payment_method] || x.payment_method) + (x.offline_payment ? ' · avulsa' : '') + '</td><td>'
+      + (!x.canceled_at && !x.customer_id ? '<button type="button" class="linkbtn" data-lk="' + safe(x.id) + '" style="margin-right:8px">Ligar cliente</button>' : '')
       + '<button type="button" class="linkbtn" data-pr="' + safe(x.id) + '" style="margin-right:8px">Imprimir</button>' + (x.nfce?.status === 'authorized' || x.nfce?.status === 'canceled' ? '<button type="button" class="linkbtn" data-nf="' + safe(x.id) + '" style="margin-right:8px">Cupom fiscal</button>' : '')
       + (x.canceled_at ? '<span class="sub">cancelada</span>' : nfceLate(x) ? '<span class="sub" title="Passaram 30 minutos do cupom fiscal: a SEFAZ não aceita mais o cancelamento">só troca/devolução</span>'
         : '<button type="button" class="cancelbtn" data-cx="' + safe(x.id) + '"' + (x.nfce?.status === 'authorized' ? ' title="Cupom fiscal: dá para cancelar até ' + hhmm(x.nfce.cancel_until) + '"' : '') + '>Cancelar</button>' + (x.nfce?.status === 'authorized' ? '<br><span class="sub">até ' + hhmm(x.nfce.cancel_until) + '</span>' : '')) + '</td></tr>').join('') || '<tr><td colspan="7" class="sub">Nenhuma venda ainda.</td></tr>';
     $('tSales').querySelectorAll('[data-cx]').forEach(b => b.onclick = () => cancelSale(d.sales.find(x => x.id === b.dataset.cx)));
     $('tSales').querySelectorAll('[data-pr]').forEach(b => b.onclick = () => printSale(b.dataset.pr));
+    $('tSales').querySelectorAll('[data-lk]').forEach(b => b.onclick = () => linkCustomer(d.sales.find(x => x.id === b.dataset.lk)));
     $('tSales').querySelectorAll('[data-nf]').forEach(b => b.onclick = () => printNfce(b.dataset.nf));
   }
+  // ---------- Ligar cliente a uma venda já feita (loja cheia: vendeu sem cadastro, cadastra depois) ----------
+  // Nome e WhatsApp obrigatórios; mesmo WhatsApp/CPF usa a ficha que já existe. A cliente ganha o cashback da compra.
+  function linkCustomer(sale) {
+    cfFill('lk'); $('lkMsg').textContent = ''; $('lkForm').hidden = false; $('lkDone').hidden = true;
+    $('lkSub').textContent = 'Venda nº ' + sale.sale_number + ' · ' + hhmm(sale.created_at) + ' · ' + brl(sale.total_cents) + '. Se a cliente já tem cadastro, use o mesmo WhatsApp: o sistema acha a ficha dela.';
+    $('lkDlg').showModal(); setTimeout(() => $('lk_name').focus(), 30);
+    $('lkSave').onclick = async () => {
+      const f = cfRead('lk'); $('lkMsg').textContent = '';
+      if (f.error) { $('lkMsg').textContent = f.error; return; }
+      if (f.data.phone.replace(/\D/g, '').length < 10) { $('lkMsg').textContent = 'Informe o WhatsApp com DDD.'; $('lk_phone').focus(); return; }
+      $('lkSave').disabled = true;
+      let r; try { r = await api('/store/sales/' + sale.id + '/customer', 'POST', { new_customer: f.data }); } catch (e) { $('lkMsg').textContent = e.message; return; } finally { $('lkSave').disabled = false; }
+      const earned = r.sale.cashback_earned_cents || 0, first = String(r.customer.name).split(' ')[0];
+      const exp = r.cashback?.next_expires_on ? new Date(r.cashback.next_expires_on + 'T12:00:00Z').toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '';
+      const text = 'Olá, ' + first + '! Obrigada pela compra na ' + (brandName || cfg.name || 'loja') + '.' + (earned ? ' Você ganhou ' + brl(earned) + ' de cashback' + (exp ? ', válido até ' + exp : '') + ', para usar em qualquer unidade.' : '') + (r.cashback?.balance_cents ? ' Seu saldo agora é ' + brl(r.cashback.balance_cents) + '.' : '')
+        + (r.sale.receipt_code ? ' Seu comprovante e a garantia da joia: ' + location.origin + '/g/' + r.sale.receipt_code : '');
+      $('lkForm').hidden = true; $('lkDone').hidden = false;
+      $('lkDone').innerHTML = '<strong>' + safe(r.customer.name) + ' ligada à venda nº ' + r.sale.sale_number + '</strong><div class="sub" style="margin:2px 0 0">' + (r.customer_created ? 'Cadastro novo' : 'Ficha que já existia') + (earned ? ' · cashback de ' + brl(earned) : '') + '</div>'
+        + (r.customer.phone ? '<a id="lkWa" href="' + waLink(r.customer.phone, text) + '" target="_blank" rel="noopener">Enviar comprovante' + (earned ? ' e cashback' : '') + ' pelo WhatsApp</a>' : '') + '<button type="button" id="lkOk">Fechar</button>';
+      $('lkOk').onclick = () => $('lkDlg').close();
+      // Mesma mensagem de agradecimento das vendas (com o texto da loja) e registro do envio, quando existir.
+      api('/store/kiosk/messages').then(m => { const x = m.items.find(y => y.type === 'thanks' && y.sale_id === r.sale.id); const a = $('lkWa'); if (!x || !a) return; a.href = waLink(x.phone, x.text);
+        a.addEventListener('click', () => { api('/store/kiosk/messages/log', 'POST', { type: 'thanks', customer_id: x.customer_id, sale_id: x.sale_id }).then(msgBadge).catch(() => {}); }, { once: true }); }).catch(() => {});
+      loadSales();
+    };
+  }
+  $('lkCancel').onclick = () => $('lkDlg').close();
   // ---------- Sangria na tela Caixa: lista do caixa aberto com comprovante (imprimir e WhatsApp) ----------
   const MOVE = { withdrawal: 'Sangria', deposit: 'Suprimento', expense: 'Saída' };
   async function loadMoves() {

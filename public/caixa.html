@@ -155,7 +155,7 @@
   #viewClients .people button,#clDlg .people button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:7px 12px;font-weight:600;cursor:pointer}
   tr.clrow{cursor:pointer}tr.clrow:hover td{background:#faf8f3}tr.clrow td b{color:var(--ink)}
   .ckpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}.ckpis div{background:#faf9f6;border-radius:10px;padding:10px}.ckpis small{display:block;color:var(--muted);font-size:11px}.ckpis b{font-size:17px;color:var(--ink)}
-  .hsale{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;font-size:13px}.hsale.cx{opacity:.55}.hsale ul{margin:6px 0 0;padding-left:18px}.hsale .r{float:right}
+  .hsale{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;font-size:13px}.hsale.cx{opacity:.55}.hsale ul{margin:6px 0 0;padding-left:18px}.hsale .r{float:right}.done .waSent{background:#fff;color:var(--ink);border:1px solid #c9c4b8}.hsale .hrw{margin-top:6px;border:0;border-radius:8px;background:#1f8f4e;color:#fff;font-weight:700;padding:7px 12px;cursor:pointer;font-size:13px}
   #cuDlg,#chDlg,#clDlg,#lkDlg{width:min(620px,94vw)}#chDlg{max-height:90vh}
   /* Mensagens (mesmo modelo do painel da loja: lista, "Ver mensagem", Enviar próximo) */
   .mgbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--line)}.mggrow{flex:1}.mgbar b{color:var(--ink);font-size:14px}
@@ -1024,8 +1024,7 @@
         api('/store/kiosk/messages').then(d => {
           const m = d.items.find(x => x.type === 'thanks' && x.sale_id === r.sale.id); if (!m) return;
           const a = $('doneBox').querySelector('a[href^="https://wa.me"]'); if (!a) return;
-          a.href = waLink(m.phone, m.text);
-          a.addEventListener('click', () => { api('/store/kiosk/messages/log', 'POST', { type: 'thanks', customer_id: m.customer_id, sale_id: m.sale_id }).then(msgBadge).catch(() => {}); }, { once: true });
+          a.href = waLink(m.phone, m.text); sentAfterClick(a, m);
         }).catch(() => {});
       }
       if (r.sale.nfce) watchNfce(r.sale.id);
@@ -1224,11 +1223,13 @@
     $('salesSub').textContent = 'Caixa aberto às ' + hhmm(d.session.opened_at).replace(':', 'h') + ' · ' + d.sales.filter(x => !x.canceled_at).length + ' vendas';
     $('tSales').innerHTML = d.sales.map(x => '<tr' + (x.canceled_at ? ' class="canceled"' : '') + '><td>' + x.sale_number + '</td><td>' + hhmm(x.created_at) + '</td><td>' + safe(x.seller_name ? short(x.seller_name) : '') + '</td><td>' + cn(x.customer_id, x.customer_name) + '</td><td class="n">' + brl(x.total_cents) + '</td><td>' + safe(METHOD[x.payment_method] || x.payment_method) + (x.offline_payment ? ' · avulsa' : '') + '</td><td>'
       + (!x.canceled_at && !x.customer_id ? '<button type="button" class="linkbtn" data-lk="' + safe(x.id) + '" style="margin-right:8px">Ligar cliente</button>' : '')
-      + '<button type="button" class="linkbtn" data-pr="' + safe(x.id) + '" style="margin-right:8px">Imprimir</button>' + (x.nfce?.status === 'authorized' || x.nfce?.status === 'canceled' ? '<button type="button" class="linkbtn" data-nf="' + safe(x.id) + '" style="margin-right:8px">Cupom fiscal</button>' : '')
+      + '<button type="button" class="linkbtn" data-pr="' + safe(x.id) + '" style="margin-right:8px">Imprimir</button>'
+      + (!x.canceled_at && x.receipt_code && mgPhone(x.customer_phone) ? '<button type="button" class="linkbtn" data-rw="' + safe(x.id) + '" style="margin-right:8px" title="Reenviar o comprovante e a garantia no WhatsApp da cliente">WhatsApp</button>' : '') + (x.nfce?.status === 'authorized' || x.nfce?.status === 'canceled' ? '<button type="button" class="linkbtn" data-nf="' + safe(x.id) + '" style="margin-right:8px">Cupom fiscal</button>' : '')
       + (x.canceled_at ? '<span class="sub">cancelada</span>' : nfceLate(x) ? '<span class="sub" title="Passaram 30 minutos do cupom fiscal: a SEFAZ não aceita mais o cancelamento">só troca/devolução</span>'
         : '<button type="button" class="cancelbtn" data-cx="' + safe(x.id) + '"' + (x.nfce?.status === 'authorized' ? ' title="Cupom fiscal: dá para cancelar até ' + hhmm(x.nfce.cancel_until) + '"' : '') + '>Cancelar</button>' + (x.nfce?.status === 'authorized' ? '<br><span class="sub">até ' + hhmm(x.nfce.cancel_until) + '</span>' : '')) + '</td></tr>').join('') || '<tr><td colspan="7" class="sub">Nenhuma venda ainda.</td></tr>';
     $('tSales').querySelectorAll('[data-cx]').forEach(b => b.onclick = () => cancelSale(d.sales.find(x => x.id === b.dataset.cx)));
     $('tSales').querySelectorAll('[data-pr]').forEach(b => b.onclick = () => printSale(b.dataset.pr));
+    $('tSales').querySelectorAll('[data-rw]').forEach(b => b.onclick = () => { const x = d.sales.find(v => v.id === b.dataset.rw); resendReceipt({ customer_id: x.customer_id, name: x.customer_name, phone: x.customer_phone, sale_id: x.id, sale_number: x.sale_number, receipt_code: x.receipt_code, local: true }); });
     $('tSales').querySelectorAll('[data-lk]').forEach(b => b.onclick = () => linkCustomer(d.sales.find(x => x.id === b.dataset.lk)));
     $('tSales').querySelectorAll('[data-nf]').forEach(b => b.onclick = () => printNfce(b.dataset.nf));
   }
@@ -1253,8 +1254,7 @@
         + (r.customer.phone ? '<a id="lkWa" href="' + waLink(r.customer.phone, text) + '" target="_blank" rel="noopener">Enviar comprovante' + (earned ? ' e cashback' : '') + ' pelo WhatsApp</a>' : '') + '<button type="button" id="lkOk">Fechar</button>';
       $('lkOk').onclick = () => $('lkDlg').close();
       // Mesma mensagem de agradecimento das vendas (com o texto da loja) e registro do envio, quando existir.
-      api('/store/kiosk/messages').then(m => { const x = m.items.find(y => y.type === 'thanks' && y.sale_id === r.sale.id); const a = $('lkWa'); if (!x || !a) return; a.href = waLink(x.phone, x.text);
-        a.addEventListener('click', () => { api('/store/kiosk/messages/log', 'POST', { type: 'thanks', customer_id: x.customer_id, sale_id: x.sale_id }).then(msgBadge).catch(() => {}); }, { once: true }); }).catch(() => {});
+      api('/store/kiosk/messages').then(m => { const x = m.items.find(y => y.type === 'thanks' && y.sale_id === r.sale.id); const a = $('lkWa'); if (!x || !a) return; a.href = waLink(x.phone, x.text); sentAfterClick(a, x); }).catch(() => {});
       loadSales();
     };
   }
@@ -1679,6 +1679,25 @@
   const MSG_LABEL = { thanks: 'Obrigado pela compra', review: 'Avaliação no Google', expiring: 'Cashback vencendo', birthday: 'Aniversário', campaign: 'Campanha' };
   let msgData = null, msgTab = 'all';
   const waLink = (phone, text) => { const ph = String(phone || '').replace(/\D/g, ''); return 'https://wa.me/' + (ph.length <= 11 ? '55' + ph : ph) + '?text=' + encodeURIComponent(text); };
+  // Abrir o WhatsApp não quer dizer que a mensagem foi enviada: ela continua em "Mensagens" até a vendedora tocar em "Já enviei".
+  function sentAfterClick(a, m) {
+    a.addEventListener('click', () => {
+      if (a.nextElementSibling?.classList.contains('waSent')) return;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'waSent'; b.textContent = 'Já enviei ✓';
+      b.title = 'Toque depois de mandar no WhatsApp. Se não mandou, a mensagem continua na aba Mensagens.';
+      b.onclick = async () => { b.disabled = true; try { await api('/store/kiosk/messages/log', 'POST', { type: 'thanks', customer_id: m.customer_id, sale_id: m.sale_id }); b.textContent = '✓ Marcada como enviada'; msgBadge(); } catch (e) { alert(e.message); b.disabled = false; } };
+      a.after(b);
+    });
+  }
+  // Reenviar o comprovante de qualquer venda (de qualquer dia): abre o WhatsApp da cliente com o link do comprovante e da garantia.
+  function receiptMsg(x) {
+    return 'Olá, ' + String(x.name || '').trim().split(' ')[0] + '! Segue o comprovante e a garantia da sua compra na ' + (brandName || cfg.name || 'loja') + ' (venda nº ' + x.sale_number + '): ' + location.origin + '/g/' + x.receipt_code;
+  }
+  function resendReceipt(x) {
+    window.open(waLink(x.phone, receiptMsg(x)), '_blank', 'noopener');
+    // Se o "Obrigado" desta venda ainda está na fila de Mensagens, sai dela (não manda duas vezes).
+    if (x.local) api('/store/kiosk/messages').then(d => { const m = d.items.find(i => i.type === 'thanks' && i.sale_id === x.sale_id); if (m) return api('/store/kiosk/messages/log', 'POST', { type: 'thanks', customer_id: m.customer_id, sale_id: m.sale_id }).then(msgBadge); }).catch(() => {});
+  }
   // Enviadas nesta sessão continuam na lista (apagadas) para o contador "X de N enviadas" fazer sentido.
   const mgSent = new Map();
   const mgKey = x => [x.type, x.customer_id, x.sale_id || '', x.campaign || ''].join('|');
@@ -1798,12 +1817,14 @@
       + '<p class="label" style="margin-top:12px">Histórico de compras</p>'
       + (h.sales.map(x => '<div class="hsale' + (x.canceled_at ? ' cx' : '') + '"><b>Venda nº ' + x.sale_number + '</b> · ' + safe(x.unit) + ' · ' + new Date(x.created_at).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + '<span class="r"><b>' + brl(x.total_cents) + '</b></span>'
         + '<br><span class="sub">' + safe(pay(x)) + (x.seller_name ? ' · ' + safe(x.seller_name) : '') + (x.discount_cents ? ' · desconto ' + brl(x.discount_cents) : '') + (x.wholesale_cnpj ? ' · lojista ' + safe(x.wholesale_name || x.wholesale_cnpj) : '') + (x.cashback_used_cents ? ' · cashback usado ' + brl(x.cashback_used_cents) : '') + (x.cashback_earned_cents ? ' · ganhou ' + brl(x.cashback_earned_cents) : '') + (x.receipt_code ? ' · comprovante ' + safe(x.receipt_code) : '') + (x.canceled_at ? ' · <b>cancelada</b>' + (x.cancel_reason ? ': ' + safe(x.cancel_reason) : '') : '') + '</span>'
+        + (!x.canceled_at && x.receipt_code && wa.length >= 10 ? '<br><button type="button" class="hrw" data-hrw="' + safe(x.id) + '">Reenviar comprovante no WhatsApp</button>' : '')
         + (x.items.length ? '<ul>' + x.items.map(i => '<li>' + (i.quantity > 1 ? i.quantity + 'x ' : '') + safe(i.name) + (i.variant ? ' ' + safe(i.variant) : '') + (i.code ? ' <span class="sub">(' + safe(i.code) + ')</span>' : '') + (i.gift ? ' · brinde' : '') + '<span class="r">' + brl(i.total_cents) + '</span></li>').join('') + '</ul>' : '') + '</div>').join('')
         || '<p class="sub">Nenhuma compra registrada ainda.</p>')
       + ((h.services || []).length ? '<p class="label" style="margin-top:14px">Ordens de serviço</p>' + h.services.map(x => '<div class="svhist' + (x.unit === unit?.label ? ' go2" data-sv="' + safe(x.id) + '"' : '"') + '><b>OS nº ' + safe(x.number) + '</b> · ' + safe(SKIND[x.kind] || x.kind) + billTag(x.billing) + ' · ' + safe(x.unit) + ' · deixou em ' + ymdBr(x.received_on)
         + ' <span class="svst ' + x.status + '">' + SST[x.status] + '</span>' + (x.price_cents ? '<span class="r" style="float:right"><b>' + brl(x.price_cents) + '</b></span>' : '')
         + '<br><span class="sub">' + safe([x.description, ...(x.items || [])].filter(Boolean).join(' · ')) + (x.remaining_cents && ['aguardando', 'pronta'].includes(x.status) ? ' · falta ' + brl(x.remaining_cents) : '') + '</span>' + attHtml(x) + '</div>').join('') : '');
     $('chX').onclick = () => $('chDlg').close();
+    $('chBody').querySelectorAll('[data-hrw]').forEach(b => b.onclick = () => { const x = h.sales.find(v => v.id === b.dataset.hrw); resendReceipt({ customer_id: c.id, name: c.name, phone: c.phone, sale_id: x.id, sale_number: x.sale_number, receipt_code: x.receipt_code, local: x.local }); b.textContent = '✓ WhatsApp aberto · reenviar de novo'; });
     $('chBody').querySelectorAll('[data-sv]').forEach(el => el.onclick = () => { $('chDlg').close(); openService(el.dataset.sv); });
     $('chEdit').onclick = () => editClient(c);
   }

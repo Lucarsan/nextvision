@@ -155,7 +155,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
 
   async function sessionDetail(tenant, sessionId) {
     const sales = await q(`SELECT x.id,x.sale_number,x.total_cents,x.cashback_used_cents,x.cashback_earned_cents,x.payment_method,x.payments,x.description,x.created_at,x.canceled_at,x.cancel_reason,
-        x.customer_id,c.name customer_name,c.phone customer_phone,o.order_number,u.name created_by_name,uc.name canceled_by_name,COALESCE(sl.name,u.name) seller_name,
+        x.customer_id,c.name customer_name,c.phone customer_phone,x.receipt_code,o.order_number,u.name created_by_name,uc.name canceled_by_name,COALESCE(sl.name,u.name) seller_name,
         COALESCE((SELECT json_agg(json_build_object('name',i.name || COALESCE(' ' || i.variant_name,''),'barcode',i.barcode,'quantity',i.quantity,'unit_price_cents',i.unit_price_cents,'total_cents',i.total_cents,
             'service',i.service,'gift',i.gift,'device_model',i.device_model,'supplier_name',i.supplier_name,'unit_cost_cents',i.unit_cost_cents,'ride_cost_cents',i.ride_cost_cents,'warranty_days',i.warranty_days) ORDER BY i.position)
           FROM sale_items i WHERE i.sale_id=x.id),'[]'::json) items
@@ -305,7 +305,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     if (!s) return res.json({ session: null, sales: [], movements: [] });
     const d = await sessionDetail(tid(req), s.id);
     const sales = d.sales.map(x => ({ id: x.id, sale_number: x.sale_number, total_cents: x.total_cents, payment_method: x.payment_method, created_at: x.created_at, canceled_at: x.canceled_at,
-      cancel_reason: x.cancel_reason, customer_id: x.customer_id, customer_name: x.customer_name, seller_name: x.seller_name, items: (x.items || []).map(i => ({ name: i.name, barcode: i.barcode, quantity: i.quantity, total_cents: i.total_cents })) }));
+      cancel_reason: x.cancel_reason, customer_id: x.customer_id, customer_name: x.customer_name, customer_phone: x.customer_phone || null, receipt_code: x.receipt_code || null, seller_name: x.seller_name, items: (x.items || []).map(i => ({ name: i.name, barcode: i.barcode, quantity: i.quantity, total_cents: i.total_cents })) }));
     const off = (await q('SELECT id,offline_auth FROM sales WHERE session_id=$1 AND offline_payment', [s.id])).rows;
     const offMap = new Map(off.map(o => [o.id, o]));
     const fis = await salesFiscal(q, sales.map(x => x.id));

@@ -96,11 +96,11 @@ export function registerKioskCustomers(app, { q, db, route, bad, valid, audit, s
         c.created_at,c.source,c.tenant_id=$2 local,coalesce(t.unit_label,t.name) unit
       FROM customers c JOIN tenants t ON t.id=c.tenant_id WHERE c.id=$1`, [main.id, tenantId])).rows[0];
     const sales = (await q(`SELECT x.id,x.sale_number,x.total_cents,x.discount_cents,x.cashback_used_cents,x.cashback_earned_cents,x.payment_method,x.payments,
-        x.receipt_code,x.created_at,x.canceled_at,x.cancel_reason,coalesce(t.unit_label,t.name) unit,coalesce(sl.name,u.name) seller_name,
+        x.receipt_code,x.created_at,x.canceled_at,x.cancel_reason,x.tenant_id=$2 local,coalesce(t.unit_label,t.name) unit,coalesce(sl.name,u.name) seller_name,
         coalesce((SELECT json_agg(json_build_object('name',i.name,'code',i.barcode,'variant',i.variant_name,'quantity',i.quantity,'total_cents',i.total_cents,'gift',i.gift) ORDER BY i.position)
           FROM sale_items i WHERE i.sale_id=x.id),'[]'::json) items
       FROM sales x JOIN tenants t ON t.id=x.tenant_id JOIN users u ON u.id=x.created_by LEFT JOIN users sl ON sl.id=x.seller_id
-      WHERE x.customer_id=ANY($1::uuid[]) ORDER BY x.created_at DESC LIMIT 300`, [ids])).rows;
+      WHERE x.customer_id=ANY($1::uuid[]) ORDER BY x.created_at DESC LIMIT 300`, [ids, tenantId])).rows;
     const ok = sales.filter(x => !x.canceled_at);
     const byUnit = {};
     for (const x of ok) { const u = byUnit[x.unit] ||= { count: 0, total_cents: 0 }; u.count++; u.total_cents += x.total_cents; }

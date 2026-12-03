@@ -636,7 +636,7 @@ function pzTotal() { const b = BORDAS[PZ.borda][1]; return (PZ.meio ? Math.max(h
 function pzDesc() { const sz = PZ.size === 'm' ? 'Média 25 cm' : 'Grande 35 cm'; const b = BORDAS[PZ.borda]; return [sz, PZ.meio ? 'meio a meio: ½ ' + halfDesc(PZ.h.a) + ' / ½ ' + halfDesc(PZ.h.b) : halfDesc(PZ.h.a), b[1] ? 'borda ' + b[0].toLowerCase() : ''].filter(Boolean).join(' · '); }
 // fotos reais (recortadas, fundo transparente): img/ing/<k>-<0..7>.webp · tamanho em unidades do SVG (pizza 240)
 const PHOTO = { mussarela: 27, calabresa: 21, pepperoni: 19, frango: 21, bacon: 23, carnesol: 21, requeijao: 17, cebola: 20, tomate: 22, azeitona: 11, champ: 19, milho: 8, manjericao: 20, carnemoida: 18, camarao: 19, presunto: 17, brocolis: 20, tomateseco: 19, ervilha: 12, cebolab: 13, coalho: 15, palmito: 17 };
-const PHOTO_N = { palmito: 7 };
+const PHOTO_N = { palmito: 7, cebolab: 6 };
 function piece(k, x, y, r, a) {
   const R = (v) => v.toFixed(1), t = `transform="translate(${R(x)} ${R(y)}) rotate(${Math.round(a)})"`;
   if (PHOTO[k]) { const sz = PHOTO[k] * (.88 + r * .24), nn = PHOTO_N[k] || 8, i = (Math.floor(r * 997 + x * 7 + y * 13) % nn + nn) % nn; return `<image ${t} href="img/ing/${k}-${i}.webp" x="${R(-sz / 2)}" y="${R(-sz / 2)}" width="${R(sz)}" height="${R(sz)}"/>`; }
@@ -700,8 +700,8 @@ let msLast = '';
 function massaSVG(fd) {
   const massa = MASSAS[+fd.get('massa') || 0], mol = fd.getAll('molho').map(i => MOLHOS[+i]), ing = fd.getAll('ingr').map(i => INGREDIENTES[+i]);
   const rnd = XSEED(massa); let pasta = '';
-  const PH_PASTA = { Spaghetti: 1, Talharim: 1, Fettuccine: 1 };
-  if (PH_PASTA[massa]) pasta = `<image href="img/ing/massa-spaghetti.webp" x="42" y="42" width="156" height="156"/>`;
+  const PH_PASTA = { Spaghetti: 'spaghetti', Talharim: 'spaghetti', Fettuccine: 'fettuccine', Penne: 'penne' };
+  if (PH_PASTA[massa]) pasta = `<image href="img/ing/massa-${PH_PASTA[massa]}.webp" x="44" y="44" width="152" height="152"/>`;
   else if (massa === 'Penne') for (let i = 0; i < 46; i++) { const a = rnd() * 6.28, r = Math.sqrt(rnd()) * 70; pasta += `<g transform="translate(${(120 + Math.cos(a) * r).toFixed(1)} ${(120 + Math.sin(a) * r).toFixed(1)}) rotate(${(rnd() * 360) | 0})"><rect x="-11" y="-4.2" width="22" height="8.4" rx="3" fill="#f0cf86" stroke="#c99a48" stroke-width=".8"/><path d="M-6-4v8M0-4v8M6-4v8" stroke="#d9ad5c" stroke-width=".8"/></g>`; }
   else { const w = massa === 'Fettuccine' ? 6.5 : massa === 'Talharim' ? 4.4 : 2.6, n = massa === 'Spaghetti' ? 34 : 22; for (let i = 0; i < n; i++) { const cx = 120 + (rnd() - .5) * 60, cy = 120 + (rnd() - .5) * 60, r1 = 20 + rnd() * 48; pasta += `<path d="M${(cx - r1).toFixed(1)} ${cy.toFixed(1)} C${(cx - r1 * .4).toFixed(1)} ${(cy - r1 * 1.1).toFixed(1)} ${(cx + r1).toFixed(1)} ${(cy - r1 * .7).toFixed(1)} ${(cx + r1 * .8).toFixed(1)} ${(cy + r1 * .3).toFixed(1)} S${(cx - r1 * .2).toFixed(1)} ${(cy + r1 * .9).toFixed(1)} ${(cx - r1 * .6).toFixed(1)} ${(cy + r1 * .2).toFixed(1)}" fill="none" stroke="#f0cf86" stroke-width="${w}" stroke-linecap="round" opacity=".95"/>`; } }
   const MS_PH = { Bolonhesa: 'bolonhesa', Branco: 'branco', Pomodoro: 'pomodoro', Alfredo: 'alfredo', 'Rosé': 'rose' };

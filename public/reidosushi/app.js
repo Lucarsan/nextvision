@@ -999,7 +999,11 @@ function loadLeaflet() {
 }
 function baseMap(el, center, z) {
   const m = L.map(el, { zoomControl: false, attributionControl: true }).setView(center, z);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', referrerPolicy: 'strict-origin-when-cross-origin', attribution: '© OpenStreetMap · © CARTO' }).addTo(m);
+  // mapa claro sem chave (Esri Light Gray); se falhar, cai para o OpenStreetMap em tons de cinza
+  const esri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, referrerPolicy: 'strict-origin-when-cross-origin', attribution: 'Esri, HERE, Garmin, © OpenStreetMap' }).addTo(m);
+  const ref = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, referrerPolicy: 'strict-origin-when-cross-origin' }).addTo(m);
+  let errs = 0, swapped = false;
+  esri.on('tileerror', () => { if (swapped || ++errs < 4) return; swapped = true; m.removeLayer(esri); m.removeLayer(ref); L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin', className: 'osmgray', attribution: '© OpenStreetMap' }).addTo(m); });
   return m;
 }
 const pinI = (cls, txt) => L.divIcon({ className: '', html: `<div class="pin ${cls}">${txt}</div>`, iconSize: [36, 36], iconAnchor: [18, 18] });

@@ -629,13 +629,16 @@ const PZ_ING = [['mussarela', 'Mussarela', 4], ['calabresa', 'Calabresa', 5], ['
 const PZ_PRICE = Object.fromEntries(PZ_ING.map(x => [x[0], x[2]])), PZ_NAME = Object.fromEntries(PZ_ING.map(x => [x[0], x[1]]));
 const PZ_BASE = { m: 27.90, g: 34.90 };
 const PZ_CASA = [['Mussarela', { mussarela: 2, tomate: 1, azeitona: 1 }], ['Calabresa', { mussarela: 1, calabresa: 1, cebola: 1, azeitona: 1 }], ['Pepperoni', { mussarela: 1, pepperoni: 1, azeitona: 1 }], ['Frango com requeijão', { mussarela: 1, frango: 1, requeijao: 1, milho: 1 }], ['Marguerita', { mussarela: 1, tomate: 1, manjericao: 2 }], ['Pizza do Rei', { mussarela: 1, calabresa: 1, frango: 1, carnesol: 1, bacon: 1, requeijao: 1, azeitona: 1 }]];
-const PZ_N = { mussarela: 30, calabresa: 9, pepperoni: 11, frango: 16, bacon: 10, carnesol: 12, requeijao: 9, cebola: 8, tomate: 7, azeitona: 10, champ: 8, milho: 26, manjericao: 7 };
+const PZ_N = { mussarela: 22, calabresa: 9, pepperoni: 11, frango: 16, bacon: 10, carnesol: 12, requeijao: 9, cebola: 8, tomate: 7, azeitona: 10, champ: 8, milho: 26, manjericao: 7 };
 let PZ = null;
 const pzHalf = () => ({ flavor: null, ing: {} });
 function pzTotal() { const b = BORDAS[PZ.borda][1]; return (PZ.meio ? Math.max(halfPrice(PZ.h.a), halfPrice(PZ.h.b)) : halfPrice(PZ.h.a)) + b; }
 function pzDesc() { const sz = PZ.size === 'm' ? 'Média 25 cm' : 'Grande 35 cm'; const b = BORDAS[PZ.borda]; return [sz, PZ.meio ? 'meio a meio: ½ ' + halfDesc(PZ.h.a) + ' / ½ ' + halfDesc(PZ.h.b) : halfDesc(PZ.h.a), b[1] ? 'borda ' + b[0].toLowerCase() : ''].filter(Boolean).join(' · '); }
+// fotos reais (recortadas, fundo transparente): img/ing/<k>-<0..7>.webp · tamanho em unidades do SVG (pizza 240)
+const PHOTO = { mussarela: 27, calabresa: 21, pepperoni: 19, frango: 21, bacon: 23, carnesol: 21, requeijao: 17, cebola: 20, tomate: 22, azeitona: 11, champ: 19, milho: 8 };
 function piece(k, x, y, r, a) {
   const R = (v) => v.toFixed(1), t = `transform="translate(${R(x)} ${R(y)}) rotate(${Math.round(a)})"`;
+  if (PHOTO[k]) { const sz = PHOTO[k] * (.88 + r * .24), i = (Math.floor(r * 997 + x * 7 + y * 13) % 8 + 8) % 8; return `<image ${t} href="img/ing/${k}-${i}.webp" x="${R(-sz / 2)}" y="${R(-sz / 2)}" width="${R(sz)}" height="${R(sz)}"/>`; }
   switch (k) {
     case 'mussarela': return `<g ${t}><ellipse rx="${R(15 + r * 8)}" ry="${R(11 + r * 5)}" fill="#f4d98f" opacity=".5"/><circle cx="${R(r * 6 - 3)}" cy="2" r="${R(2 + r * 2)}" fill="#fff3c9" opacity=".7"/></g>`;
     case 'calabresa': return `<g ${t}><circle r="8.5" fill="#b5432c" stroke="#86291a" stroke-width="1.6"/><circle cx="-3" cy="-2" r="1.3" fill="#eab08c"/><circle cx="2.5" cy="2" r="1.1" fill="#eab08c"/><circle cx="3" cy="-3" r=".9" fill="#eab08c"/></g>`;
@@ -664,18 +667,26 @@ function pzToppings(h, side, drop) {
       if (PZ.meio && (side === 'a' ? x > 116 : x < 124)) continue;
       s += piece(k, x, y, rnd(), rnd() * 360);
     }
-    out += `<g class="tp ${drop === side + k ? 'drop' : ''}">${s}</g>`;
+    out += `<g class="tp ${drop === side + k ? 'drop' : ''}" filter="url(#psh)">${s}</g>`;
   }
   return out;
 }
 function pzSVG(drop) {
-  return `<svg viewBox="0 0 240 240" class="pzsvg" aria-label="Sua pizza"><defs><radialGradient id="crust" cx="50%" cy="45%" r="55%"><stop offset="78%" stop-color="#f0d29b"/><stop offset="100%" stop-color="#c98d4c"/></radialGradient><radialGradient id="sauce" cx="45%" cy="40%" r="60%"><stop offset="0" stop-color="#d63a22"/><stop offset="1" stop-color="#b52a16"/></radialGradient></defs>
-  <circle cx="120" cy="120" r="${PZ.size === 'm' ? 104 : 112}" fill="url(#crust)"/>${PZ.borda ? `<circle cx="120" cy="120" r="${PZ.size === 'm' ? 98 : 106}" fill="none" stroke="${PZ.borda === 4 ? '#5b3520' : '#f4e2b0'}" stroke-width="5" opacity=".85"/>` : ''}
-  <circle cx="120" cy="120" r="94" fill="url(#sauce)"/>${[...Array(18)].map((_, i) => { const r = XSEED('s' + i); return `<circle cx="${(120 + (r() - .5) * 150).toFixed(0)}" cy="${(120 + (r() - .5) * 150).toFixed(0)}" r="${(2 + r() * 5).toFixed(1)}" fill="#e8583a" opacity=".35"/>`; }).join('')}
+  const R0 = PZ.size === 'm' ? 104 : 112;
+  return `<svg viewBox="0 0 240 240" class="pzsvg" aria-label="Sua pizza"><defs>
+  <radialGradient id="crust" cx="50%" cy="46%" r="52%"><stop offset="80%" stop-color="#e9c189"/><stop offset="92%" stop-color="#d59a55"/><stop offset="100%" stop-color="#a8682f"/></radialGradient>
+  <radialGradient id="sauce" cx="45%" cy="40%" r="62%"><stop offset="0" stop-color="#c8361d"/><stop offset=".75" stop-color="#b02a14"/><stop offset="1" stop-color="#8f2010"/></radialGradient>
+  <filter id="pzgrain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="4"/><feColorMatrix values="0 0 0 0 .35  0 0 0 0 .18  0 0 0 0 .05  0 0 0 -1.4 .9"/><feComposite in2="SourceGraphic" operator="in"/></filter>
+  <filter id="pzedge" x="-25%" y="-25%" width="150%" height="150%"><feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="9"/></filter>
+  <filter id="psh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx=".4" dy="1.1" stdDeviation=".9" flood-color="#3a0d02" flood-opacity=".45"/></filter></defs>
+  <circle cx="120" cy="120" r="${R0}" fill="url(#crust)"/><circle cx="120" cy="120" r="${R0}" fill="#000" filter="url(#pzgrain)" opacity=".5"/>
+  ${PZ.borda ? `<circle cx="120" cy="120" r="${R0 - 6}" fill="none" stroke="${PZ.borda === 4 ? '#5b3520' : '#f4e2b0'}" stroke-width="5" opacity=".85"/>` : ''}
+  <g filter="url(#pzedge)"><circle cx="120" cy="120" r="93" fill="url(#sauce)"/>${[...Array(26)].map((_, i) => { const r = XSEED('s' + i); return `<circle cx="${(120 + (r() - .5) * 150).toFixed(0)}" cy="${(120 + (r() - .5) * 150).toFixed(0)}" r="${(2 + r() * 6).toFixed(1)}" fill="${i % 3 ? '#d9462a' : '#7d1b0c'}" opacity=".35"/>`; }).join('')}</g>
+  <circle cx="120" cy="120" r="93" fill="#000" filter="url(#pzgrain)" opacity=".25"/>
   <g transform="translate(120 120) scale(${PZ.size === 'm' ? .93 : 1}) translate(-120 -120)">${pzToppings(PZ.h.a, 'a', drop)}${PZ.meio ? pzToppings(PZ.h.b, 'b', drop) : ''}</g>
   ${PZ.meio ? '<line x1="120" y1="22" x2="120" y2="218" stroke="#fff" stroke-width="2" stroke-dasharray="5 5" opacity=".8"/>' : ''}</svg>`;
 }
-const icoSVG = k => `<svg viewBox="-12 -12 24 24" width="30" height="30">${k === 'mussarela' ? piece(k, -3, -3, .4, 20) + piece(k, 3, 2, .6, -30) + piece(k, -2, 5, .3, 60) : k === 'milho' ? piece(k, -4, 0, 0, 0) + piece(k, 2, -3, 0, 0) + piece(k, 3, 3, 0, 0) : piece(k, 0, 0, .5, 15)}</svg>`;
+const icoSVG = k => PHOTO[k] ? `<svg viewBox="-12 -12 24 24" width="38" height="38">${k === 'milho' ? `<image href="img/ing/milho-0.webp" x="-11" y="-6" width="10" height="10"/><image href="img/ing/milho-1.webp" x="0" y="-10" width="10" height="10"/><image href="img/ing/milho-2.webp" x="1" y="1" width="10" height="10"/>` : `<image href="img/ing/${k}-0.webp" x="-12" y="-12" width="24" height="24"/>`}</svg>` : `<svg viewBox="-12 -12 24 24" width="30" height="30">${k === 'mussarela' ? piece(k, -3, -3, .4, 20) + piece(k, 3, 2, .6, -30) + piece(k, -2, 5, .3, 60) : k === 'milho' ? piece(k, -4, 0, 0, 0) + piece(k, 2, -3, 0, 0) + piece(k, 3, 3, 0, 0) : piece(k, 0, 0, .5, 15)}</svg>`;
 // ---------- MONTE SUA MASSA (visual no prato) ----------
 const MS_SAUCE = { Bolonhesa: '#8c2e1a', Branco: '#f3ead2', Pomodoro: '#c9341f', Alfredo: '#efdfb0', 'Rosé': '#e7907d' };
 const MS_ING = { Frango: ['frango'], 'Carne moída': ['dot', '#6b3a24', 26], Bacon: ['bacon'], Calabresa: ['calabresa'], 'Camarão': ['cam'], 'Carne de sol': ['carnesol'], Presunto: ['rect', '#f1a59e'], Champignon: ['champ'], 'Brócolis': ['broc'], 'Tomate seco': ['rect', '#9e2617'], Milho: ['milho'], Ervilha: ['dot', '#6fae3e', 20], Azeitona: ['azeitona'], Cebola: ['cebola'], 'Queijo coalho': ['cube'], Palmito: ['palm'] };

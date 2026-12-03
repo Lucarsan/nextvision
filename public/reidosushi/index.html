@@ -611,6 +611,26 @@ html:has(#v-tv:not(.hide)) body{background:#f6f7f8}
 .sheetcam{border-radius:22px 22px 0 0}.sheetcam .camord b{font-size:20px}.sheetcam .camlive{font-size:12px}
 .watch{display:flex;align-items:center;gap:12px;width:100%;text-align:left;margin:12px 0 4px;background:#141414;color:#fff;border-radius:14px;padding:12px 14px}
 .watch i{width:10px;height:10px;border-radius:50%;background:#e5184c;animation:blink 1s infinite;flex:none}.watch span{flex:1}.watch b{display:block}.watch small{color:#ffffffb3;font-size:12.5px}.watch em{font-style:normal;font-size:18px}
+html.deliv .hero .top .pill{display:none}html.deliv .mesa{font-size:0}html.deliv .mesa:after{content:"Delivery · Eusébio";font-size:14px}
+.dban{background:#fff4f4;border:1px solid #f3c6c8;border-radius:16px;padding:12px 16px}.dban b{display:block;font-size:15px}.dban span{font-size:13px;color:var(--mute)}
+.dsel{width:100%;height:46px;border-radius:12px;border:1px solid var(--line);padding:0 10px;font-size:16px;background:#fff}
+#v-rastreio,#v-motoboys{background:#f6f7f8;min-height:calc(100vh - 56px)}
+.rtw{max-width:520px;margin:0 auto;padding:14px 14px 40px}
+.rth{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:4px 0 10px}.rth span{font-weight:700;color:var(--mute);font-size:13px}.rth b{font-size:22px;font-weight:800}
+.rmap,.fmap{position:relative;height:min(52vh,440px);border-radius:20px;overflow:hidden;background:#e9ecef;box-shadow:0 10px 30px #0001}
+.rload{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-weight:700}
+.rsteps{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:14px 0}.rsteps div{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:700;color:#b5b5b5}.rsteps i{height:6px;border-radius:6px;background:#e3e3e3}.rsteps .ok{color:var(--ink)}.rsteps .ok i{background:var(--acc)}.rsteps .cur span{color:var(--acc)}
+.rmoto,.fcard{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:10px}.rmoto div,.fcard div{flex:1}.rmoto b,.fcard b{display:block}.rmoto small,.fcard small{color:var(--mute);font-size:12.5px}
+.ava{width:42px;height:42px;border-radius:50%;background:var(--s2);display:grid;place-items:center;font-size:22px;flex:none}
+.fcard.al{border-color:#f0b3b5;background:#fff5f5}.fcard em{display:block;font-style:normal;color:#b42318;font-weight:800;font-size:12.5px;margin-top:2px}.fcard.off .ava{filter:grayscale(1);opacity:.5}
+.fw{max-width:1200px;margin:0 auto;padding:clamp(14px,3vw,28px)}.fw .kh h1{color:var(--ink);font-family:Manrope,system-ui,sans-serif;font-weight:800}
+.fgrid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;align-items:start}@media(max-width:860px){.fgrid{grid-template-columns:1fr}}
+.fgrid .fmap{height:min(70vh,620px)}
+.frules ul{margin:4px 0 10px;padding-left:18px;font-size:13px}.frules li{margin:4px 0}
+.pin{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-size:19px;background:#fff;box-shadow:0 4px 12px #0004;border:2px solid #fff}
+.pin.loja{background:#141414}.pin.casa{background:#fff;border-color:var(--acc)}.pin.moto{background:var(--acc);border-color:#fff;transition:transform .3s}
+.pin.moto.al{background:#f2a531;animation:pulse 1.2s infinite}.pin.moto.off{background:#9aa0a6;filter:grayscale(1)}
+.leaflet-tooltip.mtip{background:#141414;color:#fff;border:0;border-radius:8px;font-weight:800;font-size:11px;padding:2px 7px;box-shadow:none}.leaflet-tooltip.mtip:before{display:none}
 .undo{position:fixed;left:50%;bottom:calc(18px + var(--safe-b));transform:translateX(-50%);z-index:95;display:flex;align-items:center;gap:14px;background:#141414;color:#fff;border-radius:14px;padding:10px 10px 10px 16px;font-weight:700;box-shadow:0 12px 40px #000a;max-width:94vw}
 .undo button{background:#fff;color:#141414;border-radius:10px;padding:10px 14px;font-weight:800;min-height:44px}
 </style>
@@ -626,6 +646,8 @@ html:has(#v-tv:not(.hide)) body{background:#f6f7f8}
     <a href="#tv" data-v="tv">TV do salão</a>
     <a href="#cozinha" data-v="cozinha">Cozinha</a>
     <a href="#admin" data-v="admin">Painel do dono</a>
+    <a href="?d=1&amp;demo=1#cliente" data-v="site">Site de pedidos</a>
+    <a href="#motoboys" data-v="motoboys">Motoboys</a>
     <a href="#garcom" data-v="garcom">Garçom</a>
     <a href="#proposta" data-v="proposta">Proposta</a>
   </nav>
@@ -668,6 +690,8 @@ html:has(#v-tv:not(.hide)) body{background:#f6f7f8}
   <section id="v-cozinha" class="hide"></section>
   <section id="v-garcom" class="hide"></section>
   <section id="v-admin" class="hide"></section>
+  <section id="v-rastreio" class="hide"></section>
+  <section id="v-motoboys" class="hide"></section>
   <section id="v-proposta" class="hide"></section>
 </main>
 

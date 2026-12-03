@@ -12,8 +12,10 @@ const KIT = { sushi: 'Cozinha do sushi', chapa: 'Cozinha do sushi', forno: 'Cozi
 const PRINTERS = ['Caixa', 'Cozinha do sushi', 'Cozinha das massas', 'Sem impressora'];
 const MESA_N = (() => { try { const n = parseInt(new URLSearchParams(location.search).get('m'), 10); return n > 0 && n < 100 ? n : 6; } catch (e) { return 6; } })();
 const MESA = 'Mesa ' + MESA_N;
+const DELIV = (() => { try { return new URLSearchParams(location.search).get('d') === '1'; } catch (e) { return false; } })();
+if (DELIV) document.documentElement.classList.add('deliv');
 // telas de uso real (link direto de TV, cozinha, garçom ou QR da mesa): sem a barra da demo
-const KIOSK = (() => { try { const q = new URLSearchParams(location.search); if (q.get('demo') === '1') return false; return q.has('m') || ['#tv', '#cozinha', '#garcom', '#cliente', '#admin'].includes(location.hash); } catch (e) { return false; } })();
+const KIOSK = (() => { try { const q = new URLSearchParams(location.search); if (q.get('demo') === '1') return false; return q.has('m') || q.get('d') === '1' || ['#tv', '#cozinha', '#garcom', '#cliente', '#admin', '#rastreio', '#motoboys'].includes(location.hash); } catch (e) { return false; } })();
 if (KIOSK) { document.documentElement.classList.add('kiosk'); addEventListener('dblclick', () => { try { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => { }); } catch (e) { } }); }
 try { document.addEventListener('DOMContentLoaded', () => { const i = document.querySelector('.mesa i'); if (i) i.textContent = MESA_N; }); const i0 = document.querySelector('.mesa i'); if (i0) i0.textContent = MESA_N; } catch (e) { }
 const TEAM = { sushi: ['Rafael', 'Diego'], chapa: ['Marcos', 'Ana'], forno: ['Joana', 'Paulo'], balcao: ['Bia'] };
@@ -36,7 +38,7 @@ const fromP = it => it.p ?? (it.v ? Math.min(...it.v.map(v => v[1])) : it.m);
 
 // ---------- estado ----------
 const S = { prn: { sushi: 'Caixa', chapa: 'Caixa', forno: 'Cozinha das massas', balcao: 'Caixa' }, cname: '', wnames: {}, ctx: 'cliente', gm: null, wcart: [], waiter: 'Carlos', pq: '', ph: 'sushi', cook: { sushi: 'Rafael', chapa: 'Marcos', forno: 'Joana', balcao: 'Bia' }, meta: { sushi: 12, chapa: 15, forno: 18, balcao: 6 }, goal: 85, bonus: 50, house: 'sushi', q: '', mode: 'escolha', cart: [], orders: [], calls: [], fb: [], products: [], mine: [], stf: 'all', auto: true, counter: 46, peers: 1 };
-try { const m = localStorage.getItem('rei-mode'); if (m) S.mode = m; S.cname = localStorage.getItem('rei-nome') || ''; } catch (e) { }
+try { const m = localStorage.getItem('rei-mode'); if (m) S.mode = m; S.cname = localStorage.getItem('rei-nome') || ''; S.dPre = JSON.parse(localStorage.getItem('rei-dpre') || 'null'); } catch (e) { }
 function seed() {
   const T = now(), m = 60000;
   const it = (n, st, q = 1, opt = '') => ({ n, st, q, opt });
@@ -256,6 +258,7 @@ function open3D() {
 
 // carrinho
 function openCart() {
+  if (DELIV) { openCheckout(); return; }
   const t = S.cart.reduce((a, c) => a + c.q * c.unit, 0);
   const lines = S.cart.map(c => `<div class="line"><div class="t">${esc(c.n)}<small>${esc(c.opt)}${c.obs ? ' · “' + esc(c.obs) + '”' : ''}</small><small class="money">${brl(c.unit)}</small></div><div class="qty"><button data-act="cq" data-u="${c.uid}" data-d="-1" aria-label="Menos">−</button><span>${c.q}</span><button data-act="cq" data-u="${c.uid}" data-d="1" aria-label="Mais">+</button></div></div>`).join('');
   let act = '';
@@ -728,11 +731,11 @@ function renderFlow() {
   if (st === 'home') {
     f.innerHTML = `<h1 class="fq">O que você quer comer hoje?</h1>
     <div class="fcards">
-      <button class="fcard" data-act="fcat" data-c="sushi"><span><b>Sushi</b><small>Combinados, temakis, hots e pratos quentes</small></span><img src="img/comb-rei.jpg" alt=""></button>
+      ${DELIV ? '<div class="dban"><b>🛵 Entrega própria</b><span>Eusébio e região · sem taxa de aplicativo · acompanhe o motoboy no mapa</span></div>' : ''}<button class="fcard" data-act="fcat" data-c="sushi"><span><b>Sushi</b><small>Combinados, temakis, hots e pratos quentes</small></span><img src="img/comb-rei.jpg" alt=""></button>
       <button class="fcard" data-act="fcat" data-c="pizza"><span><b>Pizza</b><small>Monte a sua ou escolha uma da casa</small></span><i class="fpz">${miniPizza({ mussarela: 1, calabresa: 1, cebola: 1, azeitona: 1 })}</i></button>
       <button class="fcard" data-act="fcat" data-c="massa"><span><b>Massa</b><small>Monte a sua ou escolha uma da casa</small></span><img src="img/carbonara.jpg" alt=""></button>
     </div>
-    <button class="fmsg" data-act="msgnew"><span>💬</span><b>Mandar um recado para a TV</b><small>Aniversário, parabéns, declaração…</small></button>
+    ${DELIV ? (S.orders.some(o => o.deliv && S.mine.includes(o.id)) ? '<a class="fmsg" href="#rastreio" style="text-decoration:none"><span>📍</span><b>Acompanhar minha entrega</b><small>Motoboy no mapa, ao vivo</small></a>' : '') : `<button class="fmsg" data-act="msgnew">`}${DELIV ? '' : `<span>💬</span><b>Mandar um recado para a TV</b><small>Aniversário, parabéns, declaração…</small></button>`}
     <button class="flink" data-act="fgo" data-to="list" data-c="all">Ver o cardápio completo, bebidas e sobremesas</button>`;
   } else if (st === 'pick') {
     const n = cat === 'pizza' ? 'sua pizza' : 'sua massa';
@@ -949,6 +952,7 @@ const hadDrink = () => S.cart.some(c => isDrink(c.n)) || mineOrders().some(o => 
 // lembrete de bebida: na demo depois de 1 min sem pedir bebida; na casa, ~30 min
 const NUDGE_MS = 60000, NUDGE_EVERY = 180000;
 function nudgeCheck() {
+  if (DELIV) return;
   if (S.view !== 'cliente' || $('#scrim') || $('#rl') || $('#bld') || $('#nudge')) return;
   const mine = mineOrders(); if (!mine.length) return; const T = now();
   const last = Math.max(...mine.map(o => o.t0)); if (T - last < NUDGE_MS || T - (S.nudgedAt || 0) < NUDGE_EVERY) return;
@@ -982,6 +986,106 @@ function approve(k, id, ok) {
   push(); renderGarcom(); toast(ok ? 'Aprovado: já aparece na TV' : 'Recusado');
 }
 const tvMsgs = () => S.msgs.filter(m => m.st === 'ok' && now() - (m.at || m.t) < 15 * 60000).slice(-2);
+
+// ---------- DELIVERY: site próprio, rastreio do cliente, mapa dos motoboys ----------
+const LOJA = [-3.8906, -38.4558]; // Rei do Sushi Eusébio (aprox.)
+const BAIRROS = [['Centro (Eusébio)', 5, -3.8838, -38.4502], ['Coité', 6, -3.8752, -38.4640], ['Cararu', 7, -3.9020, -38.4410], ['Precabura', 8, -3.8620, -38.4720], ['Lagoinha', 7, -3.9105, -38.4705], ['Messejana (Fortaleza)', 12, -3.8335, -38.4920]];
+const MOTOS = { Pedro: 'Honda CG 160 vermelha', Júlio: 'Yamaha Factor preta', Davi: 'Honda Biz azul' };
+let LF = null, mapT = null;
+function loadLeaflet() {
+  if (LF) return LF;
+  LF = new Promise((ok, no) => { const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'vendor/leaflet/leaflet.css'; document.head.appendChild(c); const s = document.createElement('script'); s.src = 'vendor/leaflet/leaflet.js'; s.onload = () => ok(window.L); s.onerror = no; document.head.appendChild(s); });
+  return LF;
+}
+function baseMap(el, center, z) {
+  const m = L.map(el, { zoomControl: false, attributionControl: true }).setView(center, z);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', referrerPolicy: 'strict-origin-when-cross-origin', attribution: '© OpenStreetMap · © CARTO' }).addTo(m);
+  return m;
+}
+const pinI = (cls, txt) => L.divIcon({ className: '', html: `<div class="pin ${cls}">${txt}</div>`, iconSize: [36, 36], iconAnchor: [18, 18] });
+// rota "de ruas": vai em L com um desvio no meio, sempre a mesma para o mesmo destino
+function rota(a, b, seed) { const r = XSEED(seed), mid = [a[0] + (b[0] - a[0]) * (.35 + r() * .3), a[1]]; const mid2 = [mid[0], a[1] + (b[1] - a[1]) * (.4 + r() * .3)]; return [a, mid, mid2, [b[0], mid2[1]], b]; }
+function along(pts, f) { f = Math.max(0, Math.min(1, f)); const seg = []; let tot = 0; for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(d); tot += d; } let k = f * tot; for (let i = 0; i < seg.length; i++) { if (k <= seg[i]) { const t = seg[i] ? k / seg[i] : 0; return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t]; } k -= seg[i]; } return pts[pts.length - 1]; }
+// fases do pedido de entrega (demo acelerada: sai 15 s depois de pronto e leva 90 s)
+const RIDE = 90000, WAIT = 15000;
+function dPhase(o) { const T = now(); if (!o.readyAt) return { k: 'prep', f: 0 }; const s = o.readyAt + WAIT; if (T < s) return { k: 'pronto', f: 0 }; const f = (T - s) / RIDE; if (f < 1) return { k: 'rota', f }; const v = (T - s - RIDE - 10000) / RIDE; return v < 0 ? { k: 'entregue', f: 1, v: 0 } : v < 1 ? { k: 'entregue', f: 1, v, volta: true } : { k: 'entregue', f: 1, v: 1, loja: true }; }
+const dEta = o => { const p = dPhase(o); if (p.k === 'entregue') return 'Entregue'; if (p.k === 'rota') return 'chega em ' + Math.max(1, Math.round((1 - p.f) * 12)) + ' min'; const e = eta(o); return 'chega em ' + ((e ? e[1] : 0) + 12) + '–' + ((e ? e[1] : 0) + 18) + ' min'; };
+// ---- checkout do site ----
+function openCheckout() {
+  const sub = S.cart.reduce((a, c) => a + c.q * c.unit, 0); const p = S.dPre || {};
+  const lines = S.cart.map(c => `<div class="line"><div class="t">${c.q}× ${esc(c.n)}<small>${esc(c.opt)}</small></div><span class="money">${brl(c.q * c.unit)}</span></div>`).join('');
+  sheet(`<div class="in"><h3 class="h" style="font-size:28px">Finalizar pedido</h3><p class="d">Entrega própria do Rei do Sushi · sem taxa de aplicativo</p>${lines}
+    <div class="field"><label for="dnome">Seu nome</label><input id="dnome" maxlength="30" value="${esc(p.nome || S.cname)}" placeholder="Ex.: Lucas"></div>
+    <div class="field"><label for="dtel">WhatsApp</label><input id="dtel" inputmode="tel" maxlength="16" value="${esc(p.tel || '')}" placeholder="(85) 9 0000-0000"></div>
+    <div class="field"><label for="dbairro">Bairro</label><select id="dbairro" class="dsel">${BAIRROS.map((b, i) => `<option value="${i}" ${+p.b === i ? 'selected' : ''}>${b[0]} · entrega ${brl(b[1])}</option>`).join('')}</select></div>
+    <div class="field"><label for="dend">Rua, número e referência</label><input id="dend" maxlength="80" value="${esc(p.end || '')}" placeholder="Ex.: Rua das Flores, 120, casa amarela"></div>
+    <div class="field"><label>Pagamento</label><div class="grid2">${['Pix agora', 'Cartão na entrega', 'Dinheiro'].map((m, i) => `<label class="opt"><input type="radio" name="dpay" value="${m}" ${i ? '' : 'checked'}><span class="l">${m}</span></label>`).join('')}</div></div>
+    <div class="tot"><span>Pedido</span><span class="money">${brl(sub)}</span></div><div class="tot"><span>Entrega</span><span class="money" id="dfee"></span></div><div class="tot big"><span>Total</span><span class="money" id="dtot"></span></div>
+    <div class="nferr" id="derr"></div><div class="addrow"><button class="cta" data-act="dsend"><span>Fazer pedido</span><span class="money" id="dbtn"></span></button></div>
+    <p class="d" style="font-size:12px">Você acompanha o preparo e o motoboy no mapa, ao vivo. Na demonstração nada é cobrado.</p></div>`);
+  const up = () => { const b = BAIRROS[+$('#dbairro').value]; $('#dfee').textContent = brl(b[1]); $('#dtot').textContent = brl(sub + b[1]); $('#dbtn').textContent = brl(sub + b[1]); }; $('#dbairro').onchange = up; up();
+}
+function placeDelivery() {
+  const nome = $('#dnome').value.trim(), tel = $('#dtel').value.trim(), bi = +$('#dbairro').value, end = $('#dend').value.trim();
+  if (!nome || tel.replace(/\D/g, '').length < 10 || !end) { $('#derr').textContent = 'Preencha nome, WhatsApp com DDD e o endereço.'; return; }
+  const b = BAIRROS[bi], pay = (document.querySelector('input[name=dpay]:checked') || {}).value || 'Pix agora';
+  S.dPre = { nome, tel, b: bi, end }; S.cname = nome; try { localStorage.setItem('rei-dpre', JSON.stringify(S.dPre)); } catch (e) { }
+  const sts = [...new Set(S.cart.map(c => c.st))]; const T = now(); const sub = S.cart.reduce((a, c) => a + c.q * c.unit, 0);
+  const o = { id: uid(), code: ++S.counter, where: 'Site · ' + b[0], nome, src: 'site', items: S.cart.map(c => ({ n: c.n, opt: c.opt, q: c.q, st: c.st, obs: c.obs })), st: Object.fromEntries(sts.map(s => [s, 'p'])), t0: T, u: T, paid: pay === 'Pix agora', method: pay, total: sub + b[1], lines: S.cart.map(c => ({ n: c.n, opt: c.opt, q: c.q, unit: c.unit })), due: Object.fromEntries(sts.map(s => [s, T + (18 + Math.random() * 20) * 1000])), deliv: { bairro: b[0], end, lat: b[2] + (Math.random() - .5) * .004, lng: b[3] + (Math.random() - .5) * .004, fee: b[1], tel, moto: 'Pedro' } };
+  S.orders.push(o); S.mine.push(o.id); S.cart = []; push(); renderCart(); closeSheet();
+  try { localStorage.setItem('rei-track', o.id); } catch (e) { } S.track = o.id; location.hash = '#rastreio';
+}
+// ---- rastreio do cliente ----
+let rMap = null, rMk = null, rId = null;
+function trackOrder() { const q = new URLSearchParams(location.search).get('o'); const id = S.track || q || (() => { try { return localStorage.getItem('rei-track'); } catch (e) { return null; } })(); return S.orders.find(o => o.id === id) || S.orders.filter(o => o.deliv).sort((a, b) => b.t0 - a.t0)[0]; }
+function renderRastreio() {
+  const el = $('#v-rastreio'); const o = trackOrder();
+  if (!o) { el.innerHTML = `<div class="rtw"><h1 class="fq">Nenhuma entrega em andamento</h1><p class="d">Faça um pedido pelo site para acompanhar aqui.</p><a class="cta2" href="?d=1#cliente">Ir para o site</a></div>`; return; }
+  const p = dPhase(o), steps = [['Recebido', true], ['Em preparo', true], ['Saiu para entrega', p.k === 'rota' || p.k === 'entregue'], ['Entregue', p.k === 'entregue']];
+  const cur = p.k === 'entregue' ? 3 : p.k === 'rota' ? 2 : 1;
+  if (!$('#rmap') || rId !== o.id) {
+    rId = o.id; if (rMap) { rMap.remove(); rMap = null; }
+    el.innerHTML = `<div class="rtw"><div class="rth"><span>Pedido #${o.code} · ${esc(o.deliv.bairro)}</span><b id="reta"></b></div><div class="rmap" id="rmap"><div class="rload">Carregando o mapa…</div></div><div class="rsteps" id="rsteps"></div><div class="rmoto"><span class="ava">🛵</span><div><b>${esc(o.deliv.moto)}</b><small>${esc(MOTOS[o.deliv.moto] || '')} · placa final 34</small></div><a class="abtn" href="#" onclick="return false">Ligar</a></div><p class="d" style="font-size:12px">Entrega própria do Rei do Sushi. Na demonstração o motoboy é simulado e o trajeto é acelerado.</p></div>`;
+    loadLeaflet().then(() => { if (!$('#rmap') || rMap) return; $('#rmap').innerHTML = ''; rMap = baseMap('rmap', [(LOJA[0] + o.deliv.lat) / 2, (LOJA[1] + o.deliv.lng) / 2], 14); const R = rota(LOJA, [o.deliv.lat, o.deliv.lng], o.id); L.polyline(R, { color: '#d7262e', weight: 4, opacity: .35, dashArray: '6 8' }).addTo(rMap); L.marker(LOJA, { icon: pinI('loja', '🍣') }).addTo(rMap); L.marker([o.deliv.lat, o.deliv.lng], { icon: pinI('casa', '🏠') }).addTo(rMap); rMk = L.marker(LOJA, { icon: pinI('moto', '🛵'), zIndexOffset: 500 }).addTo(rMap); rMap.fitBounds(L.latLngBounds(R).pad(.25)); rTick(); }).catch(() => { const m = $('#rmap'); if (m) m.innerHTML = '<div class="rload">Não deu para carregar o mapa agora.</div>'; });
+  }
+  $('#reta').textContent = dEta(o);
+  $('#rsteps').innerHTML = steps.map(([t, ok], i) => `<div class="${ok ? 'ok' : ''} ${i === cur ? 'cur' : ''}"><i></i><span>${t}</span></div>`).join('');
+  rTick();
+}
+function rTick() { const o = trackOrder(); if (!o || !rMk || rId !== o.id) return; const p = dPhase(o); const R = rota(LOJA, [o.deliv.lat, o.deliv.lng], o.id); rMk.setLatLng(p.k === 'rota' || p.k === 'entregue' ? along(R, p.f) : LOJA); }
+// ---- mapa dos motoboys (dono) ----
+let fMap = null, fMk = {};
+const FLEET = () => {
+  const T = now(), list = [];
+  const demo = [['Júlio', 2, 300000, 'parado'], ['Davi', 3, 240000, 'desvio']];
+  let gpsOff = null;
+  for (const [n, bi, per, kind] of demo) {
+    const b = BAIRROS[bi], R = rota(LOJA, [b[2], b[3]], n); let f = (T % per) / per; let pos, alert = null;
+    if (kind === 'parado' && f > .35 && f < .7) { pos = along(R, .35); alert = `Parado há ${Math.round((f - .35) * per / 60000) || 1} min fora do destino`; }
+    else if (kind === 'desvio' && f > .15 && f < .35) { const q = along(R, f * 2); pos = [q[0] + .006 * Math.sin((f - .15) * 15), q[1] - .008 * Math.sin((f - .15) * 15)]; alert = 'Saiu da rota da entrega'; }
+    else if (kind === 'desvio' && f > .6 && f < .85) { pos = along(R, 1 - (.6 - .5) * 2); alert = `GPS desligado há ${Math.round((f - .6) * per / 60000) || 1} min · entrega fora do bônus`; gpsOff = n; }
+    else pos = along(R, f > .5 ? 1 - (f - .5) * 2 : f * 2);
+    list.push({ n, pos, dest: b[0], alert, off: gpsOff === n, st: gpsOff === n ? 'Sem sinal do GPS' : f < .5 ? 'Indo entregar' : 'Voltando para a loja' });
+  }
+  const real = S.orders.filter(o => o.deliv && (dPhase(o).k === 'rota' || dPhase(o).volta));
+  if (real.length) real.forEach(o => { const p = dPhase(o), R = rota(LOJA, [o.deliv.lat, o.deliv.lng], o.id); list.unshift(p.volta ? { n: o.deliv.moto, pos: along(R, 1 - p.v), dest: o.deliv.bairro, st: `Voltando da entrega #${o.code} · chega na loja em ${Math.max(1, Math.round((1 - p.v) * 10))} min`, alert: null } : { n: o.deliv.moto, pos: along(R, p.f), dest: o.deliv.bairro, st: `Entregando #${o.code} · ${dEta(o)}`, alert: null }); });
+  else list.unshift({ n: 'Pedro', pos: LOJA, dest: '—', st: 'Na loja, esperando pedido', alert: null });
+  return list;
+};
+function renderMotoboys() {
+  const el = $('#v-motoboys'); const fl = FLEET();
+  if (!$('#fmap')) {
+    el.innerHTML = `<div class="fw"><div class="kh"><h1 class="h">Motoboys ao vivo<p>Rei do Sushi · Eusébio · o celular de cada motoboy manda a posição a cada poucos segundos</p></h1></div><div class="fgrid"><div class="fmap" id="fmap"><div class="rload">Carregando o mapa…</div></div><div id="flist"></div></div></div>`;
+    fMk = {}; if (fMap) { fMap.remove(); fMap = null; }
+    loadLeaflet().then(() => { if (!$('#fmap') || fMap) return; $('#fmap').innerHTML = ''; fMap = baseMap('fmap', LOJA, 13); L.marker(LOJA, { icon: pinI('loja', '🍣') }).addTo(fMap); BAIRROS.forEach(b => L.circleMarker([b[2], b[3]], { radius: 4, color: '#999', weight: 1, fillOpacity: .4 }).bindTooltip(b[0]).addTo(fMap)); fTick(); }).catch(() => { const m = $('#fmap'); if (m) m.innerHTML = '<div class="rload">Não deu para carregar o mapa agora.</div>'; });
+  }
+  $('#flist').innerHTML = `<div class="kpis" style="grid-template-columns:1fr 1fr"><div class="kpi"><span>Entregas hoje</span><b>${23 + S.orders.filter(o => o.deliv && dPhase(o).k === 'entregue').length}</b></div><div class="kpi"><span>Tempo médio de entrega</span><b>27 min</b></div></div>` +
+    fl.map(m => `<div class="fcard ${m.alert ? 'al' : ''} ${m.off ? 'off' : ''}"><span class="ava">🛵</span><div><b>${esc(m.n)}</b><small>${esc(m.st)} · ${esc(m.dest)}</small>${m.alert ? `<em>⚠ ${esc(m.alert)}</em>` : ''}</div></div>`).join('') +
+    `<div class="kc frules"><h3>Regras dos motoboys <span>o dono ajusta</span></h3><ul><li><b>GPS desligado durante a entrega:</b> alerta na hora para o dono e a entrega não conta para o bônus do dia.</li><li><b>Parado mais de 5 min fora do destino:</b> alerta para o dono.</li><li><b>Saiu da rota da entrega:</b> alerta para o dono.</li><li><b>Volta para a loja:</b> também é acompanhada; demora fora do normal gera alerta.</li><li><b>Bônus:</b> entregas no prazo e com GPS ligado o tempo todo.</li></ul><table class="pt"><thead><tr><th>Motoboy</th><th>Entregas</th><th>No prazo</th><th>GPS ligado</th></tr></thead><tbody><tr><td><b>Pedro</b></td><td class="nu">11</td><td class="nu">10</td><td class="nu">100%</td></tr><tr><td><b>Júlio</b></td><td class="nu">7</td><td class="nu">5</td><td class="nu">98%</td></tr><tr><td><b>Davi</b></td><td class="nu">5</td><td class="nu">3</td><td class="nu bad">81%</td></tr></tbody></table><p class="rule" style="font-size:12px">O motoboy assina um termo de ciência no início. O GPS é do celular dele, por um app que fica aberto durante o turno.</p></div>` +
+    `<p class="rule" style="font-size:12px;color:var(--mute)">Alertas chegam também no WhatsApp do dono. Motoboys e trajetos desta tela são simulados; os pedidos feitos pelo site entram aqui de verdade.</p>`;
+  fTick();
+}
+function fTick() { if (!fMap) return; for (const m of FLEET()) { if (!fMk[m.n]) fMk[m.n] = L.marker(m.pos, { icon: pinI('moto', '🛵'), zIndexOffset: 500 }).bindTooltip(m.n, { permanent: true, direction: 'top', offset: [0, -16], className: 'mtip' }).addTo(fMap); fMk[m.n].setLatLng(m.pos); const e = fMk[m.n].getElement(); if (e) { e.firstChild.classList.toggle('al', !!m.alert); e.firstChild.classList.toggle('off', !!m.off); } } }
 
 // ---------- roteamento ----------
 // ---------- GARÇOM ----------
@@ -1049,7 +1153,7 @@ function payMesa(m) {
   if (m === 'pix') pay(total, done); else done();
 }
 
-const VIEWS = ['cliente', 'tv', 'cozinha', 'garcom', 'proposta', 'admin'];
+const VIEWS = ['cliente', 'tv', 'cozinha', 'garcom', 'proposta', 'admin', 'rastreio', 'motoboys'];
 function route() {
   closeSheet(); closeReels(); closeBuilder();
   const v = (location.hash || '#cliente').slice(1); S.view = VIEWS.includes(v) ? v : 'cliente';
@@ -1062,6 +1166,8 @@ function render() {
   if (S.view === 'tv') renderTV();
   if (S.view === 'cozinha') { if (!document.activeElement || !document.activeElement.matches('#v-cozinha input')) renderKitchen(); }
   if (S.view === 'garcom') { if ((!$('#scrim') || !$('#pq')) && document.activeElement?.id !== 'wname') renderGarcom(); }
+  if (S.view === 'rastreio') renderRastreio();
+  if (S.view === 'motoboys') renderMotoboys();
   if (S.view === 'admin') { if (!$('#scrim') && !(document.activeElement && document.activeElement.matches('#v-admin input,#v-admin select'))) renderAdmin(); }
   if (S.view === 'proposta' && !$('#v-proposta').children.length) { renderProposta(); calcOut(); }
 }
@@ -1083,6 +1189,8 @@ setInterval(() => {
   if (S.view === 'cozinha') { if (changed || T % 5000 < 1000) render(); }
   if (S.view === 'cliente' && changed) renderCart();
   nudgeCheck();
+  if (S.view === 'rastreio') renderRastreio();
+  if (S.view === 'motoboys' && T % 2000 < 1000) renderMotoboys();
   if (S.view === 'garcom' && changed && !$('#scrim') && document.activeElement?.id !== 'wname') renderGarcom();
   lastSig = sig;
 }, 1000);
@@ -1092,6 +1200,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) { if (e.target.id === 'scrim') closeSheet(); return; }
   const a = b.dataset.act;
   if (a === 'close') closeSheet();
+  if (a === 'dsend') placeDelivery();
   if (a === 'watch') { const o = S.orders.find(x => x.id === b.dataset.id); sheet(`<div class="camv sheetcam">${camEl()}<div class="camov">${camOverlay()}</div></div><div class="in"><p class="d">Câmera da bancada do sushi. Quando o sushiman toca em “Iniciar”, o seu pedido aparece aqui${o ? ' (#' + o.code + ')' : ''}.</p><p class="d" style="font-size:12px">Na demonstração passa um vídeo de exemplo no lugar da câmera.</p></div>`); }
   if (a === 'qadd') { const n = $('#nudge'); if (n) n.remove(); quickAdd(b.dataset.id); }
   if (a === 'nudgex') { const n = $('#nudge'); if (n) n.remove(); }

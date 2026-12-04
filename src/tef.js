@@ -43,6 +43,19 @@ const pick = (o, ...keys) => {
   return undefined;
 };
 
+// Códigos do AutoTEF que a vendedora vê no caixa: o Slim devolve o motivo em inglês.
+// Visto em produção (dez/2026): N012 tempo esgotado, N013 cancelado no pinpad, N100 pinpad sem a imagem do QR, G400 conta sem chave Pix.
+// Em todos, nada foi cobrado (não veio identificador da transação).
+const FRIENDLY = {
+  N012: 'Tempo esgotado: a cliente não passou o cartão a tempo. Nada foi cobrado',
+  N013: 'Cancelado no pinpad. Nada foi cobrado',
+  N100: 'O pinpad não conseguiu mostrar o QR Code do Pix. Nada foi cobrado',
+  G400: 'A conta Stone desta unidade não tem chave Pix cadastrada (criar no app da Stone). Nada foi cobrado',
+};
+// Mensagem de erro em português: tradução conhecida, ou o texto do Slim com o código (para o suporte).
+const errorMessage = (code, display, reason, fallback) => FRIENDLY[code]
+  || ((display || reason) ? 'Erro no pinpad' + (code ? ' (' + code + ')' : '') + ': ' + (display || reason) : fallback);
+
 // Resposta do Slim → campos da cobrança. kind: 'card' (POST /api/Pay), 'pix_created' (POST /api/Pix/Pay),
 // 'pix_status' (POST /api/Pix/Status) ou 'lost' (o caixa não recebeu resposta: queda, tempo esgotado).
 // http: status HTTP da resposta (200 = aprovado/criado; 400 = recusa ou erro, com responseCode).
@@ -71,12 +84,13 @@ export function interpretSlim(kind, http, body) {
     }
     // DECL = recusada pelo emissor/Stone. Demais (TECH, N404 pinpad, N401 vencido, G002 sem ativação) = erro.
     if (code === 'N404' || code === 'G999') return { status: 'error', error_code: code, message: 'pinpad desconectado ou em outra entrada USB (' + code + '). Clique em Finalizar de novo: o caixa procura o pinpad sozinho' };
-    return { status: code === 'DECL' ? 'declined' : 'error', error_code: code, message: display || reason || (http === 200 ? 'Resposta sem identificador da transação' : 'Erro no pinpad') };
+    if (code === 'DECL') return { status: 'declined', error_code: code, message: display || reason || 'Pagamento recusado' };
+    return { status: 'error', error_code: code, message: errorMessage(code, display, reason, http === 200 ? 'Erro no pinpad: resposta sem identificador da transação' : 'Erro no pinpad') };
   }
   if (kind === 'pix_created') {
     const id = str(pick(body, 'transactionId'), 80);
     if (http === 200 && id && pick(body, 'wasSuccessfull', 'wasSuccessful') !== false) return { status: 'pending', provider_tx: id, message: 'QR Code do Pix gerado' };
-    return { status: 'error', error_code: code, message: display || reason || 'Não foi possível gerar o Pix' };
+    return { status: 'error', error_code: code, message: errorMessage(code, display, reason, 'Não foi possível gerar o Pix') };
   }
   if (kind === 'pix_status') {
     const receipt = pick(body, 'receipt') || {};
@@ -89,7 +103,7 @@ export function interpretSlim(kind, http, body) {
       };
     }
     if (code === 'C207' || pick(body, 'isExpired') === true) return { status: 'expired', error_code: code, message: 'O Pix expirou sem pagamento' };
-    return { status: 'error', error_code: code, message: display || reason || 'Pix não confirmado' };
+    return { status: 'error', error_code: code, message: errorMessage(code, display, reason, 'Pix não confirmado') };
   }
   throw new Error('Tipo de resposta desconhecido');
 }

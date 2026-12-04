@@ -988,7 +988,7 @@
           if (tx.status !== 'approved') {
             box.hidden = true; $('saleMsg').className = 'msg err';
             $('saleMsg').textContent = tx.status === 'unknown' || tx.status === 'pending' ? 'O pinpad não respondeu. NÃO cobre de novo antes de conferir no app da Stone; a cobrança ficou em "Pendências do pinpad".'
-              : (tx.status === 'declined' ? 'Pagamento recusado: ' : tx.status === 'expired' ? 'Pix expirado: ' : 'Erro no pinpad: ') + (tx.message || '') + '. Tente de novo ou use outra forma.';
+              : (tx.status === 'declined' ? 'Pagamento recusado: ' : tx.status === 'expired' ? 'Pix expirado: ' : '') + (tx.message || 'Erro no pinpad').replace(/\.$/, '') + '. Tente de novo ou use outra forma.';
             loadTefPending(); draw(); return;
           }
           paidTx = tx; step('Aprovado' + (tx.brand_name ? ' · ' + tx.brand_name : '') + (tx.auth_code ? ' · aut. ' + tx.auth_code : '') + '. Gravando a venda…');

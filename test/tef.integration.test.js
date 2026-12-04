@@ -134,7 +134,7 @@ test('TEF Stone: cobrança registrada antes do pinpad, venda só com aprovação
     const pvs = await api(`/master/sales/${ss.data.sale.id}/nfce-preview`, { token: masterToken });
     assert.ok(pvs.problems.some(p => /simulado/.test(p)));
 
-    // Peça paga inteira com crédito de troca (R$ 0,00 a cobrar): não passa pelo pinpad e o cupom sai "sem pagamento" (90).
+    // Peça paga inteira com crédito de troca (R$ 0,00 a cobrar): não passa pelo pinpad e o cupom sai com "05 - Crédito loja".
     // Aquiraz, 04/12/2026: o servidor pedia "Cobre no pinpad" e a venda não finalizava.
     await api(`/master/tenants/${tenant}/tef`, { method: 'PATCH', token: masterToken, body: { mode: 'production' } }).catch(() => {});
     const cli = (await db.query("INSERT INTO customers(tenant_id,name,phone) VALUES($1,'Lareska Costa','85985582694') RETURNING id", [tenant])).rows[0].id;
@@ -143,7 +143,7 @@ test('TEF Stone: cobrança registrada antes do pinpad, venda só com aprovação
     assert.equal(byCredit.status, 201, byCredit.data.error); assert.equal(byCredit.data.sale.total_cents, 0);
     assert.equal((await db.query("SELECT sum(remaining_cents)::int r FROM cashback_lots WHERE customer_id=$1", [cli])).rows[0].r, 5420, 'sobra crédito para a cliente');
     const pvc = await api(`/master/sales/${byCredit.data.sale.id}/nfce-preview`, { token: masterToken });
-    assert.deepEqual(pvc.doc.payments.map(p => [p.tpag, p.amount_cents]), [['90', 0]]);
+    assert.deepEqual(pvc.doc.payments.map(p => [p.tpag, p.amount_cents]), [['05', 4900]], 'crédito de troca é "crédito loja"');
     assert.ok(!pvc.problems.some(p => /TEF|pinpad|Pagamento/.test(p)), pvc.problems.join('; '));
     // Com valor a cobrar no cartão, continua exigindo o pinpad.
     assert.match((await request('/store/sales', { method: 'POST', token: kt, body: { items: [{ product_id: prod, quantity: 2 }], customer_id: cli, credit_use_cents: 5420, payment_method: 'credit', seller_id: ana.id, seller_pin: '1234' } })).data.error, /Cobre no pinpad/);

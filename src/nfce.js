@@ -48,6 +48,19 @@ export function buildNfce({ tenant, network = null, sale, items, products = new 
     });
   }
   if (!det.length) problems.push('Venda sem itens de produto');
+  // Crédito de troca: no caixa ele foi abatido das peças (como desconto), mas no cupom é PAGAMENTO, "05 - Crédito loja".
+  // Devolve às peças a parte de cada uma (pelo valor delas; se todas ficaram zeradas, pelo bruto) e lança o 05.
+  // Aquiraz, 04/12/2026: venda paga só com crédito saiu com tPag 90 e a SEFAZ recusou (899: NFC-e não aceita 90).
+  const credit = Number(sale.credit_used_cents) || 0;
+  if (credit && det.length) {
+    const room = d => d.discount_cents;
+    const by = det.some(d => d.total_cents) ? d => d.total_cents : d => d.gross_cents;
+    const base = det.reduce((a, d) => a + by(d), 0) || 1;
+    let left = credit;
+    det.forEach((d, i) => { const add = Math.min(room(d), left, i === det.length - 1 ? left : Math.round(credit * by(d) / base)); d.total_cents += add; d.discount_cents -= add; left -= add; });
+    for (const d of det) { if (!left) break; const add = Math.min(room(d), left); d.total_cents += add; d.discount_cents -= add; left -= add; }
+    if (left) problems.push('Crédito de troca maior que o valor das peças');
+  }
   // Frete (vFrete) e acréscimo (vOutro) da venda: rateados entre os itens pelo valor de cada um, e somados ao total do item.
   const shipping = Number(sale.shipping_cents) || 0, surcharge = Number(sale.surcharge_cents) || 0;
   for (const [key, amount] of [['freight_cents', shipping], ['other_cents', surcharge]]) {
@@ -61,10 +74,9 @@ export function buildNfce({ tenant, network = null, sale, items, products = new 
   }
   for (const d of det) d.total_cents += d.freight_cents + d.other_cents;
   const itemsTotal = det.reduce((a, d) => a + d.total_cents, 0);
-  if (det.length && itemsTotal !== sale.total_cents) problems.push('Soma dos itens diferente do total da venda');
+  if (det.length && itemsTotal !== sale.total_cents + credit) problems.push('Soma dos itens diferente do total da venda');
 
-  // Venda de R$ 0,00 (paga inteira com crédito de troca): a SEFAZ exige tPag 90 "sem pagamento" com vPag 0.
-  const pays = sale.total_cents === 0 ? [{ tpag: '90', amount_cents: 0, method: 'none' }] : paymentsOf(sale).map(p => {
+  const pays = (sale.total_cents > 0 ? paymentsOf(sale) : []).map(p => {
     const out = { tpag: TPAG[p.method] || '99', amount_cents: p.amount_cents, method: p.method };
     if (!ELECTRONIC.has(p.method)) return out;
     out.cnpj_receb = tenant.cnpj || null;
@@ -96,6 +108,7 @@ export function buildNfce({ tenant, network = null, sale, items, products = new 
     if (!out.terminal_id) problems.push('Pagamento eletrônico sem identificação do terminal');
     return out;
   });
+  if (credit) pays.push({ tpag: '05', amount_cents: credit, method: 'store_credit' });
 
   const cpf = /^\d{11}$/.test(customer?.cpf || '') ? customer.cpf : null;
   // Data/hora de emissão = hora da venda; se a nota sai mais de 4 minutos depois (Tentar de novo, emissão que ficou
@@ -110,7 +123,7 @@ export function buildNfce({ tenant, network = null, sale, items, products = new 
     consumer: cpf ? { cpf, name: customer.name || null } : null,
     items: det,
     totals: { gross_cents: det.reduce((a, d) => a + d.gross_cents, 0), discount_cents: det.reduce((a, d) => a + d.discount_cents, 0),
-      freight_cents: det.reduce((a, d) => a + d.freight_cents, 0), other_cents: det.reduce((a, d) => a + d.other_cents, 0), total_cents: sale.total_cents },
+      freight_cents: det.reduce((a, d) => a + d.freight_cents, 0), other_cents: det.reduce((a, d) => a + d.other_cents, 0), total_cents: sale.total_cents + credit },
     payments: pays, change_cents: 0, sale_ref: { id: sale.id, number: sale.sale_number },
     econf_pending: pays.some(p => p.econf),
   };

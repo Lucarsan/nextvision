@@ -27,6 +27,19 @@ test('NFC-e: regras do contador, desconto rateado e pagamentos da IN 87', () => 
   assert.deepEqual(f.formas_pagamento[1], { forma_pagamento: '03', valor_pagamento: 150, tipo_integracao: 1, cnpj_credenciadora: '16501555000157', bandeira_operadora: '02', numero_autorizacao: '123456', cnpj_beneficiario: '46383376000123', id_terminal_pagamento: 'PPC930-01' });
   assert.equal(f.items[0].valor_bruto, 100); assert.equal(f.items[0].valor_desconto, 10); assert.equal(f.serie, 10);
 
+  // Crédito de troca é pagamento "05 - Crédito loja", não desconto (NFC-e não aceita tPag 90; Aquiraz, 04/12/2026).
+  const crItems = [{ product_id: 'p1', name: 'Colar', quantity: 1, unit_price_cents: 9900, total_cents: 0 }];
+  const all = buildNfce({ tenant, sale: { id: 's2', sale_number: 46, total_cents: 0, credit_used_cents: 9900, payment_method: 'other', payments: null, tef: [] }, items: crItems, products, number: 2 });
+  assert.deepEqual(all.problems, []);
+  assert.deepEqual(all.doc.totals, { gross_cents: 9900, discount_cents: 0, freight_cents: 0, other_cents: 0, total_cents: 9900 });
+  assert.deepEqual(all.doc.payments, [{ tpag: '05', amount_cents: 9900, method: 'store_credit' }]);
+  // Parte crédito, parte Pix (com desconto da venda): o desconto continua, o crédito volta às peças e vira 05.
+  const part = buildNfce({ tenant, sale: { id: 's3', sale_number: 47, total_cents: 1000, credit_used_cents: 4900, discount_cents: 500, payment_method: 'cash', payments: null, tef: [] },
+    items: [{ product_id: 'p1', name: 'Colar', quantity: 1, unit_price_cents: 3500, total_cents: 600 }, { product_id: 'p2', name: 'Anel', quantity: 1, unit_price_cents: 2900, total_cents: 400 }], products, number: 3 });
+  assert.deepEqual(part.problems, []);
+  assert.equal(part.doc.totals.total_cents, 5900); assert.equal(part.doc.totals.discount_cents, 500);
+  assert.deepEqual(part.doc.payments.map(p => [p.tpag, p.amount_cents]), [['01', 1000], ['05', 4900]]);
+
   // Pix sem pinpad: vira estático e aparece como impedimento; pinpad fora do ar: não integrado + ECONF.
   const pix = buildNfce({ tenant, sale: { ...sale, payment_method: 'pix', payments: null, tef: null }, items, products });
   assert.equal(pix.doc.payments[0].tpag, '20'); assert.match(pix.problems.join(), /Pix dinâmico/);

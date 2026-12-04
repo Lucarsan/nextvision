@@ -1616,8 +1616,9 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       }
       if (req.user.kiosk && !v.offline_payment && !opts.pixCharge && !back && !v.check_only) {
         const mode = (await c.query('SELECT tef_mode FROM tenants WHERE id=$1', [tid(req)])).rows[0]?.tef_mode || 'off';
+        // Parte de R$ 0,00 (peça paga inteira com crédito de troca) não passa pelo pinpad. Aquiraz, 04/12/2026.
         const paid = tefRows.map(t => t.method);
-        if (mode !== 'off' && parts.some(p => ['credit', 'debit', 'pix'].includes(p.method) && !paid.includes(p.method))) { await c.query('ROLLBACK'); return bad(res, 400, 'Cobre no pinpad antes de finalizar (ou marque "Pinpad fora do ar" se cobrou na maquininha avulsa)'); }
+        if (mode !== 'off' && parts.some(p => p.amount_cents > 0 && ['credit', 'debit', 'pix'].includes(p.method) && !paid.includes(p.method))) { await c.query('ROLLBACK'); return bad(res, 400, 'Cobre no pinpad antes de finalizar (ou marque "Pinpad fora do ar" se cobrou na maquininha avulsa)'); }
       }
       const n = (await c.query('SELECT coalesce(max(sale_number),0)+1 n FROM sales WHERE tenant_id=$1', [tid(req)])).rows[0].n;
       const sale = (await c.query(`INSERT INTO sales(tenant_id,session_id,sale_number,customer_id,order_id,total_cents,discount_cents,payment_method,description,created_by,seller_id,cashback_used_cents,created_at,backdated_at,backdated_by,credit_used_cents)

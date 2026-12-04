@@ -120,6 +120,22 @@ test('troca sem código: foto do certificado obrigatória, peça volta ao estoqu
       for (const d of '1234') await page.locator('#keys [data-k="' + d + '"]').click();
       await page.getByText('Troca registrada: crédito de R$ 259,00 para Joana').waitFor();
       assert.equal((await db.query('SELECT stock_qty FROM products WHERE id=$1', [prod])).rows[0].stock_qty, 4);
+      // Usa o crédito numa venda: peça mais barata que o crédito (paga só com crédito) e mais cara (diferença no cartão).
+      await db.query("INSERT INTO products(tenant_id,name,barcode,price_cents,stock_qty) VALUES($1,'Brinco Prata','0202',10000,5),($1,'Colar Ouro','0303',30000,5)", [tenant]);
+
+      for (const [code, label] of [['0202', 'mais barata'], ['0303', 'mais cara']]) {
+        await page.goto(base + '/caixa'); await page.waitForTimeout(800);
+        if (await page.isVisible('#openBtn')) { await page.fill('#openCash', '0'); await page.click('#openBtn'); await page.locator('#openWho [data-w]').first().click(); for (const k of '1234') await page.click(`#keys [data-k="${k}"]`); await page.waitForSelector('#topClose:not([hidden])'); }
+        await page.fill('#scan', code); await page.press('#scan', 'Enter');
+        await page.fill('#custQ', 'Joana'); await page.locator('#custResults [data-c], #custResults button').first().click();
+        await page.locator('#crBox').waitFor();
+        if (!(await page.isChecked('#crUse'))) await page.check('#crUse');
+        await page.locator('#pay [data-m="credit"]').click();
+        await page.locator('#sellers [data-s]').first().click(); for (const k of '1234') await page.click(`#keys [data-k="${k}"]`);
+        await page.waitForFunction(() => !document.getElementById('pinDlg').open);
+        await page.waitForTimeout(500);
+        assert.equal(await page.isDisabled('#finish'), false, 'peça ' + label + ' que o crédito: dá para finalizar');
+      }
     }
   } finally { await browser?.close(); await f.cleanup(); await s3.close(); }
 });

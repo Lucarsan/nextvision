@@ -63,7 +63,8 @@ export function buildNfce({ tenant, network = null, sale, items, products = new 
   const itemsTotal = det.reduce((a, d) => a + d.total_cents, 0);
   if (det.length && itemsTotal !== sale.total_cents) problems.push('Soma dos itens diferente do total da venda');
 
-  const pays = paymentsOf(sale).map(p => {
+  // Venda de R$ 0,00 (paga inteira com crédito de troca): a SEFAZ exige tPag 90 "sem pagamento" com vPag 0.
+  const pays = sale.total_cents === 0 ? [{ tpag: '90', amount_cents: 0, method: 'none' }] : paymentsOf(sale).map(p => {
     const out = { tpag: TPAG[p.method] || '99', amount_cents: p.amount_cents, method: p.method };
     if (!ELECTRONIC.has(p.method)) return out;
     out.cnpj_receb = tenant.cnpj || null;

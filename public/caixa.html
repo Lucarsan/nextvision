@@ -325,6 +325,7 @@
             </div>
             <div class="tefbox" id="tefBox" hidden></div>
             <button type="button" class="go" id="finish" disabled>Finalizar venda</button>
+            <p class="sub" id="finishWhy" hidden style="margin:6px 0 0;text-align:center;color:#9a5b00;font-weight:600"></p>
             <p class="msg" id="saleMsg"></p>
             <div class="opts">
               <div id="offRow" hidden><label class="disc"><input type="checkbox" id="offline"> Pinpad fora do ar: cobrei na maquininha avulsa</label>
@@ -791,7 +792,15 @@
   // Pinpad ligado + dividido com cartão/Pix: ainda não cobra em partes no pinpad; só com a maquininha avulsa.
   function drawFinish() {
     const tefSplit = method === 'split' && tef && !$('offline').checked && !backOn() && splitMerged().some(p => p.method !== 'cash');
-    $('finish').disabled = !items.length || !seller || (total() < 1 && !paidByCredit()) || ($('backOn').checked && !$('backDate').value) || !splitOk() || tefSplit;
+    // O que falta para finalizar, escrito embaixo do botão (antes ficava só cinza, sem dizer por quê).
+    const why = !items.length ? 'Bipe a peça para começar.'
+      : !seller ? 'Falta escolher em "Quem está vendendo?" e digitar o PIN.'
+      : total() < 1 && !paidByCredit() ? 'O total da venda não pode ficar zerado.'
+      : $('backOn').checked && !$('backDate').value ? 'Falta a data da venda de outro dia.'
+      : !splitOk() ? 'A divisão do pagamento precisa somar ' + brl(total()) + ' (está em ' + brl(splitSum()) + ').'
+      : tefSplit ? 'Com o pinpad, ainda não dá para dividir com cartão ou Pix: use uma forma só, ou marque "Pinpad fora do ar".' : '';
+    $('finish').disabled = !!why;
+    $('finishWhy').textContent = why; $('finishWhy').hidden = !why;
   }
 
   // ---------- Peças: leitor ou digitação ----------

@@ -80,6 +80,8 @@ test('Audace: 10% no dinheiro, 5% no Pix, cartão sem desconto; funcionária 50%
       await page.addInitScript(t => { localStorage.setItem('fp_kiosk_token', t); sessionStorage.setItem('nv_token', t); }, kt);
       await page.goto(base + '/caixa');
       await page.fill('#scan', '0101'); await page.press('#scan', 'Enter');
+      await page.locator('#finishWhy').getByText('Falta escolher em "Quem está vendendo?" e digitar o PIN.').waitFor();
+      assert.ok(await page.isDisabled('#finish'));
       await page.locator('#discRule').getByText('Cliente: 10% no dinheiro, 5% no Pix; cartão sem desconto.').waitFor();
       await page.locator('#pay [data-m="debit"]').click();
       await page.locator('#discQuick [data-p="10"]').click();

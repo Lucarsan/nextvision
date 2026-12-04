@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { pinOk } from './kiosk.js';
 import { acbrFile } from './acbr.js';
+import { saleWarranties } from './warranty-rules.js';
 
 const CLAIM_DAYS = 30;
 export const newReceiptCode = () => crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').slice(0, 8);
@@ -22,8 +23,7 @@ export function registerWarranty(app, { q, auth, roles, route, bad, valid, audit
       FROM sales x JOIN tenants t ON t.id = x.tenant_id LEFT JOIN store_networks n ON n.id = t.network_id LEFT JOIN customers c ON c.id = x.customer_id
       WHERE x.receipt_code = $1`, [code, tz]);
     const s = r.rows[0]; if (!s) return null;
-    const base = new Date(s.sold_on + 'T12:00:00Z');
-    s.warranties = (s.warranty_rules || []).map(w => { const d = new Date(base); d.setUTCDate(d.getUTCDate() + Number(w.days)); return { label: w.label, days: w.days, until: d.toISOString().slice(0, 10) }; });
+    s.warranties = saleWarranties(s.warranty_rules, s.items, s.sold_on);
     s.units = s.network_id ? (await q("SELECT coalesce(unit_label, name) name FROM tenants WHERE network_id = $1 AND status IN ('trial','active') ORDER BY 1", [s.network_id])).rows.map(u => u.name) : [];
     // Cupom fiscal (NFC-e) da venda: só o de produção, que não seja de teste.
     s.nfce = (await q(`SELECT status, series, number, access_key, provider_ref FROM fiscal_documents

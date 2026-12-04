@@ -1,6 +1,7 @@
 // Comprovante de venda para imprimir (não fiscal), enquanto a NFC-e não sai no quiosque.
 // Mesmos dados do comprovante digital (/g/<código>), com preços por item, desconto, forma, parcelas e QR da garantia.
 import QRCode from 'qrcode';
+import { saleWarranties } from './warranty-rules.js';
 
 export function registerSalePrint(app, { q, auth, roles, route, bad, uuid }) {
   const staff = [auth, roles('owner', 'operator')];
@@ -16,8 +17,7 @@ export function registerSalePrint(app, { q, auth, roles, route, bad, uuid }) {
         LEFT JOIN customers c ON c.id = x.customer_id LEFT JOIN users sl ON sl.id = x.seller_id
       WHERE x.id = $1 AND x.tenant_id = $2`, [req.params.id, req.user.tenant_id, tz]);
     const s = r.rows[0]; if (!s) return bad(res, 404, 'Venda não encontrada');
-    const base = new Date(s.sold_on + 'T12:00:00Z');
-    const warranties = (s.warranty_rules || []).map(w => { const d = new Date(base); d.setUTCDate(d.getUTCDate() + Number(w.days)); return { label: w.label, days: w.days, until: d.toISOString().slice(0, 10) }; });
+    const warranties = saleWarranties(s.warranty_rules, s.items, s.sold_on);
     const url = s.receipt_code ? `${req.protocol}://${req.get('host')}/g/${s.receipt_code}` : null;
     const qr = url ? await QRCode.toDataURL(url, { margin: 0, width: 220, errorCorrectionLevel: 'M' }) : null;
     const a = s.fiscal_address || {};

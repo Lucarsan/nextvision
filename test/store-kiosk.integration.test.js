@@ -141,6 +141,12 @@ test('quiosque: senha da unidade abre o caixa, vendedora confirma com PIN e dono
     assert.match(off.sale.receipt_code, /^[A-Za-z0-9]{8}$/);
     const pub = await request(`/public/receipt/${off.sale.receipt_code}`, { token: null });
     assert.equal(pub.status, 200); assert.deepEqual(pub.data.warranties.map(w => [w.label, w.days]), [['Defeito de fabricação', 30], ['Cor do banho', 365]]);
+    // Relógio com prazo próprio (grupo da rede): comprovante público e impresso mostram 6 meses no mecanismo.
+    await f.db.query(`UPDATE store_networks SET warranty_rules = warranty_rules || '[{"group":"Relógios","match":"^RELOGIO\\\\b","rules":[{"label":"Mecanismo","months":6}]}]'::jsonb WHERE id=$1`, [net.id]);
+    await f.db.query("UPDATE sale_items SET name='Relógio Chelsea Gold' WHERE sale_id=$1", [off.sale.id]);
+    const pubW = await api(`/public/receipt/${off.sale.receipt_code}`, { token: null });
+    assert.deepEqual(pubW.warranties.map(w => [w.label, w.months]), [['Relógios · Mecanismo', 6]]);
+    assert.deepEqual((await api(`/store/sales/${off.sale.id}/print`, { token: kt })).warranties.map(w => w.label), ['Relógios · Mecanismo']);
     assert.deepEqual(pub.data.units, ['Maracanaú', 'Solares']); assert.equal(JSON.stringify(pub.data).includes('phone'), false);
     assert.equal((await request('/public/receipt/zzzzzzzz', { token: null })).status, 404);
     const ks = (await unit({ unit_id: solares.id, password: 'senha-solares' })).data.token;

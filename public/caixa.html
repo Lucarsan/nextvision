@@ -1420,7 +1420,7 @@
   };
   // ---------- Pendências do pinpad (TEF) ----------
   async function reverseOne(id, method, cents) {
-    if (method === 'pix') { alert('Pix de ' + brl(cents) + ': a devolução é feita pelo app da Stone. Depois, marque como resolvido em "Pendências do pinpad".'); return false; }
+    if (method === 'pix') { alert(PIX_BACK(cents)); loadTefPending(); return false; }
     if (!tef) { alert('O TEF não está ligado nesta unidade.'); return false; }
     if (!confirm('Estornar ' + brl(cents) + ' no pinpad agora? Se o pinpad pedir, use o MESMO cartão da compra.')) return false;
     try { await tef.reverse(id, t => { $('tefPend').hidden = false; $('tefPend').innerHTML = '<strong>' + safe(t) + '</strong>'; }); alert('Estorno de ' + brl(cents) + ' feito.'); showTefReceipt(id); loadTefToday(); return true; }
@@ -1428,6 +1428,11 @@
   }
   async function reverseAfterCancel(list) { for (const t of list) await reverseOne(t.id, t.method, t.amount_cents); }
   const PEND = { no_sale: 'aprovada sem venda gravada', sale_canceled: 'de venda cancelada', no_answer: 'sem resposta do pinpad' };
+  // Pix não tem estorno pelo pinpad (o AutoTEF só gera o QR e consulta): o dinheiro só volta se alguém devolver pelo app da Stone.
+  const PIX_BACK = cents => 'O Pix de ' + brl(cents) + ' NÃO volta sozinho para a cliente.\n\nDevolva pelo app da Stone: abra esse Pix no extrato e toque em "Devolver". O valor volta na hora para a conta que pagou.\n\nDepois clique em "Resolvido" em "Pendências do pinpad".';
+  const pendHint = t => t.reason === 'no_answer' ? 'Confira no app da Stone se a cobrança passou antes de cobrar de novo.'
+    : t.method === 'pix' ? 'O Pix não volta sozinho: devolva pelo app da Stone (abra o Pix no extrato e toque em "Devolver") e depois clique em Resolvido.'
+    : 'Estorne no pinpad com o mesmo cartão da compra.';
   async function loadTefPending() {
     if (!tef) return;
     let d; try { d = await api('/store/tef/pending'); } catch { return; }
@@ -1435,11 +1440,11 @@
     box.innerHTML = '<strong>Pendências do pinpad</strong>' + d.items.map(t => '<p><span>' + new Date(t.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Fortaleza' })
       + ' · ' + brl(t.amount_cents) + ' · ' + safe(METHOD[t.method] || t.method) + (t.card_mask ? ' ' + safe(t.card_mask.slice(-4)) : '') + ' · ' + PEND[t.reason] + (t.sale_number ? ' (venda nº ' + t.sale_number + ')' : '') + '</span>'
       + (t.reason !== 'no_answer' && t.method !== 'pix' ? '<button type="button" data-rv="' + safe(t.id) + '">Estornar no pinpad</button>' : '')
-      + '<button type="button" data-rs="' + safe(t.id) + '">Resolvido</button></p>').join('')
-      + '<div class="sub">"Sem resposta": confira no app da Stone se a cobrança passou antes de cobrar de novo.</div>';
+      + '<button type="button" data-rs="' + safe(t.id) + '">Resolvido</button></p><div class="sub" style="margin:-2px 0 6px">' + safe(pendHint(t)) + '</div>').join('');
     box.querySelectorAll('[data-rv]').forEach(b => b.onclick = () => { const t = d.items.find(x => x.id === b.dataset.rv); if (paidTx?.id === t.id) paidTx = null; reverseOne(t.id, t.method, t.amount_cents); });
     box.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => {
-      const note = prompt('O que foi conferido? (ex.: "não passou no app da Stone" ou "Pix devolvido pelo app")'); if (!note || note.trim().length < 3) return;
+      const t = d.items.find(x => x.id === b.dataset.rs), pixBack = t?.method === 'pix' && t.reason !== 'no_answer';
+      const note = prompt(pixBack ? 'Confirme: o Pix de ' + brl(t.amount_cents) + ' já foi devolvido pelo app da Stone?' : 'O que foi conferido? (ex.: "não passou no app da Stone")', pixBack ? 'Pix devolvido pelo app da Stone' : ''); if (!note || note.trim().length < 3) return;
       try { await api('/store/tef/transactions/' + b.dataset.rs + '/resolve', 'POST', { note: note.trim() }); if (paidTx?.id === b.dataset.rs) paidTx = null; } catch (e) { alert(e.message); }
       loadTefPending(); draw();
     });

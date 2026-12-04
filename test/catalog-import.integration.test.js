@@ -85,3 +85,31 @@ test('central importa o catálogo da rede em todas as unidades, com estoque zero
     assert.equal((await post(base, `/master/networks/${net.id}/import`, masterToken, cli)).status, 400);
   } finally { await f.cleanup(); }
 });
+
+test('central importa a planilha de produtos do SistemaPET (pet shop), sem controle de estoque', { skip }, async () => {
+  const f = await createStoreFixture();
+  try {
+    const { tenant, masterToken, base, api } = f;
+    await api('/master/tenants/' + tenant, { method: 'PATCH', token: masterToken, body: { sales_enabled: true } });
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('produtos');
+    ws.addRow(['Codigo', 'Produto', 'Grupo', 'Sub Grupo', 'Valor Venda', 'Alicota', 'Pessoas', 'Status', 'Ncm']);
+    ws.addRow([2, 'ACEPRAN GOTAS 10ML', 'Medicamentos', 'MEDICAMENTOS', 65, 'ICMS 20%', 0, 'Ativo', '21069090']);
+    ws.addRow([70909, 'CONSULTA VETERINARIA', 'Consultas', 'CONSULTAS', 80, 'ICMS 20%', 0, 'Ativo', '21069090']);
+    ws.addRow([94637, 'ESCOVAC DENT PRODUT CLIEN', 'Banho e tosa', 'BANHOS', 4, 'ICMS 20%', 0, 'Inativo', '21069090']);
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    const dry = await post(base, `/master/tenants/${tenant}/import?dry_run=1`, masterToken, buf);
+    assert.equal(dry.status, 200); assert.equal(dry.data.kind, 'products'); assert.equal(dry.data.total, 3); assert.equal(dry.data.new, 3); assert.equal(dry.data.inactive, 1);
+    assert.equal((await post(base, `/master/tenants/${tenant}/import`, masterToken, buf)).status, 200);
+    const rows = (await f.db.query('SELECT code,name,family,price_cents,stock_qty,ncm,active FROM products WHERE tenant_id=$1 ORDER BY code', [tenant])).rows;
+    assert.deepEqual(rows, [
+      { code: '2', name: 'ACEPRAN GOTAS 10ML', family: 'Medicamentos', price_cents: 6500, stock_qty: null, ncm: '21069090', active: true },
+      { code: '70909', name: 'CONSULTA VETERINARIA', family: 'Consultas', price_cents: 8000, stock_qty: null, ncm: '21069090', active: true },
+    ]);
+    const p = await api('/store/products/barcode/70909', { token: f.ownerToken });
+    assert.equal(p.name, 'CONSULTA VETERINARIA');
+    // .xls antigo: recusa com orientação clara em vez de "não consegui ler".
+    const xls = Buffer.concat([Buffer.from([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]), Buffer.alloc(504)]);
+    const bad = await post(base, `/master/tenants/${tenant}/import?dry_run=1`, masterToken, xls);
+    assert.equal(bad.status, 400); assert.match(bad.data.error, /\.xls/);
+  } finally { await f.cleanup(); }
+});

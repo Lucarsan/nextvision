@@ -3,6 +3,8 @@
 // A planilha vai em binário (.xlsx). Com ?dry_run=1 só confere e mostra o resumo, sem gravar.
 // Peças: casa pelo código da loja; atualiza nome, preço, estoque, família e NCM.
 // Clientes: casa pelo CPF; sem CPF, pelo telefone + nome; senão cria.
+// Também lê a exportação de produtos do SistemaPET (Alê Pet's): Codigo, Produto, Grupo, Valor Venda, Status, Ncm.
+// Sem coluna de estoque, o produto entra sem controle de estoque (a loja conta depois).
 import express from 'express';
 import ExcelJS from 'exceljs';
 
@@ -10,10 +12,12 @@ const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim(
 const text = v => (v == null ? '' : (typeof v === 'object' && v.text != null ? String(v.text) : (typeof v === 'object' && v.result != null ? String(v.result) : String(v)))).trim();
 const digits = v => text(v).replace(/\D/g, '');
 
-const PRODUCT_COLS = { code: ['codigo'], name: ['descricao'], family: ['familia de produto', 'familia'], ncm: ['codigo ncm', 'ncm'], price: ['preco unitario de venda', 'preco de venda', 'preco'], stock: ['estoque disponivel', 'estoque'], status: ['situacao'] };
+const PRODUCT_COLS = { code: ['codigo'], name: ['descricao', 'produto'], family: ['familia de produto', 'familia', 'grupo'], ncm: ['codigo ncm', 'ncm'], price: ['preco unitario de venda', 'preco de venda', 'valor venda', 'valor de venda', 'preco'], stock: ['estoque disponivel', 'estoque'], status: ['situacao', 'status'] };
 const CUSTOMER_COLS = { doc: ['cnpj / cpf', 'cpf', 'cpf/cnpj'], name: ['razao social / nome completo', 'nome completo', 'nome'], short: ['nome fantasia / nome abreviado'], phone: ['telefone', 'celular'], email: ['e-mail', 'email'], status: ['situacao'] };
 
 async function readSheet(buf) {
+  // .xls antigo (Excel 97-2003) começa com D0 CF 11 E0: o leitor só entende .xlsx.
+  if (buf.length > 4 && buf.readUInt32BE(0) === 0xD0CF11E0) throw Object.assign(new Error('Planilha no formato antigo (.xls). Abra no Excel e salve como .xlsx.'), { status: 400 });
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buf);
   const ws = wb.worksheets[0];
@@ -52,7 +56,7 @@ export function parseProducts(rows, { header, map }) {
     if (price == null || price < 0 || price > 100000000) { skipped.push({ line, code, name, reason: 'preço inválido' }); continue; }
     if (seen.has(code)) { skipped.push({ line, code, name, reason: 'código repetido (ficou a linha ' + seen.get(code) + ')' }); continue; }
     seen.set(code, line);
-    const ncm = digits(get('ncm')), stockRaw = Number(text(get('stock')).replace(',', '.'));
+    const ncm = digits(get('ncm')), stockText = text(get('stock')), stockRaw = stockText === '' ? NaN : Number(stockText.replace(',', '.'));
     out.push({ code, name, price_cents: price, family: text(get('family')).slice(0, 80) || null, ncm: /^\d{8}$/.test(ncm) ? ncm : null,
       stock_qty: Number.isFinite(stockRaw) ? Math.max(-999999, Math.min(999999, Math.trunc(stockRaw))) : null,
       active: map.status == null ? true : norm(get('status')) !== 'inativo' });
@@ -84,7 +88,7 @@ export async function writeProducts(client, tid, items, stock) {
   const col = k => items.map(x => x[k]);
   const arr = [col('code'), col('name'), col('price_cents'), col('family'), col('ncm'), col('stock_qty'), col('active')];
   const src = `unnest($2::text[],$3::text[],$4::int[],$5::text[],$6::text[],$7::int[],$8::bool[]) AS x(code,name,price,family,ncm,stock,active)`;
-  await client.query(`UPDATE products p SET name=x.name,price_cents=x.price,family=x.family,ncm=x.ncm,stock_qty=CASE WHEN $9 THEN x.stock ELSE p.stock_qty END,
+  await client.query(`UPDATE products p SET name=x.name,price_cents=x.price,family=x.family,ncm=x.ncm,stock_qty=CASE WHEN $9 THEN COALESCE(x.stock,p.stock_qty) ELSE p.stock_qty END,
       active=x.active,barcode=COALESCE(p.barcode,x.code),imported_at=now(),updated_at=now()
     FROM ${src} WHERE p.tenant_id=$1 AND p.code=x.code AND p.kind='product' AND (p.active OR NOT x.active)`, [tid, ...arr, stock === 'sheet']);
   await client.query(`INSERT INTO products(tenant_id,name,barcode,code,price_cents,family,ncm,fiscal_origin,stock_qty,kind,imported_at)

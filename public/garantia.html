@@ -25,6 +25,7 @@
   .btn{display:block;text-align:center;margin-top:12px;padding:12px;border-radius:10px;background:var(--ink);color:#fff;text-decoration:none;font-weight:600}
   .bad{background:var(--red-bg);color:var(--red);border-radius:10px;padding:10px 12px;font-weight:600;margin-top:10px}
   .rc{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--gold-soft)}.rc span{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#7a5a12}.rc b{font:700 20px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.12em;color:var(--ink)}
+  .key{margin:10px 0 0;font-size:12px;color:var(--muted)}.key span{font:500 12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);word-break:break-word}
   .foot{text-align:center;color:var(--muted);font-size:12px;margin-top:18px}
 </style>
 </head>
@@ -64,6 +65,10 @@
     + '<div class="total"><span>Total pago</span><span>' + brl(d.total_cents) + '</span></div>'
     + (pay ? '<div class="line"><span>Pagamento</span><span>' + safe(pay) + '</span></div>' : '')
     + '<p class="nf">Comprovante de venda · não é documento fiscal' + (d.legal_name ? '<br>' + safe(d.legal_name) : '') + (d.cnpj ? ' · CNPJ ' + safe(d.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')) : '') + '</p></div>'
+    + (d.nfce && d.nfce.status === 'authorized' ? '<div class="card"><h1>Cupom fiscal</h1><p class="sub">NFC-e nº ' + d.nfce.number + ' · série ' + d.nfce.series + '</p>'
+        + (d.nfce.access_key ? '<p class="key">Chave de acesso<br><span>' + safe(d.nfce.access_key.replace(/(\d{4})(?=\d)/g, '$1 ')) + '</span></p>' : '')
+        + '<a class="btn" href="' + safe(d.nfce.url) + '" target="_blank" rel="noopener">Ver cupom fiscal</a></div>'
+      : d.nfce && d.nfce.status === 'pending' ? '<div class="card"><h1>Cupom fiscal</h1><p class="sub">O cupom fiscal está sendo emitido. Abra este link de novo em alguns minutos para vê-lo.</p></div>' : '')
     + (d.canceled ? '' : '<div class="card"><h1>Sua garantia</h1>' + d.warranties.map(w => '<div class="w' + (w.until < today ? ' off' : '') + '"><b>' + safe(w.label) + '</b><span>' + (w.until < today ? 'encerrada em ' : 'válida até ') + br(w.until) + '</span></div>').join('') + '</div>')
     + (d.units.length > 1 ? '<div class="card"><h1>Nossas ' + d.units.length + ' lojas</h1><p class="sub">A garantia e o cashback valem em todas.</p><div class="units">' + d.units.map(u => '<span>' + safe(u) + '</span>').join('') + '</div></div>' : '')
     + (d.review_url ? '<a class="btn" href="' + safe(d.review_url) + '" target="_blank" rel="noopener">Avaliar no Google</a>' : '');

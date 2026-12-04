@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { pinOk } from './kiosk.js';
+import { acbrFile } from './acbr.js';
 
 const CLAIM_DAYS = 30;
 export const newReceiptCode = () => crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').slice(0, 8);
@@ -24,8 +25,20 @@ export function registerWarranty(app, { q, auth, roles, route, bad, valid, audit
     const base = new Date(s.sold_on + 'T12:00:00Z');
     s.warranties = (s.warranty_rules || []).map(w => { const d = new Date(base); d.setUTCDate(d.getUTCDate() + Number(w.days)); return { label: w.label, days: w.days, until: d.toISOString().slice(0, 10) }; });
     s.units = s.network_id ? (await q("SELECT coalesce(unit_label, name) name FROM tenants WHERE network_id = $1 AND status IN ('trial','active') ORDER BY 1", [s.network_id])).rows.map(u => u.name) : [];
+    // Cupom fiscal (NFC-e) da venda: só o de produção, que não seja de teste.
+    s.nfce = (await q(`SELECT status, series, number, access_key, provider_ref FROM fiscal_documents
+      WHERE sale_id=$1 AND model=65 AND env='producao' AND NOT is_test AND status <> 'rejected' ORDER BY created_at DESC LIMIT 1`, [s.id])).rows[0] || null;
     return s;
   };
+  // Para a cliente: cupom autorizado (com link do PDF) ou ainda em emissão. Cancelado, com erro ou inexistente: nada.
+  const publicNfce = s => {
+    const f = s.nfce; if (!f || s.canceled_at) return null;
+    if (f.status === 'authorized' && f.provider_ref) return { status: 'authorized', series: f.series, number: f.number, access_key: f.access_key, url: '/g/' + s.receipt_code + '/cupom' };
+    if (['pending', 'processing'].includes(f.status)) return { status: 'pending' };
+    return null;
+  };
+  // PDF do cupom guardado na memória (o mesmo link aberto várias vezes não vai à ACBr toda vez).
+  const pdfCache = new Map();
 
   // Comprovante público: só pelo código (8 caracteres aleatórios), sem dados de contato da cliente.
   app.get('/api/public/receipt/:code', rateLimit({ windowMs: 60000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false }), route(async (req, res) => {
@@ -36,9 +49,23 @@ export function registerWarranty(app, { q, auth, roles, route, bad, valid, audit
     res.set('Cache-Control', 'no-store').json({ code: s.receipt_code, store: s.network_name || s.store_name, unit: s.unit, sale_number: s.sale_number, sold_at: s.sold_at,
       total_cents: s.total_cents, canceled: !!s.canceled_at, customer_first_name: first, items: s.items,
       discount_cents: Number(s.discount_cents || 0), surcharge_cents: Number(s.surcharge_cents || 0), shipping_cents: Number(s.shipping_cents || 0), cashback_used_cents: Number(s.cashback_used_cents || 0), payment_method: s.payment_method, payments: s.payments || null, installments: s.installments || 1,
-      legal_name: s.legal_name || null, cnpj: s.cnpj || null, warranties: s.warranties, units: s.units, review_url: s.google_review_url || null });
+      legal_name: s.legal_name || null, cnpj: s.cnpj || null, warranties: s.warranties, units: s.units, review_url: s.google_review_url || null, nfce: publicNfce(s) });
   }));
   app.get('/g/:code', (_req, res) => res.sendFile('garantia.html', { root: 'public' }));
+  // Cupom fiscal (DANFE da NFC-e em PDF) pelo mesmo código do comprovante.
+  app.get('/g/:code/cupom', rateLimit({ windowMs: 60000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false }), route(async (req, res) => {
+    const code = String(req.params.code || '');
+    const s = /^[A-Za-z0-9]{8}$/.test(code) ? await saleView(code) : null;
+    const n = s && publicNfce(s);
+    if (!n || n.status !== 'authorized') return res.status(404).type('text/plain; charset=utf-8').send(n ? 'O cupom fiscal ainda está sendo emitido. Tente de novo em alguns minutos.' : 'Cupom fiscal não encontrado.');
+    let file = pdfCache.get(s.nfce.provider_ref);
+    if (!file) {
+      try { file = await acbrFile('/nfce/' + encodeURIComponent(s.nfce.provider_ref) + '/pdf'); }
+      catch { return res.status(502).type('text/plain; charset=utf-8').send('Não foi possível abrir o cupom fiscal agora. Tente de novo em alguns minutos.'); }
+      pdfCache.set(s.nfce.provider_ref, file); if (pdfCache.size > 200) pdfCache.delete(pdfCache.keys().next().value);
+    }
+    res.set({ 'Content-Type': file.type, 'Content-Disposition': `inline; filename="cupom-fiscal-${n.number}.pdf"`, 'Cache-Control': 'private, max-age=3600' }).send(file.buffer);
+  }));
 
   // Quiosque: consulta a garantia pelo código do comprovante (vale em qualquer unidade da rede).
   app.get('/api/store/warranty/:code', ...kioskStaff, route(async (req, res) => {

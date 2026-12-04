@@ -389,7 +389,8 @@
     if (disc.length) {
       const dt = disc.reduce((a, d) => a + d.discount_cents, 0);
       h += '<div class="alert yellow"><b>' + warn + plural(disc.length, 'venda com desconto', 'vendas com desconto') + ' ' + RANGES[range].word + '</b><p>' + brl(dt) + ' de desconto no total' + (disc.some(d => d.pct >= 40) ? '; ' + disc.filter(d => d.pct >= 40).length + ' com 40% ou mais' : '') + '.</p>'
-        + '<details><summary>Ver descontos</summary><ul>' + disc.map(d => '<li>' + safe(d.unit) + ' · venda nº ' + d.sale_number + ' · ' + safe(d.at) + (d.seller ? ' · ' + safe(d.seller) : '') + ' · <b>' + d.pct + '%</b> (' + brl(d.discount_cents) + ') · pago ' + brl(d.total_cents) + ' no ' + safe(METHOD[d.payment_method] || d.payment_method) + '</li>').join('') + '</ul></details></div>';
+        + '<details><summary>Ver descontos</summary><ul>' + disc.map(d => '<li>' + safe(d.unit) + ' · venda nº ' + d.sale_number + ' · ' + safe(d.at) + (d.seller ? ' · ' + safe(d.seller) : '') + ' · <b>' + d.pct + '%</b> (' + brl(d.discount_cents) + ') · pago ' + brl(d.total_cents) + ' no ' + safe(METHOD[d.payment_method] || d.payment_method)
+          + (d.auth === 'employee' ? ' · <b>funcionária</b>' + (d.auth_by ? ' (' + safe(d.auth_by) + ')' : '') : d.auth === 'supervisor' ? ' · <b>liberado por ' + safe(d.auth_by || 'supervisão') + '</b>' + (d.reason ? ': ' + safe(d.reason) : '') : d.wholesale ? ' · lojista ' + safe(d.wholesale) : '') + '</li>').join('') + '</ul></details></div>';
     }
     for (const u of low) h += '<div class="alert yellow"><b>' + warn + 'Estoque baixo em ' + safe(u.unit) + '</b><p>' + plural(u.products.length, 'peça que vende', 'peças que vendem') + ' com 1 unidade ou menos</p>'
       + '<details><summary>Ver peças</summary><ul>' + u.products.map(p => '<li>' + safe(p.name) + ' · estoque ' + p.stock_qty + ' · ' + p.sold_30d + ' vendida(s) em 30 dias</li>').join('') + '</ul></details></div>';

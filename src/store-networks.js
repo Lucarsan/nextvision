@@ -359,9 +359,9 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
       GROUP BY 1, 2 ORDER BY 3 DESC, 2`, [req.user.network_id, from, to, STORE_TZ, scope(req)]);
     // Descontos dados no período (o quiosque permite até 50%): para a supervisão acompanhar.
     const discounted = await q(`
-      SELECT coalesce(t.unit_label, t.name) unit, s.sale_number, s.total_cents, s.discount_cents, sl.name seller, s.payment_method,
+      SELECT coalesce(t.unit_label, t.name) unit, s.sale_number, s.total_cents, s.discount_cents, sl.name seller, s.payment_method, s.discount_auth, da.name discount_auth_name, s.discount_reason, s.wholesale_name,
              round(100.0 * s.discount_cents / nullif(s.total_cents - s.surcharge_cents - s.shipping_cents + s.discount_cents, 0))::int pct, to_char(s.created_at AT TIME ZONE $4, 'DD/MM HH24:MI') at
-      FROM sales s JOIN tenants t ON t.id = s.tenant_id LEFT JOIN users sl ON sl.id = s.seller_id
+      FROM sales s JOIN tenants t ON t.id = s.tenant_id LEFT JOIN users sl ON sl.id = s.seller_id LEFT JOIN users da ON da.id = s.discount_auth_by
       WHERE t.network_id = $1 AND ($5::uuid[] IS NULL OR t.id = ANY($5)) AND s.canceled_at IS NULL AND s.discount_cents > 0 AND (s.created_at AT TIME ZONE $4)::date BETWEEN $2::date AND $3::date
       ORDER BY s.created_at DESC LIMIT 200`, [req.user.network_id, from, to, STORE_TZ, scope(req)]);
     // Vendas de outro dia lançadas no período (boletas): para a supervisão acompanhar.
@@ -420,7 +420,8 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
       duplicates: dup.rows.map(d => ({ unit: d.unit, total_cents: d.total_cents, payment_method: d.payment_method, at: d.at, seconds: d.seconds })),
       canceled: canceled.rows.map(c => ({ unit: c.unit, sale_number: c.sale_number, seller: c.seller || '', total_cents: c.total_cents, reason: c.reason, canceled_by: c.canceled_by || '', at: c.at })),
       canceled_sellers: canceledSellers.rows.map(c => ({ unit: c.unit, seller: c.seller, seller_display: c.seller_display || null, count: c.count, total_cents: Number(c.total_cents), with_nfce: c.with_nfce })),
-      discounted: discounted.rows.map(d => ({ unit: d.unit, sale_number: d.sale_number, seller: d.seller || '', total_cents: d.total_cents, discount_cents: d.discount_cents, pct: d.pct, payment_method: d.payment_method, at: d.at })),
+      discounted: discounted.rows.map(d => ({ unit: d.unit, sale_number: d.sale_number, seller: d.seller || '', total_cents: d.total_cents, discount_cents: d.discount_cents, pct: d.pct, payment_method: d.payment_method, at: d.at,
+        auth: d.discount_auth || null, auth_by: d.discount_auth_name || null, reason: d.discount_reason || null, wholesale: d.wholesale_name || null })),
       backdated: backdated.rows,
       exchanges: exchanges.rows,
       low_stock: lowByUnit

@@ -17,7 +17,9 @@ import { registerServiceOrders } from './service-orders.js';
 import { matchParts, partKindFor, fold } from './part-match.js';
 import { registerInfinitePay } from './infinitepay.js';
 import bcrypt from 'bcryptjs';
+import rateLimit from 'express-rate-limit';
 import { pinOk, authorizerByPin } from './kiosk.js';
+import { loadPolicy, checkDiscountAuth, methodLimit } from './discount-policy.js';
 import { cancelSaleFiscal, salesFiscal } from './nfce-cancel.js';
 import { issueInBackground } from './nfce-issue.js';
 export const KIOSK_MAX_DISCOUNT_PCT = 50;
@@ -181,7 +183,8 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
     const { sales_enabled, ...rest } = t;
     const loyalty_unit = await loyaltyUnit({ query: q }, tid(req));
     const wholesale_rules = await networkRules(q, tid(req));
-    res.json({ enabled: true, wholesale_rules, infinitepay: await infinitePayOn(tid(req)), timezone: TZ, today_weekday: weekdayNow(), role: req.user.role, access_level: req.user.access_level, admin_free: !!req.user.admin_free, ...rest, loyalty_unit, cashback_percent: Number(rest.cashback_percent), review_link_base: reviewLinkBase() });
+    const discount_policy = await loadPolicy({ query: q }, tid(req));
+    res.json({ enabled: true, wholesale_rules, discount_policy, infinitepay: await infinitePayOn(tid(req)), timezone: TZ, today_weekday: weekdayNow(), role: req.user.role, access_level: req.user.access_level, admin_free: !!req.user.admin_free, ...rest, loyalty_unit, cashback_percent: Number(rest.cashback_percent), review_link_base: reviewLinkBase() });
   }));
   // Cashback: só o dono liga e define as regras (percentual, validade, limite de uso por compra, valor mínimo).
   app.patch('/api/store/sales/cashback', ...owner, route(async (req, res) => {
@@ -577,6 +580,14 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
         { before: old?.stock_qty ?? null, note: old?.stock_qty ? `Produto reativado: estoque recomeça do zero (tinha ${old.stock_qty})` : 'Produto reativado' });
       await audit(req, 'restore', 'product', r.rows[0].id); res.json(r.rows[0]);
     } catch (e) { if (!dupBarcode(e, res)) throw e; }
+  }));
+  // Caixa: confere a autorização de desconto (funcionária ou supervisão) antes de liberar o limite maior na tela.
+  // A venda manda a mesma autorização e o servidor confere de novo ao gravar.
+  app.post('/api/store/discount-auth/check', ...guard, rateLimit({ windowMs: 300000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false }), route(async (req, res) => {
+    const v = valid(z.object({ kind: z.enum(['employee', 'supervisor']), person_id: uuid.optional(), pin: z.string().regex(/^\d{4}$/), reason: z.string().trim().max(120).optional() }).strict(), req, res); if (!v) return;
+    const da = await checkDiscountAuth({ query: q }, bcrypt, tid(req), await loadPolicy({ query: q }, tid(req)), v);
+    if (!da || da.error) return bad(res, da?.status || 400, da?.error || 'Autorização inválida');
+    res.json({ kind: da.kind, name: da.name, max_pct: da.max_pct });
   }));
   app.get('/api/store/products/barcode/:code', ...guard, route(async (req, res) => {
     const code = String(req.params.code || '').trim();
@@ -1119,6 +1130,8 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       // Desconto lojista: CNPJ já consultado (ATIVO) em /api/store/wholesale/cnpj. O servidor calcula o desconto de cada
       // peça pela categoria da rede; não vai junto com desconto manual (por peça ou da venda).
       wholesale_cnpj: z.string().trim().max(30).optional(),
+      // Desconto acima do limite da forma de pagamento (rede com discount_policy): funcionária (PIN dela) ou supervisão (PIN + motivo).
+      discount_auth: z.object({ kind: z.enum(['employee', 'supervisor']), person_id: uuid.optional(), pin: z.string().regex(/^\d{4}$/), reason: z.string().trim().max(120).optional() }).strict().optional(),
       // Acréscimo (valor à parte) e frete: valores livres somados ao total da venda (o contrário do desconto).
       surcharge_cents: cents.optional(),
       shipping_cents: cents.optional(),
@@ -1454,7 +1467,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       // Itens: nome, código e custo vêm do cadastro; o preço é o do cadastro, a não ser que o vendedor
       // tenha mudado (unit_price_cents). O mesmo produto com o mesmo preço soma. O desconto geral é
       // distribuído entre os itens, para cada linha mostrar o valor de fato cobrado.
-      let items = [], total = v.total_cents, description = v.description, saleDisc = 0, ws = null;
+      let items = [], total = v.total_cents, description = v.description, saleDisc = 0, ws = null, discAuth = null;
       if (v.items) {
         const ids = [...new Set(v.items.filter(it => it.product_id).map(it => it.product_id))];
         const p = ids.length ? await c.query('SELECT id,name,barcode,price_cents,cost_cents,ask_variant,variant_stock,cashback,family FROM products WHERE tenant_id=$1 AND active AND id=ANY($2::uuid[])', [tid(req), ids]) : { rows: [], rowCount: 0 };
@@ -1518,11 +1531,21 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
         const itemDisc = items.reduce((a, x) => a + (x.item_disc || 0), 0);
         const badLine = items.find(x => x.item_disc && x.item_disc >= x.total_cents);
         if (badLine) { await c.query('ROLLBACK'); return bad(res, 400, `O desconto de "${badLine.name}" não pode ser igual ou maior que o valor dela`); }
-        // Quiosque: desconto até 50% em qualquer forma de pagamento (Audace, 27/11: Black Friday até 40%, funcionária 50%).
-        // Vale para cada peça e para a venda toda (peças + desconto da venda).
-        const overLine = req.user.kiosk && items.find(x => x.item_disc > Math.floor(x.total_cents * KIOSK_MAX_DISCOUNT_PCT / 100));
-        if (overLine) { await c.query('ROLLBACK'); return bad(res, 403, `Desconto acima do limite em "${overLine.name}": até ${KIOSK_MAX_DISCOUNT_PCT}% da peça`); }
-        if (req.user.kiosk && itemDisc + disc > Math.floor(gross * KIOSK_MAX_DISCOUNT_PCT / 100)) { await c.query('ROLLBACK'); return bad(res, 403, `Desconto acima do limite: até ${KIOSK_MAX_DISCOUNT_PCT}% da venda`); }
+        // Quiosque: limite de desconto. Sem regra da rede: até 50% em qualquer forma. Com regra (Audace, 04/12): o % da
+        // forma de pagamento (dinheiro 10%, Pix 5%, cartão 0%), funcionária até 50% ou livre com o PIN da supervisão.
+        // Lojista (CNPJ) segue a tabela por categoria. Vale para cada peça e para a venda toda (peças + desconto da venda).
+        if (req.user.kiosk && (itemDisc + disc > 0 || v.discount_auth)) {
+          const policy = await loadPolicy(c, tid(req));
+          const da = await checkDiscountAuth(c, bcrypt, tid(req), policy, v.discount_auth);
+          if (da?.error) { await c.query('ROLLBACK'); return bad(res, da.status, da.error); }
+          const methods = v.payments ? [...new Set(v.payments.map(p => p.method))] : [v.payment_method].filter(Boolean);
+          const maxPct = ws ? KIOSK_MAX_DISCOUNT_PCT : da ? da.max_pct : methodLimit(policy, methods);
+          const why = ws || da || !policy ? '' : ' (' + methods.map(m => ({ cash: 'dinheiro', pix: 'Pix', debit: 'débito', credit: 'crédito' }[m] || 'esta forma') + ' ' + (policy.by_method[m] ?? 0) + '%').join(', ') + '; acima disso: funcionária ou supervisão)';
+          const overLine = items.find(x => x.item_disc > Math.floor(x.total_cents * maxPct / 100));
+          if (overLine && !ws) { await c.query('ROLLBACK'); return bad(res, 403, `Desconto acima do limite em "${overLine.name}": até ${maxPct}% da peça${why}`); }
+          if (itemDisc + disc > Math.floor(gross * maxPct / 100)) { await c.query('ROLLBACK'); return bad(res, 403, `Desconto acima do limite: até ${maxPct}% da venda${why}`); }
+          discAuth = da;
+        }
         for (const x of items) if (x.item_disc) x.total_cents -= x.item_disc;
         const net = gross - itemDisc;
         total = net - disc;
@@ -1603,6 +1626,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       if (v.payments) { sale.payments = v.payments; await c.query('UPDATE sales SET payments=$2 WHERE id=$1', [sale.id, JSON.stringify(v.payments)]); }
       if (extras) { await c.query('UPDATE sales SET surcharge_cents=$2,shipping_cents=$3 WHERE id=$1', [sale.id, surcharge, shipping]); sale.surcharge_cents = surcharge; sale.shipping_cents = shipping; }
       if (ws) { await c.query('UPDATE sales SET wholesale_cnpj=$2,wholesale_name=$3 WHERE id=$1', [sale.id, ws.cnpj, ws.name]); sale.wholesale_cnpj = ws.cnpj; sale.wholesale_name = ws.name; }
+      if (discAuth) await c.query('UPDATE sales SET discount_auth=$2,discount_auth_by=$3,discount_reason=$4 WHERE id=$1', [sale.id, discAuth.kind, discAuth.by, discAuth.reason]);
       sale.receipt_code = (await c.query('UPDATE sales SET receipt_code=$2 WHERE id=$1 RETURNING receipt_code', [sale.id, newReceiptCode()])).rows[0].receipt_code;
       if (tefRows.length) {
         await c.query('UPDATE tef_transactions SET sale_id=$1 WHERE id=ANY($2::uuid[]) AND tenant_id=$3', [sale.id, tefRows.map(t => t.id), tid(req)]);

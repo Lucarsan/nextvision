@@ -73,6 +73,7 @@
   .disc{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;flex-wrap:wrap}
   .cb.cr{background:#eef1fb;color:#2f4a8f}
   .backrow{margin:0 0 10px}.backwarn{background:#fff6df;border:1px solid #f0d58a;color:#7a5a00;border-radius:8px;padding:8px 10px;font-size:12.5px;margin:0 0 10px}
+  .discrule{margin-top:6px;font-size:12px;color:var(--muted)}.discrule .da{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.discrule .da button{border:1px solid var(--line,#e2ded6);background:#fff;border-radius:999px;padding:3px 9px;font-size:12px;cursor:pointer;color:var(--ink)}.discrule .on{color:var(--green);font-weight:600}.discrule input{border:1px solid #dcd8cd;border-radius:8px;padding:5px 8px;font-size:13px;flex:1;min-width:160px}
   .discq{display:inline-flex;gap:4px;flex-wrap:wrap}.discq button{border:1px solid var(--line,#e2ded6);background:#fff;border-radius:999px;padding:3px 9px;font-size:12px;cursor:pointer;color:var(--ink)}.discq button.on{background:var(--green-bg);color:var(--green);border-color:transparent;font-weight:600}
   .msg{margin:10px 0 0;font-weight:600;min-height:18px}.msg.err{color:var(--red)}.msg.ok{color:var(--green)}
   .done{background:var(--green-bg);border-radius:10px;padding:14px;margin-top:12px}.done strong{color:var(--green)}
@@ -306,6 +307,7 @@
                   <span class="money sm" id="discPctBox"><input id="discPct" type="number" min="0" max="50" step="1" inputmode="numeric" placeholder="0" autocomplete="off"><span>%</span></span>
                   <span class="money sm" id="discBrlBox" hidden><span>R$</span><input id="discBrl" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-label="Desconto em reais"></span></span></div>
               <div class="discq" id="discQuick"><button type="button" data-p="5">5%</button><button type="button" data-p="10">10%</button><button type="button" data-p="20">20%</button><button type="button" data-p="25">25%</button><button type="button" data-p="30">30%</button><button type="button" data-p="40">40%</button><button type="button" data-p="50">50%</button></div>
+              <div class="discrule" id="discRule" hidden></div>
             </div>
             <div class="prow"><label for="addBrl">Acréscimo</label><span class="money"><span>R$</span><input id="addBrl" inputmode="decimal" autocomplete="off" placeholder="0,00"></span></div>
             <div class="prow"><label for="shipBrl">Frete</label><span class="money"><span>R$</span><input id="shipBrl" inputmode="decimal" autocomplete="off" placeholder="0,00"></span></div>
@@ -622,13 +624,23 @@
   const setNicks = (names, list) => { NICK = { ...(names || {}) }; for (const x of list || []) { if (x.display_name) NICK[x.name] = x.display_name; else if (!(names || {})[x.name]) delete NICK[x.name]; } };
   let isKiosk = false, unit = null, sellers = [], cfg = {}, items = [], customer = null, method = 'credit', seller = null, sellerPin = '';
   const subtotal = () => items.reduce((a, x) => a + x.price_cents * x.qty, 0);
-  // Desconto em % na hora do pagamento: até 50% em qualquer forma (o servidor confere o mesmo limite).
-  const DISC_MAX = 50;
+  // Limite do desconto (o servidor confere o mesmo). Sem regra da rede: até 50% em qualquer forma.
+  // Com regra (cfg.discount_policy, Audace 04/12): o % da forma de pagamento (dinheiro 10%, Pix 5%, cartão 0%);
+  // acima disso, desconto de funcionária (PIN dela) ou liberado pela supervisão (PIN + motivo): discAuth.
+  let discAuth = null;
+  const policy = () => cfg.discount_policy || null;
+  const PAYW = { cash: 'dinheiro', pix: 'Pix', debit: 'débito', credit: 'crédito', other: 'outros' };
+  const DISC_MAX_DEF = 50;
+  const dMax = () => {
+    const p = policy(); if (ws || !p) return DISC_MAX_DEF; if (discAuth) return discAuth.max_pct;
+    const ms = typeof paidByCredit === 'function' && items.length && paidByCredit() ? ['other'] : payMethods();
+    return Math.min(...ms.map(m => p.by_method[m] ?? 0));
+  };
   // Desconto por peça (ex.: só no brinco): em % ou em R$, sobre a linha (preço × quantidade), até 50% da peça.
   // O desconto da venda (embaixo, no pagamento) vale sobre o que sobrou; os dois juntos vão até 50% da venda.
   const lineGross = x => x.price_cents * x.qty;
   const itemDiscRaw = x => { const t = String(x.dVal || '').trim(); if (!t) return 0; const n = Number(t.replace(/\./g, '').replace(',', '.')) || 0; return Math.max(0, x.dMode === 'brl' ? Math.round(n * 100) : Math.floor(lineGross(x) * Math.floor(n) / 100)); };
-  const itemDiscMax = x => Math.floor(lineGross(x) * DISC_MAX / 100);
+  const itemDiscMax = x => Math.floor(lineGross(x) * dMax() / 100);
   // Desconto lojista: CNPJ consultado e ATIVO; cada peça leva o % da categoria (tabela da rede, a mesma do servidor).
   // Não soma com desconto manual: enquanto está ligado, os descontos por peça e da venda ficam escondidos.
   let ws = null;
@@ -639,9 +651,10 @@
   const itemDisc = x => ws ? wsDisc(x) : Math.min(itemDiscRaw(x), itemDiscMax(x));
   const itemsDisc = () => items.reduce((a, x) => a + itemDisc(x), 0);
   const net = () => subtotal() - itemsDisc();
-  const discPct = () => Math.max(0, Math.min(DISC_MAX, Math.floor(Number($('discPct').value) || 0)));
+  const pctCap = () => policy() && !ws ? 100 : DISC_MAX_DEF;
+  const discPct = () => Math.max(0, Math.min(pctCap(), Math.floor(Number($('discPct').value) || 0)));
   let discMode = 'pct';
-  const discMax = () => Math.max(0, Math.floor(subtotal() * DISC_MAX / 100) - itemsDisc());
+  const discMax = () => Math.max(0, Math.floor(subtotal() * dMax() / 100) - itemsDisc());
   const discBrlCents = () => Math.max(0, Math.round((Number(String($('discBrl').value).replace(/\./g, '').replace(',', '.')) || 0) * 100));
   // Em R$: até 50% da venda (passou disso, vale o máximo e a tela avisa).
   const discountCents = () => ws ? 0 : Math.min(discMode === 'brl' ? discBrlCents() : Math.floor(net() * discPct() / 100), discMax());
@@ -704,7 +717,7 @@
       const box = ws ? '<span class="wsl">Lojista · ' + safe(wr ? wr.label + ' ' + wr.percent + '%' : 'sem desconto') + (d ? ' · − ' + brl(d) : '') + '</span>'
         : x.dOpen ? '<div class="idisc">Desconto nesta peça <span class="dmode"><button type="button" data-dm="' + i + '" data-d="pct"' + (x.dMode !== 'brl' ? ' class="on"' : '') + '>%</button><button type="button" data-dm="' + i + '" data-d="brl"' + (x.dMode === 'brl' ? ' class="on"' : '') + '>R$</button></span>'
         + '<input data-di="' + i + '" inputmode="decimal" autocomplete="off" placeholder="' + (x.dMode === 'brl' ? '0,00' : '0') + '" value="' + safe(x.dVal || '') + '">'
-        + (over ? '<span class="bad">máx. ' + DISC_MAX + '%: ' + brl(itemDiscMax(x)) + '</span>' : d ? '<span>− ' + brl(d) + '</span>' : '') + '<button type="button" class="x" data-dx="' + i + '" aria-label="Tirar desconto da peça">×</button></div>'
+        + (over ? '<span class="bad">máx. ' + dMax() + '%: ' + brl(itemDiscMax(x)) + '</span>' : d ? '<span>− ' + brl(d) + '</span>' : '') + '<button type="button" class="x" data-dx="' + i + '" aria-label="Tirar desconto da peça">×</button></div>'
         : '<button type="button" class="dlink" data-do="' + i + '">+ desconto nesta peça</button>';
       return '<tr><td class="code">' + safe(x.barcode || '—') + '</td><td>' + safe(x.name) + box + '</td><td><span class="qty"><button type="button" data-dec="' + i + '">−</button>' + x.qty + '<button type="button" data-inc="' + i + '">+</button></span></td><td class="n">' + (d ? '<span class="was">' + brl(lineGross(x)) + '</span>' : '') + '<strong>' + brl(lineGross(x) - d) + '</strong></td><td><button type="button" class="x" data-del="' + i + '" aria-label="Tirar">×</button></td></tr>';
     }).join('');
@@ -722,7 +735,8 @@
     document.querySelectorAll('[data-inc]').forEach(b => b.onclick = () => { items[+b.dataset.inc].qty++; draw(); });
     document.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => { const x = items[+b.dataset.dec]; if (x.qty > 1) x.qty--; else items.splice(+b.dataset.dec, 1); draw(); });
     $('pay').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === method));
-    if (Number($('discPct').value) > DISC_MAX) $('discPct').value = DISC_MAX;
+    if (Number($('discPct').value) > pctCap()) $('discPct').value = pctCap();
+    drawDiscRule();
     $('discPctBox').hidden = discMode !== 'pct'; $('discBrlBox').hidden = discMode !== 'brl';
     $('splitAdd').onclick = () => { if (splitRows.length < 6) { splitRows.push({ method: 'credit', cents: 0 }); draw(); } };
   $('discMode').querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === discMode));
@@ -735,7 +749,7 @@
     drawWs();
     $('sumDiscR').hidden = !discountCents() && !over;
     $('sumDiscL').textContent = 'Desconto da venda' + (discountCents() && net() ? ' (' + (discMode === 'pct' ? discPct() : (Math.round(discountCents() * 1000 / net()) / 10).toString().replace('.', ',')) + '%)' : '');
-    $('discInfo').textContent = over ? 'Máximo de ' + DISC_MAX + '%: − ' + brl(discMax()) : discountCents() ? '− ' + brl(discountCents()) : '';
+    $('discInfo').textContent = over ? 'Máximo de ' + dMax() + '%' + (policy() && !discAuth ? ' no ' + payMethods().map(m => PAYW[m] || m).join(' + ') : '') + ': − ' + brl(discMax()) : discountCents() ? '− ' + brl(discountCents()) : '';
     $('discInfo').style.fontWeight = over ? '600' : '';
     $('discQuick').querySelectorAll('[data-p]').forEach(b => b.classList.toggle('on', discMode === 'pct' && Number(b.dataset.p) === discPct() && discPct() > 0));
     const back = $('backOn').checked;
@@ -962,6 +976,32 @@
     $('rvBody').innerHTML = reviewHtml(); $('rvDlg').showModal(); $('rvOk').focus();
   };
 
+  // Regra de desconto da rede: mostra o limite da forma de pagamento e os botões de funcionária / supervisão.
+  let discAsk = null; // 'emp' (escolher a funcionária) ou 'sup' (motivo + PIN)
+  function drawDiscRule() {
+    const p = policy(), el = $('discRule'); el.hidden = !p || !!ws; if (el.hidden) return;
+    const ORD = ['cash', 'pix', 'debit', 'credit', 'other'], rule = Object.entries(p.by_method).filter(([, v]) => v > 0).sort((a, b) => ORD.indexOf(a[0]) - ORD.indexOf(b[0])).map(([m, v]) => v + '% no ' + (PAYW[m] || m)).join(', ');
+    let h = discAuth ? '<span class="on">' + (discAuth.kind === 'employee' ? 'Desconto de funcionária (' + safe(short(discAuth.name)) + '): até ' + discAuth.max_pct + '%' : 'Liberado pela supervisão (' + safe(short(discAuth.name)) + '): ' + safe(discAuth.reason)) + '</span> <button type="button" class="linkbtn" id="daOff">tirar</button>'
+      : 'Cliente: ' + (rule || 'sem desconto') + '; cartão sem desconto.';
+    if (!discAuth && discAsk === 'emp') h += '<div class="da"><span>Qual funcionária está comprando?</span>' + sellers.map(x => '<button type="button" data-de="' + safe(x.id) + '">' + safe(short(x.name)) + '</button>').join('') + '<button type="button" class="linkbtn" data-dback>voltar</button></div>';
+    else if (!discAuth && discAsk === 'sup') h += '<div class="da"><input id="daWhy" maxlength="120" placeholder="Motivo (ex.: peça com avaria)"><button type="button" id="daSupGo">Pedir PIN da supervisão</button><button type="button" class="linkbtn" data-dback>voltar</button></div>';
+    else if (!discAuth) h += '<div class="da">' + (p.employee_max ? '<button type="button" id="daEmp">Desconto de funcionária (até ' + p.employee_max + '%)</button>' : '') + (p.supervisor_free ? '<button type="button" id="daSup">Desconto liberado pela supervisão</button>' : '') + '</div>';
+    if (el.dataset.h === h) return; const why = $('daWhy')?.value || ''; el.dataset.h = h; el.innerHTML = h; if ($('daWhy')) $('daWhy').value = why;
+    const set = a => { discAuth = a; discAsk = null; el.dataset.h = ''; draw(); };
+    if ($('daOff')) $('daOff').onclick = () => set(null);
+    if ($('daEmp')) $('daEmp').onclick = () => { discAsk = 'emp'; el.dataset.h = ''; drawDiscRule(); };
+    if ($('daSup')) $('daSup').onclick = () => { discAsk = 'sup'; el.dataset.h = ''; drawDiscRule(); $('daWhy')?.focus(); };
+    el.querySelectorAll('[data-dback]').forEach(b => b.onclick = () => { discAsk = null; el.dataset.h = ''; drawDiscRule(); });
+    el.querySelectorAll('[data-de]').forEach(b => b.onclick = () => {
+      const who = sellers.find(x => x.id === b.dataset.de); let r;
+      askPin(who, () => set({ kind: 'employee', person_id: who.id, pin: r.pin, name: r.name, max_pct: r.max_pct }), async pin => { r = { ...(await api('/store/discount-auth/check', 'POST', { kind: 'employee', person_id: who.id, pin })), pin }; });
+    });
+    if ($('daSupGo')) $('daSupGo').onclick = () => {
+      const reason = $('daWhy').value.trim(); if (reason.length < 3) { $('daWhy').focus(); $('daWhy').placeholder = 'Escreva o motivo (ex.: peça com avaria)'; return; }
+      let r; askPin({ name: 'Supervisão' }, () => set({ kind: 'supervisor', pin: r.pin, name: r.name, max_pct: r.max_pct, reason }), async pin => { r = { ...(await api('/store/discount-auth/check', 'POST', { kind: 'supervisor', pin, reason })), pin }; });
+    };
+  }
+
   // ---------- Finalizar ----------
   async function finishSale() {
     $('finish').disabled = true; $('saleMsg').textContent = ''; $('saleMsg').className = 'msg';
@@ -969,6 +1009,7 @@
     if (ws) body.wholesale_cnpj = ws.cnpj;
     if (method === 'split') { const m = splitMerged(); delete body.payment_method; if (m.length === 1) { body.payment_method = m[0].method; if (m[0].installments) body.installments = m[0].installments; } else body.payments = m; }
     if (discountCents()) body.discount_cents = discountCents();
+    if (discAuth && !ws && (discountCents() || itemsDisc())) body.discount_auth = { kind: discAuth.kind, pin: discAuth.pin, ...(discAuth.person_id ? { person_id: discAuth.person_id } : {}), ...(discAuth.reason ? { reason: discAuth.reason } : {}) };
     if (addCents()) body.surcharge_cents = addCents();
     if (shipCents()) body.shipping_cents = shipCents();
     if (cbUseCents()) body.cashback_use_cents = cbUseCents();
@@ -1057,7 +1098,7 @@
       }
       if (r.sale.nfce) watchNfce(r.sale.id);
       loadMoves(); $('printRc').onclick = () => printSale(r.sale.id); $('newSale').onclick = resetSale; if (soldTx) $('tefRcBtn').onclick = () => showTefReceipt(soldTx.id);
-      items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; $('tefBox').hidden = true;
+      items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; discAuth = null; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; $('tefBox').hidden = true;
       draw(); $('finish').disabled = true;
     } catch (e) {
       $('saleMsg').textContent = (paidTx ? 'O pagamento foi APROVADO no pinpad, mas a venda não gravou: ' : '') + e.message + (paidTx ? ' Corrija e toque em Finalizar de novo (não cobra outra vez).' : '');
@@ -1099,7 +1140,7 @@
   }
   function resetSale() {
     nfWatch++;
-    items = []; ws = null; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; hideDone(); $('st1').classList.remove('done');
+    items = []; ws = null; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; discAuth = null; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; hideDone(); $('st1').classList.remove('done');
     $('custClear').onclick(); cfFill('nc'); $('newCust').hidden = true; draw(); $('scan').focus();
   }
 

@@ -83,7 +83,7 @@ test('estorno: ATK, data e via do estorno vêm de "receipt" ou do topo', async (
 test('erros do pinpad em português, dizendo que nada foi cobrado', () => {
   const t = interpretSlim('card', 400, { responseCode: 'N012', messageDisplay: '', responseReason: 'The maximum time stipulated for the operation has expired' });
   assert.equal(t.status, 'error'); assert.equal(t.error_code, 'N012');
-  assert.equal(t.message, 'Tempo esgotado: a cliente não passou o cartão a tempo. Nada foi cobrado');
+  assert.equal(t.message, 'Tempo esgotado: a cliente não passou o cartão a tempo. Nada foi cobrado. Clique em Finalizar de novo só com o cartão já na mão da cliente');
   assert.match(interpretSlim('card', 400, { responseCode: 'N013', responseReason: 'Operation canceled by the cardholder.' }).message, /^Cancelado no pinpad/);
   assert.match(interpretSlim('pix_created', 400, { responseCode: 'N100', responseReason: 'Image qrcode01 was not found on pinpad' }).message, /QR Code do Pix/);
   assert.match(interpretSlim('pix_created', 400, { responseCode: 'G400', responseReason: 'You do not have a pix key to make Pix payments' }).message, /chave Pix/);

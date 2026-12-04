@@ -47,7 +47,7 @@ const pick = (o, ...keys) => {
 // Visto em produção (dez/2026): N012 tempo esgotado, N013 cancelado no pinpad, N100 pinpad sem a imagem do QR, G400 conta sem chave Pix.
 // Em todos, nada foi cobrado (não veio identificador da transação).
 const FRIENDLY = {
-  N012: 'Tempo esgotado: a cliente não passou o cartão a tempo. Nada foi cobrado',
+  N012: 'Tempo esgotado: a cliente não passou o cartão a tempo. Nada foi cobrado. Clique em Finalizar de novo só com o cartão já na mão da cliente',
   N013: 'Cancelado no pinpad. Nada foi cobrado',
   N100: 'O pinpad não conseguiu mostrar o QR Code do Pix. Nada foi cobrado',
   G400: 'A conta Stone desta unidade não tem chave Pix cadastrada (criar no app da Stone). Nada foi cobrado',
@@ -83,7 +83,9 @@ export function interpretSlim(kind, http, body) {
       };
     }
     // DECL = recusada pelo emissor/Stone. Demais (TECH, N404 pinpad, N401 vencido, G002 sem ativação) = erro.
-    if (code === 'N404' || code === 'G999') return { status: 'error', error_code: code, message: 'pinpad desconectado ou em outra entrada USB (' + code + '). Clique em Finalizar de novo: o caixa procura o pinpad sozinho' };
+    if (code === 'N404') return { status: 'error', error_code: code, message: 'pinpad desconectado ou em outra entrada USB (' + code + '). Clique em Finalizar de novo: o caixa procura o pinpad sozinho' };
+    // G999 costuma vir logo depois de um tempo esgotado: o pinpad ainda não voltou à tela inicial.
+    if (code === 'G999') return { status: 'error', error_code: code, message: 'O pinpad não estava pronto (G999), ainda voltando da tentativa anterior. Espere 10 segundos e clique em Finalizar de novo; se repetir, tire e recoloque o cabo USB do pinpad' };
     if (code === 'DECL') return { status: 'declined', error_code: code, message: display || reason || 'Pagamento recusado' };
     return { status: 'error', error_code: code, message: errorMessage(code, display, reason, http === 200 ? 'Erro no pinpad: resposta sem identificador da transação' : 'Erro no pinpad') };
   }

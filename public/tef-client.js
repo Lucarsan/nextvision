@@ -1,7 +1,7 @@
 // Ficou Pronto · TEF Stone (AutoTEF) no caixa do quiosque.
 // O navegador fala com o AutoTEF Slim do PC da loja (padrão http://127.0.0.1:8000) e informa cada passo ao servidor.
 // Modo "simulator": um pinpad de mentira dentro da página, para treinar e testar o fluxo sem a Stone.
-//   Valores de teste no simulador (centavos finais): ,51 recusa · ,52 erro do pinpad · ,53 sem resposta · ,61 Pix expira.
+//   Valores de teste no simulador (centavos finais): ,51 recusa · ,52 erro do pinpad · ,53 sem resposta · ,54 G999 na 1ª tentativa · ,61 Pix expira.
 (function () {
   const SIM_SERIAL = 'SIM-PPC930';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -9,7 +9,7 @@
 
   // Pinpad simulado: responde como o Slim (mesmas rotas e campos da documentação).
   function simulator() {
-    let active = false; const pix = new Map();
+    let active = false, g999 = false; const pix = new Map();
     const res = (status, body) => ({ status, body });
     return async (path, body) => {
       await sleep(path === '/api/Healthcheck' ? 50 : 700);
@@ -21,6 +21,7 @@
         if (tail === 51) return res(400, { responseCode: 'DECL', responseReason: '1016', messageDisplay: 'Não autorizada' });
         if (tail === 52) return res(400, { responseCode: 'TECH', responseReason: '9109', messageDisplay: 'Erro no sistema' });
         if (tail === 53) throw new TypeError('Failed to fetch (simulado)');
+        if (tail === 54 && !g999) { g999 = true; return res(400, { responseCode: 'G999', responseReason: 'Undefined Error.', messageDisplay: '' }); }
         const atk = String(Date.now()) + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
         const brand = body.accountType === 'debit' ? 'VISA DEBITO' : 'MASTER CREDITO';
         return res(200, { acquirerTransactionKey: atk, authorisationCode: String(100000 + Math.floor(Math.random() * 899999)), amount: cents, brandName: brand, productBrandCard: brand.split(' ')[0],
@@ -65,6 +66,13 @@
     let serial = null;
     const code = b => (b && (b.responseCode || b.ResponseCode)) || '';
     const hint = 'Confira se o pinpad está no USB e se o programa AutoTEF (Slim) está rodando neste computador.';
+    // Depois de uma cobrança que não passou (tempo esgotado N012, cancelada, G999), o pinpad leva alguns segundos
+    // para voltar à tela inicial; chamar nesse intervalo devolve G999 (visto em Maracanaú e Aquiraz, 04/12/2026).
+    // O caixa espera esse tempo sozinho e tenta de novo antes de mostrar erro.
+    const D = Object.assign({ settle: 8000, settleOk: 2000, retry: 3000, quickFail: 5000 }, cfg.delays || {});
+    let busyUntil = 0;
+    const settle = r => { busyUntil = Date.now() + (r && r.status === 200 ? D.settleOk : D.settle); };
+    const busyCode = c => c === 'G999';
 
     // Porta do pinpad: o Windows pode trocar o número (COM7 → COM8) quando o cabo vai para outra entrada USB.
     // A ativação tenta a porta que funcionou da última vez neste PC, depois a da central e, por fim, deixa o
@@ -90,12 +98,22 @@
       throw Error(code(last && last.body) === 'N404' ? 'Pinpad não encontrado em nenhuma porta. ' + hint : 'Não foi possível ativar o pinpad (' + (code(last && last.body) || (last && last.status)) + '). ' + hint);
     }
     // Garante o Slim ativado (Stone Code + pinpad). Chamado antes de cada cobrança.
-    async function ready() {
+    async function ready(onStep) {
+      const wait = busyUntil - Date.now();
+      if (wait > 0) { onStep && onStep('Esperando o pinpad voltar à tela inicial…'); await sleep(wait); }
       let h;
-      try { h = await call('/api/Healthcheck', undefined, 8000); } catch { throw Error('O pinpad não respondeu. ' + hint); }
+      for (let i = 0; ; i++) {
+        try { h = await call('/api/Healthcheck', undefined, 8000); } catch { throw Error('O pinpad não respondeu. Nada foi cobrado. ' + hint); }
+        if (h.status === 200 || !busyCode(code(h.body)) || i >= 2) break;
+        onStep && onStep('O pinpad ainda está voltando da tentativa anterior. Aguarde…');
+        await sleep(D.retry);
+      }
       if (h.status === 200 && serial) return;
-      if (h.status !== 200 && code(h.body) !== 'G002' && code(h.body) !== 'N404') throw Error('Pinpad com problema (' + (code(h.body) || h.status) + '). ' + hint);
-      await activate();
+      const c = code(h.body);
+      if (h.status !== 200 && c !== 'G002' && c !== 'N404' && !busyCode(c)) throw Error('Pinpad com problema (' + (c || h.status) + '). Nada foi cobrado. ' + hint);
+      // G999 que não passou esperando: ativa de novo (procura a porta do pinpad), como se o cabo tivesse trocado de entrada.
+      try { await activate(); }
+      catch (e) { throw busyCode(c) ? Error('O pinpad não respondeu (' + c + '). Nada foi cobrado. Tire e recoloque o cabo USB do pinpad, espere 10 segundos e clique em Finalizar de novo.') : e; }
     }
     // Inicialização manual (logon + carga de tabelas): força uma nova ativação do pinpad.
     const initialize = () => activate();
@@ -105,25 +123,34 @@
 
     // Cartão (crédito/débito). onStep(texto) atualiza a tela. Devolve a cobrança como o servidor registrou.
     async function payCard(method, amount_cents, installments, onStep) {
-      onStep && onStep('Conectando ao pinpad…');
-      await ready();
-      const tx = await api('/store/tef/transactions', 'POST', { method, amount_cents, installments });
-      onStep && onStep('Insira, passe ou aproxime o cartão no pinpad (' + (method === 'debit' ? 'débito' : 'crédito') + ')…');
-      let r;
-      try {
-        r = await call('/api/Pay', { amount: reais(amount_cents), accountType: method, installment: installments > 1 ? { type: 2, number: installments } : { type: 1, number: 0 }, hasAlcoholicDrink: false }, 180000);
-      } catch { return report(tx.id, 'lost', null); }
-      lostPinpad(r);
-      return report(tx.id, 'card', r);
+      for (let attempt = 0; ; attempt++) {
+        onStep && onStep('Conectando ao pinpad…');
+        await ready(onStep);
+        const tx = await api('/store/tef/transactions', 'POST', { method, amount_cents, installments });
+        onStep && onStep('Insira, passe ou aproxime o cartão no pinpad (' + (method === 'debit' ? 'débito' : 'crédito') + ')…');
+        let r; const t0 = Date.now();
+        try {
+          r = await call('/api/Pay', { amount: reais(amount_cents), accountType: method, installment: installments > 1 ? { type: 2, number: installments } : { type: 1, number: 0 }, hasAlcoholicDrink: false }, 180000);
+        } catch { settle(null); return report(tx.id, 'lost', null); }
+        settle(r); lostPinpad(r);
+        const res = await report(tx.id, 'card', r);
+        // G999 na hora (o pinpad nem chegou a pedir o cartão): tenta de novo sozinho, uma vez, depois de esperar o pinpad.
+        if (attempt === 0 && r.status !== 200 && busyCode(code(r.body)) && Date.now() - t0 < D.quickFail && res && res.status === 'error') {
+          onStep && onStep('O pinpad não estava pronto. Tentando de novo…');
+          continue;
+        }
+        return res;
+      }
     }
 
     // Pix dinâmico no pinpad: gera o QR (mostrado também na tela do caixa) e espera o pagamento.
     async function payPix(amount_cents, onQr, onStep, expiresIn = 300) {
       onStep && onStep('Gerando o Pix…');
-      await ready();
+      await ready(onStep);
       const tx = await api('/store/tef/transactions', 'POST', { method: 'pix', amount_cents });
       let r;
-      try { r = await call('/api/Pix/Pay', { amount: reais(amount_cents), expiresIn }, 30000); } catch { return report(tx.id, 'lost', null); }
+      try { r = await call('/api/Pix/Pay', { amount: reais(amount_cents), expiresIn }, 30000); } catch { settle(null); return report(tx.id, 'lost', null); }
+      if (r.status !== 200) { settle(r); lostPinpad(r); }
       let cur = await report(tx.id, 'pix_created', r);
       if (cur.status !== 'pending') return cur;
       // A tela do caixa mostra o QR (e o copia e cola); o pinpad mostra o mesmo QR, se tiver tela para isso.
@@ -136,8 +163,10 @@
         const c = code(s.body);
         if (s.status === 200 && c !== '0000') { await sleep(2000); continue; } // ainda aguardando
         if (s.status !== 200 && c !== 'C207') { await sleep(3000); continue; }
+        settle(s);
         return report(tx.id, 'pix_status', s);
       }
+      settle(null);
       return report(tx.id, 'lost', null); // fica pendente: o Pix ainda pode ter sido pago
     }
 
@@ -145,9 +174,10 @@
     async function reverse(txId, onStep) {
       const d = await api('/store/tef/transactions/' + txId + '/cancel-data');
       onStep && onStep('Estornando no pinpad… Se ele pedir o cartão, use o MESMO da compra.');
-      await ready();
+      await ready(onStep);
       let r;
-      try { r = await call('/api/Cancel/', d.request, 180000); } catch { throw Error('O pinpad não respondeu ao estorno. A cobrança continua em Pendências do pinpad.'); }
+      try { r = await call('/api/Cancel/', d.request, 180000); } catch { settle(null); throw Error('O pinpad não respondeu ao estorno. A cobrança continua em Pendências do pinpad.'); }
+      settle(r);
       if (r.status !== 200) throw Error('Estorno não feito no pinpad (' + (code(r.body) || r.status) + '). A cobrança continua em Pendências do pinpad.');
       return api('/store/tef/transactions/' + txId + '/reversed', 'POST', { body: r.body && typeof r.body === 'object' && !Array.isArray(r.body) ? r.body : null });
     }

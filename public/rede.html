@@ -125,6 +125,7 @@
     .wm{margin:0;flex:1}.wm b{font-size:24px}.unit{margin:0;width:100%;order:3}.nav{order:4;width:100%;flex-direction:row;overflow-x:auto}.nav a{white-space:nowrap}.who{margin:0}.who strong{display:none}.who button{margin:0}
     main{padding:20px 14px 40px}.kpis{gap:10px}.kpi{padding:14px}.kpi strong{font-size:22px}
   }
+  .dr{border:1px solid #e4e0d6;border-radius:10px;padding:12px;margin:10px 0}.dr h4{margin:0 0 4px;font-size:15px}.dr .big{font-size:18px;font-weight:700;margin:6px 0}.dr .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.dr input{width:92px;font-size:18px;letter-spacing:6px;text-align:center;padding:6px;border:1px solid #ccc;border-radius:8px}.dr .ok{background:#2f6b45;color:#fff;border-color:#2f6b45}.dr .no{color:#9b2c2c}.dr .m{font-size:13px;margin:6px 0 0}
 </style>
 </head>
 <body>
@@ -274,6 +275,11 @@
 </div>
 <script src="/billing-banner.js?v=2"></script>
 <script src="/label-print.js?v=1"></script>
+      <dialog id="drDlg" style="max-width:560px;width:calc(100% - 32px);border:1px solid #ddd;border-radius:12px;padding:18px">
+          <h3 style="margin-top:0">Pedido de desconto</h3>
+          <p class="soft" style="margin-top:-6px">A vendedora está esperando no caixa. Confira e digite o seu PIN para aprovar ou recusar.</p>
+          <div id="drList"></div>
+          <div class="actions"><button type="button" class="btn" id="drLater">Ver depois</button></div></dialog>
 <script>
 (() => {
   const token = sessionStorage.getItem('nv_token');
@@ -390,7 +396,7 @@
       const dt = disc.reduce((a, d) => a + d.discount_cents, 0);
       h += '<div class="alert yellow"><b>' + warn + plural(disc.length, 'venda com desconto', 'vendas com desconto') + ' ' + RANGES[range].word + '</b><p>' + brl(dt) + ' de desconto no total' + (disc.some(d => d.pct >= 40) ? '; ' + disc.filter(d => d.pct >= 40).length + ' com 40% ou mais' : '') + '.</p>'
         + '<details><summary>Ver descontos</summary><ul>' + disc.map(d => '<li>' + safe(d.unit) + ' · venda nº ' + d.sale_number + ' · ' + safe(d.at) + (d.seller ? ' · ' + safe(d.seller) : '') + ' · <b>' + d.pct + '%</b> (' + brl(d.discount_cents) + ') · pago ' + brl(d.total_cents) + ' no ' + safe(METHOD[d.payment_method] || d.payment_method)
-          + (d.auth === 'employee' ? ' · <b>funcionária</b>' + (d.auth_by ? ' (' + safe(d.auth_by) + ')' : '') : d.auth === 'supervisor' ? ' · <b>liberado por ' + safe(d.auth_by || 'supervisão') + '</b>' + (d.reason ? ': ' + safe(d.reason) : '') : d.wholesale ? ' · lojista ' + safe(d.wholesale) : '') + '</li>').join('') + '</ul></details></div>';
+          + (d.auth === 'employee' ? ' · <b>' + safe(d.reason || 'funcionária') + '</b>' + (d.auth_by ? ', liberado por ' + safe(d.auth_by) : '') : d.auth === 'supervisor' ? ' · <b>liberado por ' + safe(d.auth_by || 'supervisão') + '</b>' + (d.reason ? ': ' + safe(d.reason) : '') : d.wholesale ? ' · lojista ' + safe(d.wholesale) : '') + '</li>').join('') + '</ul></details></div>';
     }
     for (const u of low) h += '<div class="alert yellow"><b>' + warn + 'Estoque baixo em ' + safe(u.unit) + '</b><p>' + plural(u.products.length, 'peça que vende', 'peças que vendem') + ' com 1 unidade ou menos</p>'
       + '<details><summary>Ver peças</summary><ul>' + u.products.map(p => '<li>' + safe(p.name) + ' · estoque ' + p.stock_qty + ' · ' + p.sold_30d + ' vendida(s) em 30 dias</li>').join('') + '</ul></details></div>';
@@ -733,6 +739,49 @@
   $('logout').onclick = () => { sessionStorage.removeItem('nv_token'); location.replace('/entrar'); };
   refresh();
   setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
+  // ---------- Pedidos de desconto à distância (caixa → supervisão) ----------
+  // Consulta a cada 6 s; pedido novo abre a janela com aviso sonoro. Aprovar/recusar pede o PIN de quem está logado.
+  let drSeen = new Set(), drLater = new Set(), drTitle = document.title;
+  const drBeep = () => { try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(a.destination); o.start(); setTimeout(() => { o.stop(); a.close(); }, 350); } catch { } };
+  async function drPoll() {
+    let d; try { d = await api('/network/discount-requests'); } catch { return; }
+    const items = d.items, list = $('drList');
+    document.title = items.length ? '(' + items.length + ') Pedido de desconto · ' + drTitle : drTitle;
+    const fresh = items.filter(i => !drSeen.has(i.id)); items.forEach(i => drSeen.add(i.id));
+    // Mantém o que a pessoa está digitando: só redesenha os cartões que mudaram.
+    const ids = new Set(items.map(i => i.id));
+    list.querySelectorAll('.dr').forEach(c => { if (!ids.has(c.dataset.id) && !c.dataset.done) c.remove(); });
+    for (const i of items) {
+      if (list.querySelector('.dr[data-id="' + i.id + '"]')) continue;
+      const c = document.createElement('div'); c.className = 'dr'; c.dataset.id = i.id;
+      c.innerHTML = '<h4>' + safe(i.unit) + ' · ' + safe(i.seller) + ' · ' + safe(i.at) + '</h4>'
+        + '<div>' + (i.kind === 'employee' ? 'Desconto de <b>funcionária</b> para <b>' + safe(i.employee || '') + '</b>' : 'Desconto liberado pela supervisão: <b>' + safe(i.reason || '') + '</b>') + '</div>'
+        + '<div class="big">' + i.pct + '% · − ' + brl(i.discount_cents) + ' <span class="soft" style="font-size:13px;font-weight:400">em ' + brl(i.gross_cents) + '</span></div>'
+        + (i.items_summary ? '<div class="soft">' + safe(i.items_summary) + '</div>' : '')
+        + '<div class="row"><input inputmode="numeric" maxlength="4" autocomplete="off" placeholder="PIN" aria-label="Seu PIN"><button type="button" class="btn ok">Aprovar</button><button type="button" class="btn no">Recusar</button></div><p class="m"></p>';
+      const pin = c.querySelector('input'), msg = c.querySelector('.m');
+      pin.oninput = () => { pin.value = pin.value.replace(/\D/g, '').slice(0, 4); };
+      const decide = async approve => {
+        if (!/^\d{4}$/.test(pin.value)) { msg.textContent = 'Digite o seu PIN de 4 números.'; pin.focus(); return; }
+        c.querySelectorAll('button').forEach(b => b.disabled = true); msg.textContent = '';
+        try {
+          await api('/network/discount-requests/' + i.id + '/decide', 'POST', { approve, pin: pin.value });
+          c.dataset.done = '1'; c.querySelector('.row').remove();
+          msg.innerHTML = approve ? '<b style="color:#2f6b45">Aprovado.</b> O caixa já liberou o desconto (vale ' + d.use_minutes + ' minutos, para esta venda).' : '<b style="color:#9b2c2c">Recusado.</b> O caixa já foi avisado.';
+          setTimeout(() => { c.remove(); if (!$('drList').querySelector('.dr')) $('drDlg').close(); }, 4000);
+        } catch (e) { msg.textContent = e.message; pin.value = ''; pin.focus(); c.querySelectorAll('button').forEach(b => b.disabled = false); }
+      };
+      c.querySelector('.ok').onclick = () => decide(true); c.querySelector('.no').onclick = () => decide(false);
+      pin.onkeydown = e => { if (e.key === 'Enter') decide(true); };
+      list.appendChild(c);
+    }
+    if (!list.querySelector('.dr')) { if ($('drDlg').open) $('drDlg').close(); return; }
+    const show = fresh.some(i => !drLater.has(i.id));
+    if (show && !$('drDlg').open) { $('drDlg').showModal(); drBeep(); list.querySelector('.dr:not([data-done]) input')?.focus(); }
+    else if (show) drBeep();
+  }
+  $('drLater').onclick = () => { $('drList').querySelectorAll('.dr').forEach(c => drLater.add(c.dataset.id)); $('drDlg').close(); };
+  drPoll(); setInterval(drPoll, 6000);
 })();
 </script>
 <script src="/unit-onboarding.js?v=1"></script>

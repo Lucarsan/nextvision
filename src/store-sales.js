@@ -1131,7 +1131,7 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       // peça pela categoria da rede; não vai junto com desconto manual (por peça ou da venda).
       wholesale_cnpj: z.string().trim().max(30).optional(),
       // Desconto acima do limite da forma de pagamento (rede com discount_policy): funcionária (PIN dela) ou supervisão (PIN + motivo).
-      discount_auth: z.object({ kind: z.enum(['employee', 'supervisor']), person_id: uuid.optional(), pin: z.string().regex(/^\d{4}$/), reason: z.string().trim().max(120).optional() }).strict().optional(),
+      discount_auth: z.object({ kind: z.enum(['employee', 'supervisor']), person_id: uuid.optional(), pin: z.string().regex(/^\d{4}$/).optional(), reason: z.string().trim().max(120).optional(), request_id: uuid.optional() }).strict().refine(a => !!a.pin !== !!a.request_id, 'Autorização: PIN da supervisão ou pedido aprovado').optional(),
       // Acréscimo (valor à parte) e frete: valores livres somados ao total da venda (o contrário do desconto).
       surcharge_cents: cents.optional(),
       shipping_cents: cents.optional(),
@@ -1627,7 +1627,11 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
       if (v.payments) { sale.payments = v.payments; await c.query('UPDATE sales SET payments=$2 WHERE id=$1', [sale.id, JSON.stringify(v.payments)]); }
       if (extras) { await c.query('UPDATE sales SET surcharge_cents=$2,shipping_cents=$3 WHERE id=$1', [sale.id, surcharge, shipping]); sale.surcharge_cents = surcharge; sale.shipping_cents = shipping; }
       if (ws) { await c.query('UPDATE sales SET wholesale_cnpj=$2,wholesale_name=$3 WHERE id=$1', [sale.id, ws.cnpj, ws.name]); sale.wholesale_cnpj = ws.cnpj; sale.wholesale_name = ws.name; }
-      if (discAuth) await c.query('UPDATE sales SET discount_auth=$2,discount_auth_by=$3,discount_reason=$4 WHERE id=$1', [sale.id, discAuth.kind, discAuth.by, discAuth.reason]);
+      if (discAuth) {
+        await c.query('UPDATE sales SET discount_auth=$2,discount_auth_by=$3,discount_reason=$4,discount_request_id=$5 WHERE id=$1', [sale.id, discAuth.kind, discAuth.by, discAuth.reason, discAuth.request_id || null]);
+        // Aprovação à distância vale para uma venda só.
+        if (discAuth.request_id && !(await c.query('UPDATE discount_requests SET used_sale_id=$2 WHERE id=$1 AND used_sale_id IS NULL RETURNING id', [discAuth.request_id, sale.id])).rowCount) { await c.query('ROLLBACK'); return bad(res, 409, 'Essa aprovação já foi usada em outra venda: peça de novo'); }
+      }
       sale.receipt_code = (await c.query('UPDATE sales SET receipt_code=$2 WHERE id=$1 RETURNING receipt_code', [sale.id, newReceiptCode()])).rows[0].receipt_code;
       if (tefRows.length) {
         await c.query('UPDATE tef_transactions SET sale_id=$1 WHERE id=ANY($2::uuid[]) AND tenant_id=$3', [sale.id, tefRows.map(t => t.id), tid(req)]);

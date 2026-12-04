@@ -634,7 +634,8 @@
   const DISC_MAX_DEF = 50;
   const dMax = () => {
     const p = policy(); if (ws || !p) return DISC_MAX_DEF; if (discAuth) return discAuth.max_pct;
-    const ms = typeof paidByCredit === 'function' && items.length && paidByCredit() ? ['other'] : payMethods();
+    // Pago só com crédito de troca: vale como 'outros' (0%). Não chama paidByCredit() aqui: ele depende do desconto, que depende deste limite (laço infinito; Aquiraz, 04/12/2026).
+    const ms = items.length && $('crUse').checked && crAvailable() >= subtotal() ? ['other'] : payMethods();
     return Math.min(...ms.map(m => p.by_method[m] ?? 0));
   };
   // Desconto por peça (ex.: só no brinco): em % ou em R$, sobre a linha (preço × quantidade), até 50% da peça.
@@ -986,29 +987,61 @@
   };
 
   // Regra de desconto da rede: mostra o limite da forma de pagamento e os botões de funcionária / supervisão.
-  let discAsk = null; // 'emp' (escolher a funcionária) ou 'sup' (motivo + PIN)
+  // Desconto acima da regra: funcionária ou livre (motivo), sempre com a supervisão. Ela autoriza aqui no caixa
+  // (digita o PIN) ou à distância: o caixa manda o pedido, a supervisão aprova no painel da rede e o caixa libera sozinho.
+  let discAsk = null, discEmp = null, discWait = null, discWaitTimer = null;
+  const discWanted = () => (discMode === 'brl' ? discBrlCents() : Math.floor(net() * discPct() / 100)) + itemsDisc();
+  const discWantedPct = () => subtotal() ? Math.ceil(discWanted() * 100 / subtotal()) : 0;
+  function discReset() { discAsk = null; discEmp = null; if (discWait) api('/store/discount-requests/' + discWait.id + '/cancel', 'POST', {}).catch(() => {}); discWait = null; clearTimeout(discWaitTimer); $('discRule').dataset.h = ''; }
   function drawDiscRule() {
     const p = policy(), el = $('discRule'); el.hidden = !p || !!ws; if (el.hidden) return;
+    if (!items.length && (discAuth || discAsk || discWait)) { discAuth = null; discReset(); }
     const ORD = ['cash', 'pix', 'debit', 'credit', 'other'], rule = Object.entries(p.by_method).filter(([, v]) => v > 0).sort((a, b) => ORD.indexOf(a[0]) - ORD.indexOf(b[0])).map(([m, v]) => v + '% no ' + (PAYW[m] || m)).join(', ');
-    let h = discAuth ? '<span class="on">' + (discAuth.kind === 'employee' ? 'Desconto de funcionária (' + safe(short(discAuth.name)) + '): até ' + discAuth.max_pct + '%' : 'Liberado pela supervisão (' + safe(short(discAuth.name)) + '): ' + safe(discAuth.reason)) + '</span> <button type="button" class="linkbtn" id="daOff">tirar</button>'
-      : 'Cliente: ' + (rule || 'sem desconto') + '; cartão sem desconto.';
-    if (!discAuth && discAsk === 'emp') h += '<div class="da"><span>Qual funcionária está comprando?</span>' + sellers.map(x => '<button type="button" data-de="' + safe(x.id) + '">' + safe(short(x.name)) + '</button>').join('') + '<button type="button" class="linkbtn" data-dback>voltar</button></div>';
-    else if (!discAuth && discAsk === 'sup') h += '<div class="da"><input id="daWhy" maxlength="120" placeholder="Motivo (ex.: peça com avaria)"><button type="button" id="daSupGo">Pedir PIN da supervisão</button><button type="button" class="linkbtn" data-dback>voltar</button></div>';
-    else if (!discAuth) h += '<div class="da">' + (p.employee_max ? '<button type="button" id="daEmp">Desconto de funcionária (até ' + p.employee_max + '%)</button>' : '') + (p.supervisor_free ? '<button type="button" id="daSup">Desconto liberado pela supervisão</button>' : '') + '</div>';
+    const what = () => discAsk === 'emp' ? 'desconto de funcionária para ' + safe(short(discEmp?.name || '')) : 'desconto livre (' + safe($('daWhy')?.value || discWait?.reason || '') + ')';
+    let h;
+    if (discAuth) h = '<span class="on">' + (discAuth.kind === 'employee' ? safe(discAuth.reason || 'Funcionária') + ': até ' + discAuth.max_pct + '%' : 'Desconto livre: ' + safe(discAuth.reason) + (discAuth.request_id ? ' (até ' + discAuth.max_pct + '%)' : '')) + ', liberado por ' + safe(short(discAuth.name || 'supervisão')) + '</span> <button type="button" class="linkbtn" id="daOff">tirar</button>';
+    else if (discWait) h = '<span class="on" style="color:#9a5b00">Esperando a supervisão aprovar ' + discWait.pct + '% (' + (discWait.kind === 'employee' ? 'funcionária: ' + safe(short(discWait.employee)) : safe(discWait.reason)) + ')…</span> <button type="button" class="linkbtn" id="daCancel">cancelar pedido</button>' + (discWait.msg ? '<div style="color:var(--red);margin-top:4px">' + safe(discWait.msg) + '</div>' : '');
+    else {
+      h = 'Cliente: ' + (rule || 'sem desconto') + '; cartão sem desconto.';
+      if (discAsk === 'emp' && !discEmp) h += '<div class="da"><span>Qual funcionária está comprando?</span>' + sellers.map(x => '<button type="button" data-de="' + safe(x.id) + '">' + safe(short(x.name)) + '</button>').join('') + '<button type="button" class="linkbtn" data-dback>voltar</button></div>';
+      else if (discAsk === 'sup' && !discEmp?.ready) h += '<div class="da"><input id="daWhy" maxlength="120" placeholder="Motivo (ex.: peça com avaria)"><button type="button" id="daWhyGo">Continuar</button><button type="button" class="linkbtn" data-dback>voltar</button></div>';
+      else if (discAsk) h += '<div class="da"><span>' + (discAsk === 'emp' ? 'Funcionária: <b>' + safe(short(discEmp.name)) + '</b> (até ' + p.employee_max + '%).' : 'Motivo: <b>' + safe(discEmp.reason) + '</b>.') + ' Quem autoriza?</span></div><div class="da"><button type="button" id="daHere">Supervisão digita o PIN aqui</button><button type="button" id="daRemote">Pedir à supervisão (à distância)</button><button type="button" class="linkbtn" data-dback>voltar</button></div>';
+      else h += '<div class="da">' + (p.employee_max ? '<button type="button" id="daEmp">Desconto de funcionária (até ' + p.employee_max + '%)</button>' : '') + (p.supervisor_free ? '<button type="button" id="daSup">Desconto liberado pela supervisão</button>' : '') + '</div>';
+    }
     if (el.dataset.h === h) return; const why = $('daWhy')?.value || ''; el.dataset.h = h; el.innerHTML = h; if ($('daWhy')) $('daWhy').value = why;
-    const set = a => { discAuth = a; discAsk = null; el.dataset.h = ''; draw(); };
-    if ($('daOff')) $('daOff').onclick = () => set(null);
-    if ($('daEmp')) $('daEmp').onclick = () => { discAsk = 'emp'; el.dataset.h = ''; drawDiscRule(); };
-    if ($('daSup')) $('daSup').onclick = () => { discAsk = 'sup'; el.dataset.h = ''; drawDiscRule(); $('daWhy')?.focus(); };
-    el.querySelectorAll('[data-dback]').forEach(b => b.onclick = () => { discAsk = null; el.dataset.h = ''; drawDiscRule(); });
-    el.querySelectorAll('[data-de]').forEach(b => b.onclick = () => {
-      const who = sellers.find(x => x.id === b.dataset.de); let r;
-      askPin(who, () => set({ kind: 'employee', person_id: who.id, pin: r.pin, name: r.name, max_pct: r.max_pct }), async pin => { r = { ...(await api('/store/discount-auth/check', 'POST', { kind: 'employee', person_id: who.id, pin })), pin }; });
-    });
-    if ($('daSupGo')) $('daSupGo').onclick = () => {
-      const reason = $('daWhy').value.trim(); if (reason.length < 3) { $('daWhy').focus(); $('daWhy').placeholder = 'Escreva o motivo (ex.: peça com avaria)'; return; }
-      let r; askPin({ name: 'Supervisão' }, () => set({ kind: 'supervisor', pin: r.pin, name: r.name, max_pct: r.max_pct, reason }), async pin => { r = { ...(await api('/store/discount-auth/check', 'POST', { kind: 'supervisor', pin, reason })), pin }; });
+    const set = a => { discAuth = a; discAsk = null; discEmp = null; discWait = null; el.dataset.h = ''; draw(); };
+    const redo = () => { el.dataset.h = ''; drawDiscRule(); };
+    if ($('daOff')) $('daOff').onclick = () => { discReset(); set(null); };
+    if ($('daCancel')) $('daCancel').onclick = () => { discReset(); draw(); };
+    if ($('daEmp')) $('daEmp').onclick = () => { discAsk = 'emp'; discEmp = null; redo(); };
+    if ($('daSup')) $('daSup').onclick = () => { discAsk = 'sup'; discEmp = null; redo(); $('daWhy')?.focus(); };
+    el.querySelectorAll('[data-dback]').forEach(b => b.onclick = () => { discAsk = discEmp && discAsk === 'emp' ? 'emp' : null; discEmp = null; redo(); });
+    el.querySelectorAll('[data-de]').forEach(b => b.onclick = () => { discEmp = sellers.find(x => x.id === b.dataset.de); redo(); });
+    if ($('daWhyGo')) $('daWhyGo').onclick = () => { const r = $('daWhy').value.trim(); if (r.length < 3) { $('daWhy').focus(); $('daWhy').placeholder = 'Escreva o motivo (ex.: peça com avaria)'; return; } discEmp = { ready: true, reason: r }; redo(); };
+    const kind = discAsk === 'emp' ? 'employee' : 'supervisor';
+    const extra = () => kind === 'employee' ? { person_id: discEmp.id } : { reason: discEmp.reason };
+    if ($('daHere')) $('daHere').onclick = () => { let r; askPin({ name: 'Supervisão' }, () => set({ kind, pin: r.pin, name: r.name, max_pct: r.max_pct, reason: kind === 'employee' ? 'Funcionária: ' + discEmp.name : discEmp.reason, ...extra() }), async pin => { r = { ...(await api('/store/discount-auth/check', 'POST', { kind, pin, ...extra() })), pin }; }); };
+    if ($('daRemote')) $('daRemote').onclick = async () => {
+      const pct = discWantedPct();
+      if (!pct) { $('saleMsg').className = 'msg err'; $('saleMsg').textContent = 'Digite primeiro o desconto que a cliente vai ter (ex.: 30%) e depois peça à supervisão.'; $('discPct').focus(); return; }
+      if (!seller || !sellerPin) { $('saleMsg').className = 'msg err'; $('saleMsg').textContent = 'Escolha em "Quem está vendendo?" e digite o seu PIN antes de pedir.'; return; }
+      $('saleMsg').textContent = '';
+      try {
+        const r = await api('/store/discount-requests', 'POST', { kind, ...extra(), pct, gross_cents: subtotal(), items_summary: items.map(x => (x.qty > 1 ? x.qty + '× ' : '') + x.name).join(', ').slice(0, 300), seller_id: seller.id, seller_pin: sellerPin });
+        discWait = { id: r.id, kind, pct, employee: discEmp.name || '', reason: discEmp.reason || '', extra: extra() }; discAsk = null; discEmp = null; redo(); discPoll();
+      } catch (e) { $('saleMsg').className = 'msg err'; $('saleMsg').textContent = e.message; }
     };
+  }
+  // Acompanha o pedido à distância a cada 3 s até a supervisão decidir.
+  async function discPoll() {
+    clearTimeout(discWaitTimer); const w = discWait; if (!w) return;
+    try {
+      const r = await api('/store/discount-requests/' + w.id);
+      if (discWait !== w) return;
+      if (r.status === 'approved') { discWait = null; discAuth = { kind: w.kind, request_id: w.id, name: r.decided_by, max_pct: r.pct, reason: r.reason }; $('discRule').dataset.h = ''; draw(); return; }
+      if (r.status !== 'pending') { w.msg = r.status === 'denied' ? 'Recusado por ' + (r.decided_by || 'supervisão') + '.' : r.status === 'expired' ? 'O pedido venceu (10 minutos) sem resposta.' : 'Pedido cancelado.'; $('discRule').dataset.h = ''; drawDiscRule(); discWait = null; setTimeout(() => { $('discRule').dataset.h = ''; drawDiscRule(); }, 6000); return; }
+    } catch { }
+    discWaitTimer = setTimeout(discPoll, 3000);
   }
 
   // ---------- Finalizar ----------
@@ -1018,7 +1051,7 @@
     if (ws) body.wholesale_cnpj = ws.cnpj;
     if (method === 'split') { const m = splitMerged(); delete body.payment_method; if (m.length === 1) { body.payment_method = m[0].method; if (m[0].installments) body.installments = m[0].installments; } else body.payments = m; }
     if (discountCents()) body.discount_cents = discountCents();
-    if (discAuth && !ws && (discountCents() || itemsDisc())) body.discount_auth = { kind: discAuth.kind, pin: discAuth.pin, ...(discAuth.person_id ? { person_id: discAuth.person_id } : {}), ...(discAuth.reason ? { reason: discAuth.reason } : {}) };
+    if (discAuth && !ws && (discountCents() || itemsDisc())) body.discount_auth = discAuth.request_id ? { kind: discAuth.kind, request_id: discAuth.request_id } : { kind: discAuth.kind, pin: discAuth.pin, ...(discAuth.person_id ? { person_id: discAuth.person_id } : {}), ...(discAuth.kind === 'supervisor' && discAuth.reason ? { reason: discAuth.reason } : {}) };
     if (addCents()) body.surcharge_cents = addCents();
     if (shipCents()) body.shipping_cents = shipCents();
     if (cbUseCents()) body.cashback_use_cents = cbUseCents();
@@ -1107,7 +1140,7 @@
       }
       if (r.sale.nfce) watchNfce(r.sale.id);
       loadMoves(); $('printRc').onclick = () => printSale(r.sale.id); $('newSale').onclick = resetSale; if (soldTx) $('tefRcBtn').onclick = () => showTefReceipt(soldTx.id);
-      items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; discAuth = null; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; $('tefBox').hidden = true;
+      items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; discAuth = null; discReset(); $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; $('tefBox').hidden = true;
       draw(); $('finish').disabled = true;
     } catch (e) {
       $('saleMsg').textContent = (paidTx ? 'O pagamento foi APROVADO no pinpad, mas a venda não gravou: ' : '') + e.message + (paidTx ? ' Corrija e toque em Finalizar de novo (não cobra outra vez).' : '');
@@ -1149,7 +1182,7 @@
   }
   function resetSale() {
     nfWatch++;
-    items = []; ws = null; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; discAuth = null; $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; hideDone(); $('st1').classList.remove('done');
+    items = []; ws = null; seller = null; sellerPin = ''; method = 'credit'; splitRows = []; discMode = 'pct'; discAuth = null; discReset(); $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; hideDone(); $('st1').classList.remove('done');
     $('custClear').onclick(); cfFill('nc'); $('newCust').hidden = true; draw(); $('scan').focus();
   }
 

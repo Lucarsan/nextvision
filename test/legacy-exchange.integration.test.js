@@ -107,6 +107,8 @@ test('troca sem código: foto do certificado obrigatória, peça volta ao estoqu
       await page.goto(base + '/caixa');
       await page.locator('[data-view="warranty"]').click();
       await page.locator('#lgOpen').waitFor(); await page.locator('#lgOpen').click();
+      await db.query("INSERT INTO customers(tenant_id,name,phone,cpf) VALUES($1,'JOANA PRADO','85977776666','52998224725')", [solares.id]);
+      await db.query(`UPDATE store_networks SET discount_policy='{"by_method":{"cash":10,"pix":5},"employee_max":50,"supervisor_free":true}' WHERE id=$1`, [net.id]);
       await page.fill('#lgName', 'Joana Prado'); await page.fill('#lgPhone', '85977776666'); await page.fill('#lgDate', day(8));
       await page.fill('#lgScan', '0796'); await page.press('#lgScan', 'Enter');
       await page.getByText('preço hoje R$', { exact: false }).waitFor();
@@ -134,7 +136,16 @@ test('troca sem código: foto do certificado obrigatória, peça volta ao estoqu
         await page.locator('#sellers [data-s]').first().click(); for (const k of '1234') await page.click(`#keys [data-k="${k}"]`);
         await page.waitForFunction(() => !document.getElementById('pinDlg').open);
         await page.waitForTimeout(500);
-        assert.equal(await page.isDisabled('#finish'), false, 'peça ' + label + ' que o crédito: dá para finalizar');
+        // Com a regra de desconto da rede ligada e o crédito marcado, o caixa travava (laço infinito) e "esquecia" a vendedora.
+        assert.equal(await page.isDisabled('#finish'), false, 'peça ' + label + ' que o crédito: dá para finalizar (' + await page.textContent('#finishWhy') + ')');
+        if (code === '0202') {
+          await page.click('#finish'); await page.waitForTimeout(800);
+          if (await page.isVisible('#rvOk')) await page.click('#rvOk');
+          let ok = false; for (let i = 0; i < 30 && !ok; i++) { ok = (await db.query('SELECT 1 FROM sales WHERE credit_used_cents > 0')).rowCount > 0; if (!ok) await page.waitForTimeout(300); }
+          assert.ok(ok, 'venda não gravou: ' + await page.textContent('#saleMsg'));
+          const sv = (await db.query("SELECT total_cents, credit_used_cents, payment_method FROM sales WHERE credit_used_cents > 0 ORDER BY created_at DESC LIMIT 1")).rows[0];
+          assert.deepEqual(sv, { total_cents: 0, credit_used_cents: 10000, payment_method: 'other' }, 'venda paga inteira com o crédito gravou');
+        }
       }
     }
   } finally { await browser?.close(); await f.cleanup(); await s3.close(); }

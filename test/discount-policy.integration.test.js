@@ -52,12 +52,34 @@ test('Audace: 10% no dinheiro, 5% no Pix, cartão sem desconto; funcionária 50%
     assert.match((await sale({ payments: [{ method: 'cash', amount_cents: 5000 }, { method: 'debit', amount_cents: 4500 }] }, 500)).data.error, /até 0%/, 'dividido: vale a forma de menor limite');
     assert.equal((await sale({ payment_method: 'debit' }, 0)).status, 201, 'sem desconto, qualquer forma');
 
-    // Funcionária: PIN dela, até 50% em qualquer forma.
+    // Funcionária: só com a supervisão (PIN de supervisor/dono, não o da funcionária), até 50% em qualquer forma.
     const emp = pin => ({ discount_auth: { kind: 'employee', person_id: emanuely.id, pin } });
-    assert.equal((await sale({ payment_method: 'credit' }, 5000, emp('0000'))).status, 401);
-    assert.equal((await request('/store/discount-auth/check', { method: 'POST', token: kt, body: { kind: 'employee', person_id: emanuely.id, pin: '4321' } })).data.max_pct, 50);
-    const se = await sale({ payment_method: 'credit' }, 5000, emp('4321')); assert.equal(se.status, 201, se.data.error);
-    assert.match((await sale({ payment_method: 'credit' }, 5100, emp('4321'))).data.error, /até 50%/);
+    assert.equal((await sale({ payment_method: 'credit' }, 5000, emp('4321'))).status, 401, 'PIN da própria funcionária não libera');
+    assert.equal((await request('/store/discount-auth/check', { method: 'POST', token: kt, body: { kind: 'employee', person_id: emanuely.id, pin: '9999' } })).data.max_pct, 50);
+    const se = await sale({ payment_method: 'credit' }, 5000, emp('9999')); assert.equal(se.status, 201, se.data.error);
+    assert.match((await sale({ payment_method: 'credit' }, 5100, emp('9999'))).data.error, /até 50%/);
+
+    // À distância: a vendedora pede 30% de funcionária; a supervisão aprova no painel com o PIN dela; vale uma venda, até 30%.
+    const ask = body => request('/store/discount-requests', { method: 'POST', token: kt, body: { kind: 'employee', person_id: emanuely.id, pct: 30, gross_cents: 10000, items_summary: 'Colar Prata', seller_id: aline.id, seller_pin: '1234', ...body } });
+    assert.equal((await ask({ seller_pin: '0000' })).status, 401);
+    assert.match((await ask({ pct: 60 })).data.error, /até 50%/);
+    const rq = await ask({}); assert.equal(rq.status, 201, rq.data.error);
+    assert.equal((await api('/store/discount-requests/' + rq.data.id, { token: kt })).status, 'pending');
+    const pend = await api('/network/discount-requests', { token: owner });
+    assert.deepEqual(pend.items.map(i => [i.unit, i.kind, i.employee, i.seller, i.pct, i.discount_cents]), [['Aquiraz', 'employee', 'Emanuely Lima', 'Aline Souza', 30, 3000]]);
+    const reqAuth = { discount_auth: { kind: 'employee', request_id: rq.data.id } };
+    assert.equal((await sale({ payment_method: 'credit' }, 3000, reqAuth)).status, 403, 'antes de aprovar não vale');
+    assert.equal((await request('/network/discount-requests/' + rq.data.id + '/decide', { method: 'POST', token: owner, body: { approve: true, pin: '1111' } })).status, 403);
+    await api('/network/discount-requests/' + rq.data.id + '/decide', { method: 'POST', token: owner, body: { approve: true, pin: '9999' } });
+    const st = await api('/store/discount-requests/' + rq.data.id, { token: kt }); assert.equal(st.status, 'approved'); assert.equal(st.decided_by, 'Gabriel Mota');
+    assert.equal((await api('/network/discount-requests', { token: owner })).items.length, 0);
+    assert.match((await sale({ payment_method: 'credit' }, 3100, reqAuth)).data.error, /até 30%/, 'só até o % aprovado');
+    const sr = await sale({ payment_method: 'credit' }, 3000, reqAuth); assert.equal(sr.status, 201, sr.data.error);
+    assert.equal((await sale({ payment_method: 'credit' }, 3000, reqAuth)).status, 409, 'aprovação vale uma venda só');
+    const rd = await ask({ kind: 'supervisor', person_id: undefined, reason: 'peça com avaria', pct: 70 });
+    await api('/network/discount-requests/' + rd.data.id + '/decide', { method: 'POST', token: owner, body: { approve: false, pin: '9999' } });
+    assert.equal((await api('/store/discount-requests/' + rd.data.id, { token: kt })).status, 'denied');
+    assert.equal((await sale({ payment_method: 'debit' }, 7000, { discount_auth: { kind: 'supervisor', request_id: rd.data.id } })).status, 403);
 
     // Supervisão: PIN de supervisor/dono + motivo; livre (peça com avaria).
     const sup = (pin, reason) => ({ discount_auth: { kind: 'supervisor', pin, ...(reason ? { reason } : {}) } });
@@ -70,7 +92,7 @@ test('Audace: 10% no dinheiro, 5% no Pix, cartão sem desconto; funcionária 50%
     const ov = await api('/network/overview', { token: owner });
     const d = ov.alerts.discounted;
     assert.ok(d.some(x => x.auth === 'supervisor' && x.auth_by === 'Gabriel Mota' && x.reason === 'peça com avaria' && x.pct === 70));
-    assert.ok(d.some(x => x.auth === 'employee' && x.auth_by === 'Emanuely Lima'));
+    assert.ok(d.some(x => x.auth === 'employee' && x.auth_by === 'Gabriel Mota' && x.reason === 'Funcionária: Emanuely Lima'));
 
     // Tela: débito mostra máximo de 0%; dinheiro aceita 10%; funcionária libera 50%.
     if (process.env.BROWSER_EXECUTABLE) {
@@ -90,16 +112,30 @@ test('Audace: 10% no dinheiro, 5% no Pix, cartão sem desconto; funcionária 50%
       await page.locator('#discInfo').getByText('− R$ 10,00').waitFor();
       await page.locator('#discQuick [data-p="50"]').click();
       await page.locator('#discInfo').getByText('Máximo de 10% no dinheiro').waitFor();
+      // Funcionária à distância: escolhe quem compra, pede; o painel da rede abre a janela, Gabriel aprova com o PIN.
+      await page.locator('#sellers [data-s]').filter({ hasText: 'Aline' }).click(); for (const k of '1234') await page.locator('#keys [data-k="' + k + '"]').click();
+      await page.waitForFunction(() => !document.getElementById('pinDlg').open);
+      await page.locator('#discQuick [data-p="30"]').click();
       await page.locator('#daEmp').click();
       await page.locator('#discRule [data-de]').filter({ hasText: 'Emanuely' }).click();
-      for (const k of '4321') await page.locator('#keys [data-k="' + k + '"]').click();
-      await page.locator('#discRule').getByText('Desconto de funcionária (Emanuely): até 50%').waitFor();
-      await page.locator('#discInfo').getByText('− R$ 50,00').waitFor();
+      await page.locator('#daRemote').click();
+      await page.locator('#discRule').getByText('Esperando a supervisão aprovar 30%').waitFor();
+      const panel = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      await panel.addInitScript(t => sessionStorage.setItem('nv_token', t), owner);
+      await panel.goto(base + '/rede');
+      await panel.locator('#drDlg[open]').waitFor();
+      assert.match(await panel.locator('#drList').textContent(), /Aquiraz · Aline Souza.*funcionária para Emanuely Lima.*30% · − R\$ 30,00/s);
+      if (process.env.SHOT_DIR) await panel.locator('#drDlg').screenshot({ path: process.env.SHOT_DIR + '/pedido-desconto-painel.png' });
+      await panel.fill('#drList input', '9999'); await panel.locator('#drList .ok').click();
+      await panel.locator('#drList').getByText('Aprovado.').waitFor();
+      await page.locator('#discRule').getByText('Funcionária: Emanuely Lima: até 30%, liberado por Gabriel').waitFor({ timeout: 10000 });
+      await page.locator('#discInfo').getByText('− R$ 30,00').waitFor();
       if (process.env.SHOT_DIR) await page.locator('#discRow').screenshot({ path: process.env.SHOT_DIR + '/desconto-funcionaria.png' });
       await page.locator('#discRule #daOff').click();
-      await page.locator('#daSup').click(); await page.fill('#daWhy', 'peça com avaria'); await page.locator('#daSupGo').click();
+      await page.locator('#daSup').click(); await page.fill('#daWhy', 'peça com avaria'); await page.locator('#daWhyGo').click();
+      await page.locator('#daHere').click();
       for (const k of '9999') await page.locator('#keys [data-k="' + k + '"]').click();
-      await page.locator('#discRule').getByText('Liberado pela supervisão (Gabriel): peça com avaria').waitFor();
+      await page.locator('#discRule').getByText('Desconto livre: peça com avaria, liberado por Gabriel').waitFor();
       if (process.env.SHOT_DIR) await page.locator('#discRow').screenshot({ path: process.env.SHOT_DIR + '/desconto-supervisao.png' });
     }
   } finally { await browser?.close(); await f.cleanup(); }

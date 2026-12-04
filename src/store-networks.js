@@ -1,6 +1,7 @@
 import { unseenCashCorrections } from './cash-corrections.js';
 import { tierFor } from './commission-tiers.js';
 import { openClaims } from './warranty.js';
+import { LEGACY_EXCHANGE_DAYS } from './legacy-exchange.js';
 import { servicesAttention } from './jewelry-services.js';
 // Rede de lojas: várias unidades (tenants) sob uma marca, com um painel geral para o dono da rede.
 // - Central (master): cria a rede, liga e desliga unidades, define CNPJ e rótulo de cada unidade e cria o login do dono da rede.
@@ -372,12 +373,16 @@ export function registerStoreNetworks(app, { q, auth, roles, route, bad, valid, 
       ORDER BY s.backdated_at DESC LIMIT 300`, [req.user.network_id, from, to, STORE_TZ, scope(req)]);
     // Trocas e devoluções (com o crédito gerado e as peças que voltaram) no período: para a supervisão acompanhar.
     const exchanges = await q(`
-      SELECT coalesce(t.unit_label, t.name) unit, w.kind, x.sale_number, w.credit_cents, split_part(coalesce(cu.name, ''), ' ', 1) customer, x.customer_id,
+      SELECT coalesce(t.unit_label, t.name) unit, w.kind, x.sale_number, w.credit_cents, split_part(coalesce(cu.name, ''), ' ', 1) customer, coalesce(x.customer_id, w.legacy_customer_id) customer_id,
              coalesce(au.name, ou.name) by_name, coalesce(w.note, '') note,
              to_char(coalesce(w.credited_at, w.opened_at) AT TIME ZONE $4, 'DD/MM HH24:MI') at,
-             (SELECT coalesce(sum(r.quantity), 0) FROM warranty_returns r WHERE r.claim_id = w.id)::int pieces
-      FROM warranty_claims w JOIN tenants t ON t.id = w.tenant_id JOIN sales x ON x.id = w.sale_id
-        LEFT JOIN customers cu ON cu.id = x.customer_id LEFT JOIN users au ON au.id = w.credit_authorized_by LEFT JOIN users ou ON ou.id = w.opened_by
+             (SELECT coalesce(sum(r.quantity), 0) FROM warranty_returns r WHERE r.claim_id = w.id)::int pieces,
+             w.sale_id IS NULL legacy, to_char(w.legacy_purchased_on, 'DD/MM/YYYY') purchased_on, coalesce(lu.unit_label, lu.name) purchase_unit, w.legacy_ref ref,
+             (w.legacy_purchased_on < (w.opened_at AT TIME ZONE $4)::date - ${LEGACY_EXCHANGE_DAYS}) out_of_window,
+             (SELECT coalesce(json_agg(json_build_object('name', p.name, 'quantity', r.quantity) ORDER BY r.created_at), '[]') FROM warranty_returns r JOIN products p ON p.id = r.product_id WHERE r.claim_id = w.id AND w.sale_id IS NULL) legacy_items,
+             (SELECT coalesce(json_agg(json_build_object('id', a.id, 'kind', a.kind) ORDER BY a.kind, a.created_at), '[]') FROM warranty_attachments a WHERE a.claim_id = w.id) photos
+      FROM warranty_claims w JOIN tenants t ON t.id = w.tenant_id LEFT JOIN sales x ON x.id = w.sale_id LEFT JOIN tenants lu ON lu.id = w.legacy_unit_id
+        LEFT JOIN customers cu ON cu.id = coalesce(x.customer_id, w.legacy_customer_id) LEFT JOIN users au ON au.id = w.credit_authorized_by LEFT JOIN users ou ON ou.id = w.opened_by
       WHERE t.network_id = $1 AND ($5::uuid[] IS NULL OR t.id = ANY($5)) AND w.kind IN ('troca', 'devolucao')
         AND (coalesce(w.credited_at, w.opened_at) AT TIME ZONE $4)::date BETWEEN $2::date AND $3::date
       ORDER BY coalesce(w.credited_at, w.opened_at) DESC LIMIT 300`, [req.user.network_id, from, to, STORE_TZ, scope(req)]);

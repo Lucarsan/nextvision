@@ -371,8 +371,13 @@
     if (exch.length) {
       const cr = exch.reduce((a, e) => a + (e.credit_cents || 0), 0), pcs = exch.reduce((a, e) => a + e.pieces, 0);
       h += '<div class="alert yellow"><b>' + warn + plural(exch.length, 'troca ou devolução', 'trocas ou devoluções') + ' ' + RANGES[range].word + '</b><p>' + brl(cr) + ' em crédito de troca gerado · ' + plural(pcs, 'peça voltou', 'peças voltaram') + ' ao estoque.</p>'
-        + '<details><summary>Ver trocas</summary><ul>' + exch.map(e => '<li>' + safe(e.unit) + ' · ' + (e.kind === 'troca' ? 'troca' : 'devolução') + ' da venda nº ' + e.sale_number + (e.customer ? ' (' + cn(e.customer_id, e.customer) + ')' : '') + ' · ' + safe(e.at)
-          + (e.credit_cents ? ' · <b>crédito de ' + brl(e.credit_cents) + '</b>' : ' · sem crédito ainda') + (e.pieces ? ' · ' + plural(e.pieces, 'peça voltou', 'peças voltaram') : '') + (e.by_name ? ' · por ' + safe(e.by_name) : '') + (e.note ? ' — ' + safe(e.note) : '') + '</li>').join('') + '</ul></details></div>';
+        + '<details><summary>Ver trocas</summary><ul>' + exch.map(e => '<li>' + safe(e.unit) + ' · ' + (e.kind === 'troca' ? 'troca' : 'devolução')
+          + (e.legacy ? ' <b>sem código</b> (compra de ' + safe(e.purchased_on) + (e.purchase_unit && e.purchase_unit !== e.unit ? ' em ' + safe(e.purchase_unit) : '') + (e.ref ? ', nº ' + safe(e.ref) : '') + ')' + (e.out_of_window ? ' <span style="color:var(--red);font-weight:600">fora do prazo de 30 dias</span>' : '') : ' da venda nº ' + e.sale_number)
+          + (e.customer ? ' (' + cn(e.customer_id, e.customer) + ')' : '') + ' · ' + safe(e.at)
+          + (e.credit_cents ? ' · <b>crédito de ' + brl(e.credit_cents) + '</b>' : ' · sem crédito ainda') + (e.pieces ? ' · ' + plural(e.pieces, 'peça voltou', 'peças voltaram') : '')
+          + (e.legacy && e.legacy_items?.length ? ': ' + e.legacy_items.map(i => safe(i.name) + (i.quantity > 1 ? ' × ' + i.quantity : '')).join(', ') : '')
+          + (e.by_name ? ' · por ' + safe(e.by_name) : '') + (e.note ? ' — ' + safe(e.note) : '')
+          + (e.photos?.length ? ' · ' + e.photos.map(f => '<button type="button" class="phOpen" data-id="' + safe(f.id) + '">' + (f.kind === 'certificado' ? 'Ver certificado' : 'Ver nota fiscal') + '</button>').join(' ') : '') + '</li>').join('') + '</ul></details></div>';
     }
     const back = only(data.alerts.backdated || []);
     if (back.length) {
@@ -392,6 +397,8 @@
     document.querySelectorAll('.svOpen').forEach(a => a.onclick = e => { e.preventDefault(); window.fpNet.service?.(a.dataset.id); });
     document.querySelectorAll('.cxGo').forEach(a => a.onclick = e => { e.preventDefault(); history.replaceState(null, '', '#relatorios'); showPage('relatorios'); });
     document.querySelectorAll('.svGo').forEach(a => a.onclick = e => { e.preventDefault(); history.replaceState(null, '', '#servicos'); showPage('servicos'); });
+    // Foto do certificado/nota da troca sem código: link que vence em 5 minutos (abre numa aba nova).
+    document.querySelectorAll('.phOpen').forEach(b => b.onclick = async () => { const w = window.open('', '_blank'); try { const r = await api('/network/warranty-attachments/' + b.dataset.id); if (w) w.location = r.url; else location.href = r.url; } catch (e) { if (w) w.close(); alert(e.message); } });
     document.querySelectorAll('.wClose').forEach(b => b.onclick = async () => { b.disabled = true; try { await api('/network/warranty-claims/' + b.dataset.id + '/close', 'POST'); await load(); } catch (e) { alert(e.message); b.disabled = false; } });
     document.querySelectorAll('.econfDone').forEach(b => b.onclick = async () => { b.disabled = true; try { await api('/network/sales/' + b.dataset.id + '/econf-done', 'POST'); await load(); } catch (e) { alert(e.message); b.disabled = false; } });
   }

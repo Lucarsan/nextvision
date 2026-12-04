@@ -23,7 +23,13 @@ export async function salesFiscal(q, saleIds) {
   const r = await q(`SELECT DISTINCT ON (sale_id) sale_id, status, created_at + interval '${NFCE_CANCEL_MINUTES} minutes' cancel_until
     FROM fiscal_documents WHERE sale_id = ANY($1) AND model = 65 AND status IN ('pending','processing','contingency','authorized','canceled')
     ORDER BY sale_id, created_at DESC`, [saleIds]);
-  return new Map(r.rows.map(x => [x.sale_id, { status: x.status, cancel_until: x.cancel_until }]));
+  const map = new Map(r.rows.map(x => [x.sale_id, { status: x.status, cancel_until: x.cancel_until }]));
+  // Cupom que não saiu (recusado pela SEFAZ ou barrado antes de enviar) e sem outro em andamento: o caixa mostra "Tentar de novo".
+  const failed = await q(`SELECT s.id, coalesce(s.fiscal_error, (SELECT f.error FROM fiscal_documents f WHERE f.sale_id=s.id AND f.model=65 ORDER BY f.created_at DESC LIMIT 1)) error
+    FROM sales s JOIN tenants t ON t.id=s.tenant_id WHERE s.id = ANY($1) AND t.fiscal_enabled AND s.canceled_at IS NULL AND s.backdated_at IS NULL
+      AND (s.fiscal_error IS NOT NULL OR EXISTS (SELECT 1 FROM fiscal_documents f WHERE f.sale_id=s.id AND f.model=65 AND f.status='rejected'))`, [saleIds.filter(id => !map.has(id))]);
+  for (const x of failed.rows) map.set(x.id, { status: 'failed', error: x.error || 'Cupom fiscal não saiu' });
+  return map;
 }
 
 const ascii = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();

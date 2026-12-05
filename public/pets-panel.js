@@ -92,7 +92,8 @@
   // ---------- painel Animais ----------
   let pets = [], filter = 'all', search = '';
   async function load(box, alive) {
-    const [list, due, bath] = await Promise.all([api('/pets'), api('/pet-records/due?days=30'), api('/pets/bath-status').catch(() => null)]); if (!alive()) return;
+    const [list, due, bath, ag] = await Promise.all([api('/pets'), api('/pet-records/due?days=30'), api('/pets/bath-status').catch(() => null), api('/agenda/settings').catch(() => null)]); if (!alive()) return;
+    bookLink = ag?.online?.enabled && ag.slug ? location.origin + '/agendar/' + ag.slug : '';
     pets = list; baths = bath;
     const late = due.filter(r => dueState(r.next_date) === 'late').length;
     box.innerHTML = `${bathCard()}<section class="nv-card"><div class="nv-heading"><h2>Animais</h2><button class="nv-button" id="fpNewPet">+ Cadastrar animal</button></div>
@@ -111,7 +112,9 @@
   // Faixas da mais atrasada para a mais recente; "em dia" fica por último.
   const BATH_GROUPS = [['30', 'Mais de 30 dias', d => d > 30], ['21', '21 a 30 dias', d => d >= 21 && d <= 30], ['15', '15 a 20 dias', d => d >= 15 && d <= 20], ['ok', 'Em dia', d => d <= 14]];
   let baths = null, bathGroup = '';
-  const bathMsg = r => `Olá${first(r.customer_name) ? ', ' + first(r.customer_name) : ''}! Aqui é da ${storeSettings.name || 'loja'}. Já faz ${r.days} dias do último banho do(a) ${nc(r.pet_name)}. Vamos agendar o próximo?`;
+  // Com o link de agendamento ligado, a mensagem já leva o link para o tutor escolher o horário.
+  let bookLink = '';
+  const bathMsg = r => `Olá${first(r.customer_name) ? ', ' + first(r.customer_name) : ''}! Aqui é da ${storeSettings.name || 'loja'}. Já faz ${r.days} dias do último banho do(a) ${nc(r.pet_name)}. Vamos agendar o próximo?${bookLink ? ' Escolha o melhor horário aqui: ' + bookLink : ''}`;
   const bathRow = i => baths?.pets[i];
   function bathCard() {
     if (!baths || !baths.pets.length) return '';

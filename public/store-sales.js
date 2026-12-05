@@ -254,6 +254,7 @@
           <div class="fs-quick" id="fsQuick" data-only="product"></div>
           <div class="fs-row" data-only="product"><label class="nv-field"><span id="fsTotalLabel">Valor</span><input name="total" inputmode="decimal" placeholder="0,00"></label>
           <label class="nv-field fs-grow">Descrição (opcional)<input name="description" maxlength="300" placeholder="Ex.: película, carregador, capinha"></label></div>
+          <div class="fs-disc fs-disc-sale" id="fsDiscBox" hidden><label>Desconto <input id="fsDiscount" inputmode="decimal" placeholder="0,00 ou 10%" autocomplete="off" aria-describedby="fsDiscOut"></label><span id="fsDiscOut" aria-live="polite"></span></div>
           <fieldset class="fs-methods"><legend>Pagamento</legend>${Object.entries(METHODS).map(([k, v], i) => `<label><input type="radio" name="method" value="${k}" ${i === 1 ? 'checked' : ''}><span>${v}</span></label>`).join('')}<label title="Parte em uma forma, parte em outra (ex.: dinheiro + Pix)"><input type="radio" name="method" value="split"><span>Dividir</span></label></fieldset>
           <div id="fsSplit" class="fs-split" hidden></div>
           <div id="fsChangeBox" class="fs-row fs-change" hidden><label class="nv-field"><span id="fsReceivedLabel">Valor recebido</span><input name="received" inputmode="decimal" placeholder="0,00"></label><div class="fs-change-out" id="fsChangeOut" aria-live="polite"></div></div>
@@ -265,7 +266,7 @@
     saleCustomer = null; svcPet = null; addTo = null; drawCustomerPicker(); if (lastSale) drawLast(); loadSellers();
     const sf = $('fsSale');
     const updChange = () => {
-      const split = isSplit(); drawMix(); drawCashbackBox(); drawSplit();
+      const split = isSplit(); drawDisc(); drawMix(); drawCashbackBox(); drawSplit();
       const cash = split ? cashPart() > 0 : sf.elements.method.value === 'cash'; $('fsChangeBox').hidden = !cash;
       $('fsReceivedLabel').textContent = split ? 'Recebido em dinheiro' : 'Valor recebido';
       const out = $('fsChangeOut'), total = split ? cashPart() : payable(), got = parseMoney(sf.elements.received.value);
@@ -281,6 +282,10 @@
       const b = $('fsChangeCb'); if (b) b.onclick = () => { changeToCb = !changeToCb; updChange(); };
     };
     sf.addEventListener('input', updChange); sf.addEventListener('change', updChange);
+    const di = $('fsDiscount'); di.value = cartDiscount;
+    di.oninput = () => { cartDiscount = di.value.trim(); }; // o input sobe até o formulário e refaz os totais
+    di.onchange = () => { cartDiscount = di.value.trim(); drawCart(); };
+    di.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); di.blur(); } };
     sf.addEventListener('change', e => { if (e.target.name === 'method' && e.target.value === 'split') $('fsSplit').querySelector('[data-split-v]')?.focus(); });
     setupScanInput(); drawCart(); drawService(); if (!modeTouched) saleMode = defaultMode(); setMode(saleMode); updChange(); setupEye(box);
     box.querySelectorAll('[data-fs-mode]').forEach(b => b.onclick = () => { modeTouched = true; setMode(b.dataset.fsMode, true); });
@@ -463,22 +468,48 @@
   }
   // Produtos (leitor) e itens frequentes juntos na mesma venda: o valor é a soma dos dois, menos o desconto.
   const saleGross = () => cartGross() + cartSum();
-  const saleDisc = () => cart.length ? Math.min(discountCents(saleGross()), Math.max(0, saleGross() - 1)) : 0;
+  // Desconto da venda (valor livre em R$, ou em %): vale para a venda toda (produtos, itens, valor avulso e serviços).
+  // Nunca zera a venda: no máximo, sobra R$ 0,01. Alê Pet's, 05/12/2026.
+  // Desconto igual ou maior que a venda não vale (avisa no campo e não deixa registrar).
+  const saleDisc = () => { const g = grossAll(), d = discountCents(g); return g > 0 && d < g ? d : 0; };
+  const discProblem = () => {
+    if (!String(cartDiscount || '').trim()) return '';
+    const g = grossAll(), d = discountCents(g);
+    if (!d) return 'Desconto inválido: digite em reais (ex.: 5,00) ou em % (ex.: 10%).';
+    if (g && d >= g) return 'O desconto não pode ser igual ou maior que o valor da venda.';
+    return '';
+  };
+  // Campo de desconto (acima do pagamento): aparece quando há algo na venda; operador novato não dá desconto.
+  function drawDisc() {
+    const box = $('fsDiscBox'), out = $('fsDiscOut'), di = $('fsDiscount'); if (!box) return;
+    if (di && document.activeElement !== di && di.value !== cartDiscount) di.value = cartDiscount;
+    paintTotal();
+    const g = grossAll(), d = saleDisc(), err = g ? discProblem() : '';
+    box.hidden = basic() || !!addTo || (!g && !cartDiscount);
+    out.innerHTML = err ? `<span class="fs-neg">${esc(err)}</span>` : d ? `<span class="fs-neg">− ${brl(d)}</span> · total <b>${brl(g - d)}</b>` : '';
+  }
   function syncTotal() {
     const f = $('fsSale'); if (!f) return;
-    const input = f.elements.total, label = $('fsTotalLabel');
-    if (cart.length || quickCart.length) {
-      const disc = saleDisc(), total = saleGross() - disc;
-      input.value = toInput(total); input.readOnly = true; input.dataset.auto = '1';
-      if (label) label.textContent = cart.length && quickCart.length ? `Valor (produtos + itens${disc ? ' − desconto' : ''})` : cart.length ? (disc ? 'Valor (produtos − desconto)' : 'Valor (soma dos produtos)') : 'Valor (soma dos itens)';
-    } else if (input.dataset.auto === '1') { input.value = ''; input.readOnly = false; input.dataset.auto = ''; if (label) label.textContent = 'Valor'; }
+    paintTotal();
     f.dispatchEvent(new Event('input'));
+  }
+  // Campo "Valor" e totais embaixo dos produtos (sem disparar eventos: chamado também a cada tecla no desconto).
+  function paintTotal() {
+    const f = $('fsSale'); if (!f) return;
+    const input = f.elements.total, label = $('fsTotalLabel');
+    drawSaleTotals();
+    if (cart.length || quickCart.length) {
+      // Só produtos/itens: o valor já sai com o desconto. Com serviço junto, mostra os produtos sem desconto (o resumo da venda mostra o desconto).
+      const disc = svcInSale() ? 0 : saleDisc(), total = saleGross() - disc;
+      input.value = toInput(total); input.readOnly = true; input.dataset.auto = '1';
+      if (label) label.textContent = cart.length && quickCart.length ? `Valor (produtos + itens${disc ? ' − desconto' : ''})` : cart.length ? (disc ? 'Valor (produtos − desconto)' : 'Valor (soma dos produtos)') : (disc ? 'Valor (itens − desconto)' : 'Valor (soma dos itens)');
+    } else if (input.dataset.auto === '1') { input.value = ''; input.readOnly = false; input.dataset.auto = ''; if (label) label.textContent = 'Valor'; }
   }
   // Linhas de total abaixo dos produtos: com itens frequentes junto, mostra a parte de cada um e o total da venda.
   function drawSaleTotals() {
     const box = $('fsSaleTotals'), qbox = $('fsSaleQ'); if (!box) return;
     if (!cart.length) { box.innerHTML = ''; if (qbox) qbox.innerHTML = ''; return; }
-    const q = cartSum(), disc = saleDisc(), gross = saleGross();
+    const q = cartSum(), disc = svcInSale() ? 0 : saleDisc(), gross = saleGross();
     if (qbox) qbox.innerHTML = q ? `<div class="fs-pcart-total fs-sub"><span>+ Itens frequentes</span><b>${brl(q)}</b></div>` : '';
     box.innerHTML = q || disc ? `<div class="fs-pcart-total"><span>Total da venda${disc ? ' com desconto' : ''}</span><b>${brl(gross - disc)}</b></div>` : '';
   }
@@ -566,6 +597,7 @@
     // Serviço em edição: entra na venda se estiver completo; se começou a preencher e falta algo, avisa.
     if (svcFilled() && svcProblem()) { status.textContent = (svcCart.length || productPart() ? 'Serviço em edição: ' : '') + svcProblem(); return; }
     const services = [...svcCart, ...(pendingSvc() ? [svc] : [])], service = services.length > 0, onlyService = service && !productPart();
+    if (!addTo) { const dp = discProblem(); if (dp) { status.textContent = dp; $('fsDiscount')?.focus(); return; } }
     const total = currentTotal();
     const badSvc = svcCart.find(x => !Number.isFinite(svcPrice(x)));
     if (badSvc) { status.textContent = `Informe o preço de "${badSvc.name.trim()}".`; return; }
@@ -589,6 +621,7 @@
       ? { items: [...cart.map(i => ({ product_id: i.id, quantity: i.quantity, ...(i.variant ? { variant_name: i.variant } : {}), ...(unitOf(i) !== i.price_cents ? { unit_price_cents: unitOf(i) } : {}) })),
           ...quickCart.map(x => ({ name: x.label, quantity: x.qty, unit_price_cents: x.unit }))],
           ...(saleDisc() ? { discount_cents: saleDisc() } : {}), payment_method: f.elements.method.value, description: cart.length && desc === lastAuto ? '' : desc }
+        : saleDisc() ? { items: [{ name: (desc || 'Valor avulso').slice(0, 120), quantity: 1, unit_price_cents: productPart() }], discount_cents: saleDisc(), payment_method: f.elements.method.value, description: '' }
         : { total_cents: total, payment_method: f.elements.method.value, description: desc };
     const noPrice = quickCart.find(x => x.unit == null);
     if (noPrice) { status.textContent = `Informe o preço de "${noPrice.label}".`; return; }
@@ -998,16 +1031,22 @@
   // Erro do serviço em edição (vazio = pode entrar na venda).
   const svcProblem = () => serviceError() || (Number.isFinite(svcPrice(svc)) ? '' : 'Informe o preço de venda do serviço.');
   const pendingSvc = () => svcFilled() && !svcProblem() ? svc : null;
+  const svcInSale = () => svcCart.length > 0 || !!pendingSvc();
   const svcCartSum = () => svcCart.reduce((a, x) => a + svcPrice(x), 0);
-  // Parte de produtos: produtos do leitor + itens frequentes (menos o desconto) ou o valor digitado.
+  // Parte de produtos: produtos do leitor + itens frequentes ou o valor digitado (sem o desconto, que vale para a venda toda).
   function productPart() {
     const f = $('fsSale'); if (!f) return 0;
-    if (cart.length || quickCart.length) return saleGross() - saleDisc();
+    if (cart.length || quickCart.length) return saleGross();
     const v = parseMoney(f.elements.total.value); return Number.isFinite(v) && v > 0 ? v : 0;
   }
-  function currentTotal() {
-    if (!$('fsSale')) return NaN;
+  // Soma de tudo antes do desconto (produtos + serviços); o total da venda é isso menos o desconto.
+  function grossAll() {
+    if (!$('fsSale')) return 0;
     const p = pendingSvc(), t = productPart() + svcCartSum() + (p ? svcPrice(p) : 0);
+    return Number.isFinite(t) && t > 0 ? t : 0;
+  }
+  function currentTotal() {
+    const t = grossAll() - saleDisc();
     return t > 0 ? t : NaN;
   }
   // Resumo da venda quando há serviço junto: cada serviço (com tirar), a parte de produtos e o total.
@@ -1021,6 +1060,7 @@
     const html = `<div class="fs-mix"><div class="fs-mix-head">Itens desta venda</div>
       ${prod ? `<div class="fs-mix-row">${FPIcon('cart')}<span class="fs-grow">${cart.length || quickCart.length ? 'Produtos e itens' : 'Valor avulso'}${saleMode === 'service' ? ' <button type="button" class="fs-link" data-fs-mode-go="product">ver</button>' : ''}</span><b>${brl(prod)}</b></div>` : ''}
       ${svcCart.map((x, i) => line(x, i)).join('')}${p ? line(p, null) : ''}
+      ${saleDisc() ? `<div class="fs-mix-row fs-mix-disc"><span class="fs-grow">Desconto</span><b class="fs-neg">− ${brl(saleDisc())}</b></div>` : ''}
       <div class="fs-pcart-total"><span>Total da venda</span><b>${brl(currentTotal() || 0)}</b></div></div>`;
     if (box.dataset.html === html) return;
     // Redesenha sem perder o campo de preço que está sendo digitado.
@@ -1521,7 +1561,7 @@
     input.focus(); load();
   }
 
-  // Desconto: em R$ ("5,00") ou em % ("10%") sobre a soma dos produtos.
+  // Desconto da venda: valor livre em R$ ("5,00") ou em % ("10%") sobre a venda toda (campo acima do pagamento).
   let cartDiscount = '';
   // Custo camuflado para o balcão: 15,00 → 000X15 · 130,00 → 000X130 · 1,50 → 000X1.5.
   // Só aparece no carrinho do caixa; nunca vai para o comprovante.
@@ -1536,8 +1576,8 @@
   const cartGross = () => cart.reduce((a, i) => a + unitOf(i) * i.quantity, 0);
   function drawCart(flashId) {
     const out = $('fsCart'), f = $('fsSale'); if (!out || !f) return;
-    const sub = cartGross(), gross = saleGross();
-    // Desconto vale para a venda toda (produtos + itens frequentes).
+    const sub = cartGross(), gross = grossAll();
+    // Desconto vale para a venda toda: a parte dos produtos é proporcional (para o aviso de abaixo do custo).
     const disc = saleDisc(), total = sub - (gross ? Math.round(disc * sub / gross) : 0);
     const knownCost = cart.every(i => i.cost_cents != null), cost = cart.reduce((a, i) => a + (i.cost_cents || 0) * i.quantity, 0);
     const below = knownCost && cost > 0 && total < cost;
@@ -1546,20 +1586,16 @@
       <b class="fs-item-total">${brl(unitOf(i) * i.quantity)}</b><button type="button" class="nv-button secondary fs-small" data-fs-del="${n}" aria-label="Tirar da venda">${FPIcon('x')}</button></div>`).join('')}
       <div class="fs-pcart-total"><span>${cart.reduce((a, i) => a + i.quantity, 0)} item(ns)</span><b>${brl(sub)}</b></div>
       <div id="fsSaleQ"></div>
-      <div class="fs-disc"><label>Desconto <input id="fsDiscount" inputmode="decimal" placeholder="0,00 ou 10%" value="${esc(cartDiscount)}" autocomplete="off"></label></div>
       ${below ? '<div class="fs-costsum fs-below"><b>Atenção: total abaixo do custo.</b></div>' : ''}
       <div id="fsSaleTotals"></div></div>` : '';
     out.querySelectorAll('[data-fs-inc]').forEach(b => b.onclick = () => { cart[b.dataset.fsInc].quantity++; drawCart(); });
     out.querySelectorAll('[data-fs-dec]').forEach(b => b.onclick = () => { const i = cart[b.dataset.fsDec]; if (i.quantity > 1) i.quantity--; else cart.splice(b.dataset.fsDec, 1); drawCart(); });
     out.querySelectorAll('[data-fs-del]').forEach(b => b.onclick = () => { cart.splice(b.dataset.fsDel, 1); drawCart(); });
-    if ($('fsDiscount')) $('fsDiscount').onchange = e => { cartDiscount = e.target.value.trim(); drawCart(); };
-    if ($('fsDiscount')) $('fsDiscount').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
     out.querySelectorAll('[data-fs-unit]').forEach(inp => {
       inp.onchange = () => { const i = cart[inp.dataset.fsUnit], v = parseMoney(inp.value); if (i) i.unit = inp.value.trim() && Number.isFinite(v) && v >= 0 ? v : null; drawCart(); };
       inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } };
       inp.onfocus = () => inp.select();
     });
-    if (!cart.length) cartDiscount = '';
     // Com produtos e/ou itens frequentes, o valor é a soma menos o desconto (não editável); sem nada, volta a ser digitado.
     drawSaleTotals(); syncTotal();
   }

@@ -12,8 +12,8 @@ async function getJson(url, opts = {}) {
   const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), TIMEOUT);
   try {
     const r = await fetch(url, { ...opts, signal: ctrl.signal, headers: { 'User-Agent': UA, Accept: 'application/json', 'Accept-Language': 'pt-BR', ...(opts.headers || {}) } });
-    if (!r.ok) return null; return await r.json();
-  } catch { return null; } finally { clearTimeout(t); }
+    if (!r.ok) { console.warn('Geo: resposta', r.status, new URL(url).host); return null; } return await r.json();
+  } catch (e) { console.warn('Geo: falhou', new URL(url).host, e.name === 'AbortError' ? 'tempo esgotado' : e.message); return null; } finally { clearTimeout(t); }
 }
 
 // Fila de 1 consulta por segundo ao Nominatim.
@@ -67,14 +67,33 @@ export async function geocode(address, { city = '', state = '' } = {}) {
       city = ''; state = '';
     }
   }
-  const tries = [[text, city, state].filter(Boolean).join(', ')];
-  // Sem o número (o mapa às vezes não tem o número exato; cai no meio da rua).
-  const noNum = tries[0].replace(/,?\s*(n[ºo°.]?\s*)?\d{1,5}\b(?=,|$)/i, ''); if (noNum !== tries[0]) tries.push(noNum);
+  const full = [text, city, state].filter(Boolean).join(', ');
+  // Rua (sem número e sem bairro) para as tentativas mais simples; o mapa às vezes não tem o número exato.
+  const parts = text.split(',').map(x => x.trim()).filter(Boolean);
+  const street = parts.find(x => /\p{L}{3,}/u.test(x) && !/^\d+$/.test(x)) || parts[0] || text;
+  const num = (text.match(/(?:^|,)\s*(?:n[ºo°.]?\s*)?(\d{1,5})\b(?=\s*(?:,|$))/i) || [])[1] || '';
+  const hood = parts.filter(x => x !== street && !/^\s*(n[ºo°.]?\s*)?\d{1,5}\s*$/i.test(x))[0] || '';
+  const tries = [...new Set([full, [street, hood, city, state].filter(Boolean).join(', '), [street, city, state].filter(Boolean).join(', ')])];
   for (const q of tries) {
     await throttle();
     const r = await getJson('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=br&q=' + encodeURIComponent(q));
     if (Array.isArray(r) && r[0]) { const p = { lat: +r[0].lat, lng: +r[0].lon }; if (valid(p)) return p; }
   }
+  // Busca estruturada (rua + cidade), e depois o Photon (outro buscador gratuito do OpenStreetMap) como reserva.
+  if (city) {
+    await throttle();
+    const r = await getJson(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=br&street=${encodeURIComponent((num ? num + ' ' : '') + street)}&city=${encodeURIComponent(city)}${state ? '&state=' + encodeURIComponent(state) : ''}`);
+    if (Array.isArray(r) && r[0]) { const p = { lat: +r[0].lat, lng: +r[0].lon }; if (valid(p)) return p; }
+  }
+  for (const q of [full, [street, city].filter(Boolean).join(', ')]) {
+    const r = await getJson('https://photon.komoot.io/api/?limit=5&q=' + encodeURIComponent(q));
+    // Só resultado no Brasil e, com cidade conhecida, na mesma cidade.
+    const f = (r?.features || []).find(x => String(x.properties?.countrycode || '').toUpperCase() === 'BR'
+      && (!city || [x.properties?.city, x.properties?.county, x.properties?.district].some(v => String(v || '').toLowerCase() === city.toLowerCase())));
+    const c = f?.geometry?.coordinates;
+    if (Array.isArray(c)) { const p = { lat: +c[1], lng: +c[0] }; if (valid(p)) return p; }
+  }
+  console.warn('Geo: endereço não achado no mapa:', full);
   return null;
 }
 

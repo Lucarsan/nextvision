@@ -181,7 +181,7 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     const t = (await q('SELECT agenda_settings,niche,city,state FROM tenants WHERE id=$1', [tenantId])).rows[0];
     const s = agendaSettings(t?.agenda_settings || {}, t?.niche);
     const from = await storePoint(tenantId);
-    if (!from) return { error: 'Cadastre o endereço da loja (ou o pin nas configurações da agenda) para calcular a distância.' };
+    if (!from) return { error: 'Cadastre o endereço da loja (ou o pin nas configurações da agenda) para calcular a distância.', public_error: 'Não conseguimos calcular a taxa agora. Pode marcar normalmente: a loja combina o valor do leva e traz com você.' };
     let point = null, source = null;
     if (Number.isFinite(lat) && Number.isFinite(lng)) { point = { lat, lng }; source = 'gps'; }
     if (!point && pin) { point = await pointFromLink(pin); if (point) source = 'pin'; }
@@ -452,7 +452,7 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     const t = await tenantBySlug(req.params.slug); if (!t) return bad(res, 404, 'Loja não encontrada');
     if (!agendaSettings(t.agenda_settings || {}, t.niche).online.enabled) return bad(res, 400, 'Esta loja não recebe pedidos pelo link');
     const v = valid(z.object({ address: z.string().trim().max(300).optional(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() }).strict(), req, res); if (!v) return;
-    const r = await quote(t.id, v); if (r.error) return bad(res, 422, r.error);
+    const r = await quote(t.id, v); if (r.error) return bad(res, 422, r.public_error || r.error);
     res.json({ km: r.km, approx: r.approx, per_leg_cents: r.per_leg_cents, per_leg: r.per_leg });
   }));
   app.post('/api/public/agenda/:slug/request', requestLimit, route(async (req, res) => {

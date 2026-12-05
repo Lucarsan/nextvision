@@ -907,11 +907,19 @@
     } catch (err) { feedback(err.message, true); } finally { if (btn.isConnected) btn.disabled = false; }
   }
   function payPending(p, box, alive) {
-    const bal = cbOn() ? p.cashback?.balance_cents || 0 : 0, can = bal ? cbAllowed(p.total_cents, bal) : 0;
+    // Desconto na hora de receber: valor livre em R$ ou em %, sobre o total guardado (Alê Pet's, 05/12/2026).
+    const bal = cbOn() ? p.cashback?.balance_cents || 0 : 0;
+    let payDisc = '';
+    const discOf = () => { const t = payDisc.trim(); if (!t) return 0; const v = t.endsWith('%') ? Math.round(p.total_cents * (parseFloat(t.replace(',', '.')) || 0) / 100) : parseMoney(t); return Number.isFinite(v) && v > 0 ? v : NaN; };
+    const discOk = () => { const d = discOf(); return Number.isFinite(d) && d < p.total_cents ? d : 0; };
+    const discErr = () => !payDisc.trim() ? '' : !Number.isFinite(discOf()) ? 'Desconto inválido: digite em reais (ex.: 5,00) ou em % (ex.: 10%).' : discOf() >= p.total_cents ? 'O desconto não pode ser igual ou maior que o total.' : '';
+    const canCb = () => bal ? cbAllowed(p.total_cents - discOk(), bal) : 0;
+    const can = bal ? cbAllowed(p.total_cents, bal) : 0;
     openDialog(`${header(`Receber #${p.number}`)}
       <p><b>${esc(p.customer_name)}</b>${p.pet_name ? ' · ' + esc(p.pet_name) : ''}<br><small>${esc(pendingItems(p))}</small></p>
       <form id="fsPayForm" autocomplete="off"><div class="fs-pcart-total"><span>Total</span><b id="fsPayTotal">${brl(p.total_cents)}</b></div>
-        ${can ? `<label class="fs-check"><input type="checkbox" name="cb"> ${FPIcon('wallet')} Usar cashback: <b>− ${brl(can)}</b> <small>(saldo ${brl(bal)})</small></label>` : ''}
+        ${basic() ? '' : `<div class="fs-disc fs-disc-sale"><label>Desconto <input name="disc" inputmode="decimal" placeholder="0,00 ou 10%" autocomplete="off"></label><span data-pay-disc aria-live="polite"></span></div>`}
+        ${can ? `<label class="fs-check"><input type="checkbox" name="cb"> ${FPIcon('wallet')} Usar cashback: <b data-pay-cb>− ${brl(can)}</b> <small>(saldo ${brl(bal)})</small></label>` : ''}
         <fieldset class="fs-methods"><legend>Pagamento</legend>${Object.entries(METHODS).map(([k, v], i) => `<label><input type="radio" name="method" value="${k}" ${i === 1 ? 'checked' : ''}><span>${v}</span></label>`).join('')}<label><input type="radio" name="method" value="split"><span>Dividir</span></label></fieldset>
         <div class="fs-row" data-pay-split hidden><label class="nv-field"><select name="m1">${Object.entries(METHODS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label><label class="nv-field fs-grow">Valor<input name="a1" inputmode="decimal" placeholder="0,00"></label>
           <label class="nv-field"><select name="m2">${Object.entries(METHODS).map(([k, v], i) => `<option value="${k}" ${i === 1 ? 'selected' : ''}>${v}</option>`).join('')}</select></label><span class="fs-split-rest" data-pay-rest></span></div>
@@ -919,19 +927,25 @@
         <label class="fs-check"><input type="checkbox" name="print" ${autoPrint() ? 'checked' : ''}> Imprimir comprovante</label>
         <button class="nv-button fs-wide">Confirmar recebimento</button><p class="nv-help" role="status" id="fsPayStatus"></p></form>`);
     const f = $('fsPayForm'), st = $('fsPayStatus');
-    const due = () => p.total_cents - (f.elements.cb?.checked ? can : 0);
+    const due = () => p.total_cents - discOk() - (f.elements.cb?.checked ? canCb() : 0);
     const upd = () => {
-      const m = f.elements.method.value, d = due();
-      $('fsPayTotal').textContent = brl(d);
+      if (f.elements.disc) payDisc = f.elements.disc.value;
+      const m = f.elements.method.value, d = due(), dc = discOk(), err = discErr();
+      $('fsPayTotal').innerHTML = dc ? `<s style="font-weight:400;font-size:.75em;color:var(--nv-muted)">${brl(p.total_cents)}</s> ${brl(d)}` : brl(d);
+      const dOut = f.querySelector('[data-pay-disc]'); if (dOut) dOut.innerHTML = err ? `<span class="fs-neg">${esc(err)}</span>` : dc ? `<span class="fs-neg">− ${brl(dc)}</span>` : '';
+      const cbOut = f.querySelector('[data-pay-cb]'); if (cbOut) cbOut.textContent = '− ' + brl(canCb());
       f.querySelector('[data-pay-split]').hidden = m !== 'split'; f.querySelector('[data-pay-cash]').hidden = !(m === 'cash' || (m === 'split' && (f.elements.m1.value === 'cash' || f.elements.m2.value === 'cash')));
       const a1 = parseMoney(f.elements.a1.value); f.querySelector('[data-pay-rest]').textContent = m === 'split' && Number.isFinite(a1) ? 'resto: ' + brl(d - a1) : '';
       const cashDue = m === 'cash' ? d : m === 'split' ? (f.elements.m1.value === 'cash' ? a1 : f.elements.m2.value === 'cash' ? d - a1 : 0) : 0, r = parseMoney(f.elements.received.value);
       f.querySelector('[data-pay-change]').innerHTML = Number.isFinite(r) && Number.isFinite(cashDue) && r >= cashDue ? `Troco: <b>${brl(r - cashDue)}</b>` : '';
     };
     f.oninput = f.onchange = upd; upd();
+    if (f.elements.disc) f.elements.disc.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }; // Enter no desconto não confirma o recebimento
     f.onsubmit = async e => {
       e.preventDefault(); const m = f.elements.method.value, d = due(), body = {};
-      if (f.elements.cb?.checked) body.cashback_use_cents = can;
+      if (discErr()) { st.textContent = discErr(); f.elements.disc?.focus(); return; }
+      if (discOk()) body.discount_cents = discOk();
+      if (f.elements.cb?.checked && canCb()) body.cashback_use_cents = canCb();
       if (m === 'split') {
         const a1 = parseMoney(f.elements.a1.value);
         if (!(a1 > 0 && a1 < d)) { st.textContent = 'Informe o valor da primeira forma (menor que o total).'; return; }

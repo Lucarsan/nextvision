@@ -1239,10 +1239,18 @@ export function registerStoreSales(app, { q, db, auth, roles, route, bad, valid,
   // Receber: forma de pagamento (ou dividido), cashback e vendedor (se mudar). Vira venda no caixa aberto.
   app.post('/api/store/sales/pending/:id/pay', ...guard, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Venda inválida');
-    const pay = valid(z.object({ payment_method: METHOD.optional(), payments: saleSchema.shape.payments, cashback_use_cents: cents.optional(), seller_id: uuid.optional(), seller_pin: z.string().regex(/^\d{4}$/).optional() }).strict(), req, res); if (!pay) return;
+    // discount_cents: desconto dado na hora de receber (valor livre; soma com o desconto que já veio na venda guardada).
+    const pay = valid(z.object({ payment_method: METHOD.optional(), payments: saleSchema.shape.payments, cashback_use_cents: cents.optional(), discount_cents: cents.optional(), seller_id: uuid.optional(), seller_pin: z.string().regex(/^\d{4}$/).optional() }).strict(), req, res); if (!pay) return;
     const p = (await q('SELECT payload FROM pending_sales WHERE id=$1 AND tenant_id=$2 AND paid_sale_id IS NULL AND canceled_at IS NULL', [req.params.id, tid(req)])).rows[0];
     if (!p) return bad(res, 409, 'Esta venda já foi recebida ou cancelada. Atualize a lista.');
-    const merged = saleSchema.safeParse({ ...p.payload, ...pay });
+    const { discount_cents: extraDisc = 0, ...payRest } = pay;
+    let payload = p.payload;
+    if (extraDisc) {
+      // Venda guardada só com valor (sem itens): o valor vira um item, para o desconto valer (Alê Pet's, 05/12/2026).
+      if (!Array.isArray(payload.items)) { const { total_cents, ...rest } = payload; payload = { ...rest, items: [{ name: String(payload.description || 'Valor avulso').slice(0, 120), quantity: 1, unit_price_cents: total_cents }] }; }
+      payload = { ...payload, discount_cents: (payload.discount_cents || 0) + extraDisc };
+    }
+    const merged = saleSchema.safeParse({ ...payload, ...payRest });
     if (!merged.success) return bad(res, 400, 'Dados da venda inválidos');
     return createSale(req, res, merged.data, req.params.id);
   }));

@@ -175,7 +175,7 @@
     const store = storeSettings.name || 'a loja';
     return `<div class="fp-due-list">${due.map(r => {
       const late = dueState(r.next_date) === 'late';
-      const text = `Olá${first(r.customer_name) ? ', ' + first(r.customer_name) : ''}! Aqui é da ${store}. ${late ? 'Passou a data' : 'Está chegando a data'} de ${KINDS[r.kind] === 'Vacina' ? 'vacina' : 'retorno'} do(a) ${nc(r.pet_name)}: ${r.title}, ${late ? 'que venceu em' : 'em'} ${dmy(r.next_date)}. Quer agendar?`;
+      const text = `Olá${first(r.customer_name) ? ', ' + first(r.customer_name) : ''}! Aqui é da ${store}. ${late ? 'Passou a data' : 'Está chegando a data'} de ${KINDS[r.kind] === 'Vacina' ? 'vacina' : 'retorno'} do(a) ${nc(r.pet_name)}: ${r.title}, ${late ? 'que venceu em' : 'em'} ${dmy(r.next_date)}. Quer agendar?${bookLink ? ' Escolha o horário aqui: ' + bookLink : ''}`;
       const wa = waLink(r.customer_phone, text);
       return `<article class="fp-due-row"><div><strong><button type="button" class="fp-linkbtn" data-open-pet="${safe(r.pet_id)}">${safe(nc(r.pet_name))}</button></strong> · ${safe(r.title)} ${dueBadge(r.next_date)}<br><small>${safe(nc(r.customer_name))}${r.customer_phone ? ' · ' + safe(r.customer_phone) : ''}</small></div>
         <div class="nv-row">${wa ? `<a class="nv-button secondary" href="${safe(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<button type="button" class="nv-button secondary" data-record-done="${safe(r.id)}" title="Marcar como resolvido">Resolvido</button></div></article>`;

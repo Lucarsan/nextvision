@@ -154,9 +154,13 @@
   function render(template, values) {
     let lines = template.split('\n');
     if (!values.avaliacao) lines = lines.filter(line => !line.includes('{avaliacao}'));
+    if ('agendar' in values && !values.agendar) lines = lines.filter(line => !line.includes('{agendar}'));
     return lines.join('\n').replace(/\{(\w+)\}/g, (m, k) => (k in values ? values[k] : m)).replace(/\n{3,}/g, '\n\n').trim();
   }
-  const statusTemplate = () => { const t = config.status_message || DEFAULT_STATUS; return t.includes('{cashback}') ? t : t.includes('{fidelidade}') ? t.replace('{fidelidade}', '{fidelidade}\n\n{cashback}') : t + '\n\n{cashback}'; };
+  // Link de agendamento da agenda (quando ligado): entra no fim da mensagem de agradecimento, se o texto não tiver {agendar}.
+  let bookLink = '';
+  const statusTemplate = () => { let t = config.status_message || DEFAULT_STATUS; t = t.includes('{cashback}') ? t : t.includes('{fidelidade}') ? t.replace('{fidelidade}', '{fidelidade}\n\n{cashback}') : t + '\n\n{cashback}';
+    return bookLink && !t.includes('{agendar}') ? t + '\n\nPara marcar o próximo, é só escolher o dia e o horário aqui: {agendar}' : t; };
   // Link de avaliação direto do Google (o cliente reconhece o endereço e clica mais). O link medido /a/<código>
   // foi testado em 14/11 e retirado a pedido do dono em 15/11; o envio da mensagem com link continua registrado.
   const reviewLink = () => config.google_review_url || '';
@@ -164,7 +168,7 @@
   const statusRecord = id => ({ customer_id: id, kind: 'status', review: hasReview() });
   const statusMessage = c => render(statusTemplate(), {
     cliente: greetName(c.name) || 'tudo bem', loja: config.name || 'loja', fidelidade: loyaltyText(c.loyalty, c.loyalty_promo_dow, c.loyalty_not_counted), avaliacao: reviewLink(c), cashback: cashbackText(c.cashback),
-    compras: c.loyalty?.checkins ?? '', meta: c.loyalty?.target ?? '', faltam: c.loyalty?.remaining ?? '', premio: c.loyalty?.reward ?? '', regras: config.loyalty_rules || ''
+    compras: c.loyalty?.checkins ?? '', meta: c.loyalty?.target ?? '', faltam: c.loyalty?.remaining ?? '', premio: c.loyalty?.reward ?? '', regras: config.loyalty_rules || '', agendar: bookLink
   });
   const offerMessage = (c, text) => `Olá, ${greetName(c.name) || 'tudo bem'}! ${text}\n\n— ${config.name || ''}\nSe não quiser mais receber ofertas, é só responder SAIR.`;
 
@@ -2853,7 +2857,7 @@
         <small class="nv-help">Use {cliente}, {loja}, {valor} (o que vence), {saldo} (saldo total), {quando} (hoje, amanhã ou em X dias), {vence} (data), {dias}, {regras}.</small>
         <h4>Prévia do aviso</h4><pre class="fs-pre" id="fsCbPreview"></pre></section>
       <section class="nv-form-panel"><h3>Mensagem de status</h3><label class="nv-field">Texto<textarea name="status_message" rows="6" maxlength="1000" ${dis}>${esc(config.status_message || DEFAULT_STATUS)}</textarea></label>
-        <small class="nv-help">Use {cliente}, {loja}, {fidelidade} (progresso e regras do cartão), {cashback} (ganho na compra, saldo em reais, validade e regras; se a mensagem não tiver, entra logo depois da fidelidade), {avaliacao} (link do Google; a linha some se não houver link), {compras}, {meta}, {faltam}, {premio}, {regras}. Evite emojis: o WhatsApp do computador costuma mostrá-los como "?".</small>
+        <small class="nv-help">Use {cliente}, {loja}, {fidelidade} (progresso e regras do cartão), {cashback} (ganho na compra, saldo em reais, validade e regras; se a mensagem não tiver, entra logo depois da fidelidade), {avaliacao} (link do Google; a linha some se não houver link), {agendar} (link para o cliente marcar o próximo horário; com o link da agenda ligado, entra no fim se o texto não tiver), {compras}, {meta}, {faltam}, {premio}, {regras}. Evite emojis: o WhatsApp do computador costuma mostrá-los como "?".</small>
         <h4>Prévia</h4><pre class="fs-pre" id="fsPreview"></pre></section>
       ${owner ? '<button class="nv-button">Salvar</button>' : ''}<p role="status" class="nv-help" id="fsCfgStatus"></p></form>`;
     const f = $('fsCfg');
@@ -3274,5 +3278,6 @@ ${view === 'sum' ? `
     }
   };
   // Operador novato: some o que ele não pode usar (o servidor também recusa).
+  if (token) api('/agenda/settings').then(s => { bookLink = s.online?.enabled && s.slug ? location.origin + '/agendar/' + s.slug : ''; }).catch(() => {});
   if (token) api('/store/sales/config').then(c => { config = c; document.body.classList.toggle('fs-basic', c.access_level === 'basic'); if (c.enabled) { injectNav(); refreshDue(); setInterval(() => { if (!window.fpPollPaused?.()) refreshDue(); }, 60000); document.addEventListener('visibilitychange', refreshDue); } }).catch(() => {});
 })();

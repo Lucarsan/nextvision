@@ -46,9 +46,9 @@ test('caixa: produtos e serviços juntos na mesma venda', {
     await page.getByRole('button', { name: 'Produto', exact: true }).click();
     for (const code of [capa.barcode, capa.barcode, pel.barcode]) { await page.locator('#fsScan').fill(code); await page.locator('#fsScan').press('Enter'); await page.waitForTimeout(250); }
     await page.waitForFunction(() => document.querySelectorAll('#fsCart .fs-item').length === 2);
-    // Desconto de R$ 10,00 sobre os produtos: produtos 80 − 10 = 70; total 70 + 250 + 120 = 440.
+    // Desconto de R$ 10,00 na venda toda (campo acima do pagamento): 80 + 250 + 120 − 10 = 440.
     await page.locator('#fsDiscount').fill('10'); await page.locator('#fsDiscount').press('Enter');
-    await page.waitForFunction(() => /Produtos e itens[\s\S]*70,00[\s\S]*Total da venda[\s\S]*440,00/.test(document.getElementById('fsMix').textContent));
+    await page.waitForFunction(() => /Produtos e itens[\s\S]*80,00[\s\S]*Desconto[\s\S]*10,00[\s\S]*Total da venda[\s\S]*440,00/.test(document.getElementById('fsMix').textContent));
     assert.equal(await page.locator('#fsSaleBtn').textContent(), 'Registrar venda');
 
     // 4) Volta ao serviço: o que estava em edição continua; paga em dinheiro com troco.

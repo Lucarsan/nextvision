@@ -30,6 +30,9 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
 .offers{display:grid;gap:10px}.offer{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px}.offer.on{border-color:var(--accent);background:var(--accent-soft)}
 .offer img,.offer .ph{width:64px;height:64px;border-radius:12px;object-fit:cover;flex:none;background:#F1F5F9;display:grid;place-items:center;font-size:24px}.ot{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.ot small{color:var(--muted);font-size:13px}.ot span{font-weight:700}
 .oq{display:flex;align-items:center;gap:8px}.oq button{border:1px solid var(--line);background:#fff;border-radius:10px;min-width:38px;height:38px;font:inherit;font-weight:700;cursor:pointer;padding:0 10px}.oq button:last-child{background:var(--ink);color:#fff;border-color:var(--ink)}
+.gpshelp{background:var(--accent-soft);border-radius:14px;padding:12px 14px;margin-top:10px;font-size:15px;line-height:1.45}.gpshelp p{margin:0 0 8px}.gpshelp ol{margin:6px 0 12px;padding-left:20px}.gpshelp li{margin:4px 0}
+.gpshelp .btn{margin-top:4px}.gpshelp .link{display:block;width:100%;margin-top:8px;border:0;background:none;color:var(--accent-ink);font:inherit;font-weight:700;padding:8px;cursor:pointer;text-decoration:underline}
+#addr.hl{outline:2px solid var(--accent);outline-offset:-1px}
 .fee{margin:10px 0 0;font-size:15px;line-height:1.45}.fee b{font-size:17px}.foot{text-align:center;color:var(--muted);font-size:12px;margin-top:6px}.foot a{color:var(--muted)}
 [hidden]{display:none!important}
 </style></head><body><main>
@@ -49,6 +52,7 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
   <section class="card" id="offersCard" hidden><h2><i>+</i><span id="offersTitle">Quer algo a mais?</span></h2><p class="muted" style="margin:-4px 0 10px">Fica junto do atendimento; você paga na loja.</p><div class="offers" id="offers"></div></section>
   <section class="card"><h2><i>4</i>Leva e traz</h2><div class="chips" id="tr"></div><div id="addrWrap" hidden><button type="button" class="btn ghost" id="gps" style="margin-top:12px">Usar minha localização</button>
     <label for="addr">Ou digite o endereço (rua, número e bairro, ou o CEP)</label><input id="addr" maxlength="300" autocomplete="street-address">
+    <div class="gpshelp" id="gpsHelp" hidden></div>
     <p class="fee" id="fee"></p></div>
     <label for="notes">Alguma observação? (opcional)</label><textarea id="notes" rows="2" maxlength="300" placeholder="Ex.: ele é medroso; tem alergia a…"></textarea></section>
   <section class="card"><div class="summary" id="summary">Escolha o serviço, o dia e o horário.</div><p class="err" id="err" role="alert"></p><button class="btn" id="send" disabled>Pedir este horário</button>
@@ -142,20 +146,51 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
   }
   $('pet').addEventListener('input', () => { if (data) drawOffers(); });
   $('addr').addEventListener('input', () => { st.geo = null; clearTimeout(qTimer); qTimer = setTimeout(quote, 900); });
-  $('gps').addEventListener('click', () => {
-    if (!navigator.geolocation || !window.isSecureContext) { st.quote = { error: 'Este navegador não libera a localização. Digite o endereço (ou o CEP).' }; drawFee(); return; }
-    st.quote = 'loading'; drawFee(); $('fee').textContent = 'Buscando sua localização… se o celular perguntar, toque em Permitir.';
-    const ok = p => { st.geo = { lat: p.coords.latitude, lng: p.coords.longitude }; $('gps').textContent = 'Localização do celular usada'; quote(); };
-    const inApp = /Instagram|FBAN|FBAV|FB_IAB|Line\//i.test(navigator.userAgent);
-    // Explica o motivo; GPS demorando ou sem sinal: tenta de novo pela rede (Wi-Fi/operadora), menos exato mas rápido.
+  // Localização do celular. O site só pode PEDIR: se o celular bloqueia, só a pessoa libera nos ajustes.
+  // 1) aviso nosso antes do pedido do celular (mais gente toca em Permitir); 2) bloqueado: passo a passo do celular dela;
+  // 3) GPS demorando: tenta pela rede; 4) o endereço/CEP funciona sempre.
+  const ua = navigator.userAgent, isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), isAndroid = /Android/.test(ua);
+  const inApp = /Instagram|FBAN|FBAV|FB_IAB|Line\//i.test(ua), iosChrome = /CriOS/.test(ua), iosFirefox = /FxiOS/.test(ua);
+  function howTo() {
+    if (inApp) return '<b>Você abriu pelo Instagram/Facebook</b>, que bloqueia a localização. Toque nos três pontinhos (canto de cima) e escolha <b>"Abrir no navegador"</b>.';
+    if (isIOS) {
+      const app = iosChrome ? 'Chrome' : iosFirefox ? 'Firefox' : '';
+      return `<b>No iPhone:</b><ol><li>Abra <b>Ajustes</b> › <b>Privacidade e Segurança</b> › <b>Serviços de Localização</b> e deixe <b>ligado</b>.</li>`
+        + (app ? `<li>Na mesma tela, desça até <b>${app}</b> e escolha <b>"Durante o Uso"</b>.</li>` : `<li>Na mesma tela, desça até <b>Sites do Safari</b> e escolha <b>"Durante o Uso"</b>.</li><li>Volte aqui, toque em <b>aA</b> (na barra do endereço) › <b>Ajustes do Site</b> › <b>Localização</b> › <b>Perguntar</b>.</li>`)
+        + '<li>Volte para esta página e toque em <b>Tentar de novo</b>.</li></ol>';
+    }
+    if (isAndroid) return '<b>No Android:</b><ol><li>Puxe a barra de cima do celular e ligue a <b>Localização</b>.</li><li>Nesta página, toque no <b>cadeado</b> (ao lado do endereço) › <b>Permissões</b> › <b>Localização</b> › <b>Permitir</b>.</li><li>Toque em <b>Tentar de novo</b>.</li></ol>';
+    return 'Libere a localização deste site nas configurações do navegador e toque em <b>Tentar de novo</b>.';
+  }
+  function gpsHelp(kind) {
+    const box = $('gpsHelp');
+    box.hidden = false;
+    box.innerHTML = kind === 'ask'
+      ? `<p>Vamos pedir sua localização <b>só para calcular a distância e a taxa do leva e traz</b>. O celular vai perguntar: toque em <b>Permitir</b>.</p><button type="button" class="btn" id="gpsGo">Continuar</button><button type="button" class="link" id="gpsAddr">Prefiro digitar o endereço</button>`
+      : kind === 'off'
+        ? `<p><b>A localização do celular está desligada ou sem sinal.</b></p>${howTo()}<button type="button" class="btn" id="gpsGo">Tentar de novo</button><button type="button" class="link" id="gpsAddr">Digitar o endereço</button>`
+        : `<p><b>O celular não liberou a localização para este site.</b> Por segurança, só você pode liberar:</p>${howTo()}<button type="button" class="btn" id="gpsGo">Tentar de novo</button><button type="button" class="link" id="gpsAddr">Digitar o endereço (funciona sem localização)</button>`;
+    $('gpsGo').onclick = () => { box.hidden = true; locate(); };
+    $('gpsAddr').onclick = () => { box.hidden = true; const a = $('addr'); a.classList.add('hl'); a.focus(); a.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  }
+  function locate() {
+    if (!navigator.geolocation || !window.isSecureContext) { gpsHelp('denied'); return; }
+    st.quote = 'loading'; drawFee(); $('fee').textContent = 'Buscando sua localização…';
+    const ok = p => { st.geo = { lat: p.coords.latitude, lng: p.coords.longitude }; $('gps').textContent = 'Localização do celular usada'; $('gpsHelp').hidden = true; quote(); };
     const fail = (e, retried) => {
+      // GPS demorando ou sem sinal: tenta pela rede (Wi-Fi/operadora), menos exato mas rápido.
       if (!retried && e && e.code !== 1) return navigator.geolocation.getCurrentPosition(ok, e2 => fail(e2, true), { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
-      const msg = e?.code === 1 ? (inApp ? 'O navegador do Instagram/Facebook bloqueou a localização. Toque nos três pontinhos e escolha "Abrir no navegador", ou digite o endereço.'
-          : 'A localização não foi permitida. Para liberar: toque no cadeado ao lado do endereço da página › Permissões › Localização. Ou digite o endereço.')
-        : 'A localização do celular está desligada ou sem sinal. Ligue a localização e tente de novo, ou digite o endereço (ou o CEP).';
-      st.quote = { error: msg }; drawFee();
+      st.quote = null; drawFee(); gpsHelp(e?.code === 1 ? 'denied' : 'off');
     };
     navigator.geolocation.getCurrentPosition(ok, e => fail(e, false), { enableHighAccuracy: true, timeout: 10000, maximumAge: 120000 });
+  }
+  $('gps').addEventListener('click', async () => {
+    // Já bloqueado: o celular nem pergunta; mostra direto como liberar. Já liberado: vai direto. Senão: nosso aviso antes.
+    let state = '';
+    try { state = (await navigator.permissions?.query({ name: 'geolocation' }))?.state || ''; } catch { state = ''; }
+    if (state === 'granted') return locate();
+    if (state === 'denied' || inApp) return gpsHelp('denied');
+    gpsHelp('ask');
   });
   // Algo a mais (petisco, hidratação, tag…): cartões com foto e quantidade; vai para o caixa da loja.
   function drawOffers() {

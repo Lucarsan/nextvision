@@ -38,14 +38,21 @@
 
   // ---------- estado do agendamento (etiquetas) ----------
   function stateOf(a) {
+    if (a.status === 'requested') return ['req', 'Pedido pelo link'];
     if (a.status === 'canceled') return ['canceled', 'Cancelado'];
     if (a.status === 'no_show') return ['noshow', 'Faltou'];
     if (a.order_id) return a.order_status === 'completed' ? ['done', 'Pronto'] : ['in', 'Na loja'];
     if (a.status === 'confirmed') return ['ok', 'Confirmado'];
     return ['sched', 'Agendado'];
   }
-  const payOf = a => a.payment === 'paid' ? ['paid', 'Pago'] : a.payment === 'pending' ? ['due', 'A receber'] : a.order_id ? ['none', 'Não lançado no caixa'] : null;
-  const pills = a => { const s = stateOf(a), p = payOf(a); return `<span class="fp-ag-pill fp-ag-${s[0]}">${s[1]}</span>${p ? `<span class="fp-ag-pill fp-ag-pay-${p[0]}">${p[1]}</span>` : ''}`; };
+  const payOf = a => a.payment === 'paid' ? ['paid', 'Pago'] : a.payment === 'pending' ? ['due', 'A receber'] : a.payment === 'package' ? ['pkg', 'Pacote'] : a.order_id ? ['none', 'Não lançado no caixa'] : null;
+  const TRANSPORT = { pickup: 'Buscar', dropoff: 'Entregar', both: 'Buscar e entregar' };
+  const pills = a => { const s = stateOf(a), p = payOf(a);
+    return `<span class="fp-ag-pill fp-ag-${s[0]}">${s[1]}</span>${p ? `<span class="fp-ag-pill fp-ag-pay-${p[0]}">${p[1]}</span>` : ''}`
+      + (a.package_id && a.payment !== 'package' ? '<span class="fp-ag-pill fp-ag-pay-pkg">Pacote</span>' : '')
+      + (a.transport && a.transport !== 'none' ? `<span class="fp-ag-pill fp-ag-tr" title="${TRANSPORT[a.transport]}">${FPIcon('truck')}${a.transport === 'both' ? 'Leva e traz' : TRANSPORT[a.transport]}</span>` : '')
+      + (a.series_id ? `<span class="fp-ag-pill fp-ag-rep" title="Repete">${FPIcon('refresh')}</span>` : '')
+      + (a.source === 'online' && a.status !== 'requested' ? '<span class="fp-ag-pill fp-ag-rep" title="O tutor marcou pelo link">pelo link</span>' : ''); };
   const svcText = a => (a.services || []).map(s => s.name).join(' + ');
 
   // ---------- carregar ----------
@@ -58,13 +65,27 @@
     timer = setInterval(() => { if (activeView === 'agenda' && aliveRef() && !$('editorDialog')?.open && !document.hidden) refresh(true).catch(() => {}); }, 30000);
   }
   function rangeNow() { return mode === 'week' ? [weekStart(cur), addDays(weekStart(cur), 6)] : [cur, cur]; }
+  let requests = [], runsToday = [];
   async function refresh(quiet) {
     const [from, to] = rangeNow(), m0 = month + '-01', m1 = addDays(addDays(m0, 32).slice(0, 8) + '01', -1);
-    const [list, cnt] = await Promise.all([api(`/appointments?from=${from}&to=${to}`), api(`/appointments/counts?from=${m0}&to=${m1}`)]);
+    const [list, cnt, reqs, tday] = await Promise.all([api(`/appointments?from=${from}&to=${to}`), api(`/appointments/counts?from=${m0}&to=${m1}`),
+      api('/appointments/requests').catch(() => []), api(`/appointments?from=${today()}&to=${today()}`).catch(() => [])]);
     if (!aliveRef()) return;
-    appts = list; counts = cnt;
-    if (quiet && $('fpAgMain')) { drawMain(); drawSide(); return; }
+    appts = list; counts = cnt; requests = reqs; runsToday = tday.filter(a => a.transport !== 'none' && !['canceled', 'no_show', 'requested'].includes(a.status)); setBadge(reqs.length);
+    if (quiet && $('fpAgMain')) { drawMain(); drawSide(); drawReq(); drawTools(); return; }
     draw();
+  }
+  // Pedidos pelo link aguardando: faixa no topo da agenda e número no menu.
+  function setBadge(n) { document.querySelectorAll('[data-view="agenda"]').forEach(b => { let i = b.querySelector('.fp-ag-badge'); if (!n) { i?.remove(); return; } if (!i) { i = document.createElement('span'); i.className = 'fp-ag-badge'; b.append(i); } i.textContent = n; }); }
+  function drawReq() {
+    const box = $('fpAgReq'); if (!box) return;
+    box.innerHTML = requests.length ? `<div class="fp-ag-reqbar"><b>${requests.length} ${requests.length === 1 ? 'pedido' : 'pedidos'} pelo link aguardando</b>${requests.slice(0, 6).map(a => `<button type="button" class="fp-ag-reqi" data-ag-open-req="${safe(a.id)}">${safe(nc(a.pet_name) || nc(a.customer_name))} · ${DOW3[dow(a.date)]} ${dm(a.date)} ${a.time}</button>`).join('')}</div>` : '';
+  }
+  function drawTools() {
+    const box = $('fpAgTools'); if (!box) return;
+    const pend = runsToday.reduce((n, a) => n + (['pickup', 'both'].includes(a.transport) && !a.pickup_done_at ? 1 : 0) + (['dropoff', 'both'].includes(a.transport) && !a.dropoff_done_at ? 1 : 0), 0);
+    box.innerHTML = `<button type="button" class="nv-button secondary fp-ag-sm" data-ag-runs>${FPIcon('truck')}Leva e traz${pend ? ` <span class="fp-ag-count">${pend}</span>` : ''}</button>
+      <button type="button" class="nv-button secondary fp-ag-sm" data-ag-pkgs>${FPIcon('package')}Pacotes</button>`;
   }
   function go(iso) { cur = iso; month = iso.slice(0, 7); refresh(); }
 
@@ -79,11 +100,13 @@
           <button type="button" class="nv-button secondary fp-ag-sm" data-ag-step="1" aria-label="Próximo">›</button>
           <h2>${title}${cur === today() && mode !== 'week' ? ' <small>hoje</small>' : ''}</h2></div>
         <div class="fp-ag-nav"><div class="fp-ag-seg" role="group" aria-label="Visualização">${(narrow() ? [['list', 'Dia'], ['week', 'Semana']] : [['day', 'Dia'], ['week', 'Semana'], ['list', 'Lista']]).map(([k, l]) => `<button type="button" data-ag-mode="${k}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div>
-          ${isOwner() ? `<button type="button" class="nv-button secondary fp-ag-sm" data-ag-settings title="Colunas, horário e vagas">${FPIcon('settings')}</button>` : ''}
+          <span id="fpAgTools" class="fp-ag-nav"></span>
+          ${isOwner() ? `<button type="button" class="nv-button secondary fp-ag-sm" data-ag-settings title="Colunas, horário, vagas e link para o tutor">${FPIcon('settings')}</button>` : ''}
           <button type="button" class="nv-button" data-ag-new>+ Agendar</button></div>
       </div>
+      <div id="fpAgReq"></div>
       <div class="fp-ag-body"><aside class="fp-ag-side" id="fpAgSide"></aside><div class="fp-ag-main" id="fpAgMain"></div></div></section>`;
-    drawSide(); drawMain();
+    drawSide(); drawMain(); drawReq(); drawTools();
   }
   function drawSide() {
     const box = $('fpAgSide'); if (!box) return;
@@ -197,14 +220,21 @@
     if (!settings) settings = await api('/agenda/settings');
     const st = existing ? {
       customer: null, pet: null, petName: existing.pet_name, column: existing.column_key, colTouched: true, date: existing.date, time: existing.time,
-      duration: existing.duration_min, services: (existing.services || []).map(s => ({ ...s })), notes: existing.notes || ''
-    } : { customer: null, pet: null, petName: pre.pet_name || '', column: pre.column || '', colTouched: !!pre.column, date: pre.date || cur, time: pre.time || '', duration: settings.default_duration, services: [], notes: '' };
+      duration: existing.duration_min, services: (existing.services || []).map(s => ({ ...s })), notes: existing.notes || '',
+      package_id: existing.package_id || null, transport: existing.transport || 'none', pickup: existing.pickup_time || '', dropoff: existing.dropoff_time || '', address: existing.address || '', every: 0, count: 4
+    } : { customer: null, pet: null, petName: pre.pet_name || '', column: pre.column || '', colTouched: !!pre.column, date: pre.date || cur, time: pre.time || '', duration: settings.default_duration, services: [], notes: '',
+      package_id: null, transport: 'none', pickup: '', dropoff: '', address: '', every: 0, count: 4 };
     const custId = existing?.customer_id || pre.customer_id;
     if (custId) { try { st.customer = await api('/agenda/customers/' + custId); } catch { /* cliente excluído */ } }
     if (st.customer) st.pet = st.customer.pets.find(p => p.id === (existing?.pet_id || pre.pet_id)) || st.customer.pets.find(p => norm(p.name) === norm(st.petName)) || (st.customer.pets.length === 1 && !st.petName ? st.customer.pets[0] : null);
     if (st.pet) st.petName = st.pet.name;
     if (!st.column) st.column = settings.columns[0].key;
     const items = await loadCatalog();
+    let pkgs = [], pkgForm = false;
+    const loadPkgs = async () => { pkgs = st.customer?.id ? await api('/packages?customer_id=' + st.customer.id).catch(() => []) : []; if (st.package_id && !pkgs.some(p => p.id === st.package_id)) st.package_id = null; };
+    // Saldo livre para ESTE agendamento (a reserva dele mesmo não conta).
+    const pkgFree = p => p.total_uses - p.used - p.reserved + (existing?.package_id === p.id && !existing.order_id ? 1 : 0);
+    await loadPkgs();
     let dayList = [];
     const loadDay = async () => { dayList = (await api(`/appointments?from=${st.date}&to=${st.date}`).catch(() => [])).filter(a => a.status !== 'canceled' && a.id !== existing?.id); };
     await loadDay();
@@ -213,8 +243,11 @@
       <h3>Tutor</h3><div id="fpAgCust"></div>
       <h3>Animal</h3><div id="fpAgPet"></div>
       <h3>Serviços</h3><div id="fpAgSvc"></div>
+      <div id="fpAgPkg"></div>
       <h3>Quando</h3><div id="fpAgWhen"></div>
-      <label class="nv-field">Observações<textarea name="notes" rows="2" maxlength="500" placeholder="Ex.: busca às 12h; leva e traz">${safe(st.notes)}</textarea></label>
+      <h3>Leva e traz</h3><div id="fpAgTr"></div>
+      ${existing ? '' : '<h3>Repetir</h3><div id="fpAgRep"></div>'}
+      <label class="nv-field">Observações<textarea name="notes" rows="2" maxlength="500" placeholder="Ex.: tutor busca às 12h; usar shampoo dele">${safe(st.notes)}</textarea></label>
       <p id="fpAgErr" class="fp-ag-err" role="alert"></p>
       <div class="nv-row fp-ag-actions"><button type="button" class="nv-button secondary" data-close-dialog>Voltar</button><button class="nv-button" id="fpAgSave">${existing ? 'Salvar' : 'Agendar'}</button></div></form>`);
     const f = $('fpAgForm');
@@ -223,7 +256,7 @@
       const box = $('fpAgCust');
       if (st.customer?.id) {
         box.innerHTML = `<div class="fp-ag-picked"><div><b>${safe(nc(st.customer.name))}</b>${st.customer.phone ? ' · ' + safe(st.customer.phone) : ''}</div><button type="button" class="nv-button secondary fp-ag-sm" id="fpAgCustChange">Trocar</button></div>`;
-        $('fpAgCustChange').onclick = () => { st.customer = null; st.pet = null; st.petName = ''; drawCust(); drawPet(); drawSvc(); };
+        $('fpAgCustChange').onclick = () => { st.customer = null; st.pet = null; st.petName = ''; st.package_id = null; pkgs = []; drawCust(); drawPet(); drawSvc(); drawPkg(); };
         return;
       }
       if (st.customer?.isNew) {
@@ -240,7 +273,7 @@
         out.innerHTML = rows.map(r => { const hitPet = r.pets.find(p => norm(p.name).startsWith(nt));
           return `<button type="button" data-ag-pick="${safe(r.id)}"${hitPet ? ` data-ag-pick-pet="${safe(hitPet.id)}"` : ''}><b>${safe(nc(r.name))}</b> <small>${safe(r.phone || 'sem telefone')}</small>${r.pets.length ? `<br><small>${FPIcon('paw')} ${r.pets.map(p => safe(nc(p.name))).join(', ')}</small>` : ''}</button>`; }).join('')
           || '<p class="nv-help">Ninguém encontrado. Use "+ Cliente novo".</p>';
-        out.querySelectorAll('[data-ag-pick]').forEach(b => b.onclick = () => { const r = rows.find(x => x.id === b.dataset.agPick); st.customer = r; st.pet = r.pets.find(p => p.id === b.dataset.agPickPet) || (r.pets.length === 1 ? r.pets[0] : null); st.petName = st.pet?.name || ''; reprice(); drawCust(); drawPet(); drawSvc(); });
+        out.querySelectorAll('[data-ag-pick]').forEach(b => b.onclick = async () => { const r = rows.find(x => x.id === b.dataset.agPick); st.customer = r; st.pet = r.pets.find(p => p.id === b.dataset.agPickPet) || (r.pets.length === 1 ? r.pets[0] : null); st.petName = st.pet?.name || ''; if (!st.address) st.address = r.address || ''; reprice(); drawCust(); drawPet(); drawSvc(); await loadPkgs(); drawPkg(); drawTr(); });
       }, 220); };
       $('fpAgNew').onclick = () => { const term = $('fpAgSearch').value.trim(); st.customer = /\d{4,}/.test(term) ? { isNew: true, phone: term } : { isNew: true, name: term }; drawCust(); drawPet(); };
       $('fpAgSearch').focus();
@@ -258,11 +291,12 @@
       const box = $('fpAgSvc'), on = i => st.services.some(s => s.catalog_id === i.id);
       const main = items.filter(i => !i.addon), extra = items.filter(i => i.addon);
       const chip = i => { const p = priceFor(i, st.pet); return `<button type="button" class="fp-ag-chip${on(i) ? ' on' : ''}" data-ag-svc="${safe(i.id)}"><b>${on(i) ? '✓ ' : ''}${safe(i.name)}</b><small>${p != null ? brl(p) : 'sem preço'}</small></button>`; };
-      const total = st.services.every(s => s.price_cents != null) && st.services.length ? st.services.reduce((a, s) => a + s.price_cents, 0) : null;
+      const charged = st.services.filter(s => !(st.package_id && s.pkg));
+      const total = charged.every(s => s.price_cents != null) && st.services.length ? charged.reduce((a, s) => a + s.price_cents, 0) : null;
       box.innerHTML = `${items.length > 12 ? `<input type="search" id="fpAgSvcFilter" placeholder="Filtrar serviços (banho, tosa, hidratação…)" value="${safe(st.svcFilter || '')}">` : ''}
         <div id="fpAgSvcChips">${main.length ? `<div class="fp-ag-chips">${main.map(chip).join('')}</div>` : ''}${extra.length ? `<small class="nv-help">Adicionais</small><div class="fp-ag-chips">${extra.map(chip).join('')}</div>` : ''}</div>
         <div class="fp-ag-row2"><input id="fpAgSvcFree" placeholder="${items.length ? 'Outro serviço (opcional)' : 'Serviço (ex.: banho de cheiro)'}" maxlength="120"><button type="button" class="nv-button secondary fp-ag-sm" id="fpAgSvcAdd">Adicionar</button></div>
-        ${st.services.length ? `<div class="fp-ag-svclist">${st.services.map((s, n) => `<span>${safe(s.name)}${s.price_cents != null ? ' <b>' + brl(s.price_cents) + '</b>' : ''}<button type="button" data-ag-svc-del="${n}" aria-label="Tirar">×</button></span>`).join('')}${total != null ? `<span class="fp-ag-total">Total ${brl(total)}</span>` : ''}</div>` : ''}
+        ${st.services.length ? `<div class="fp-ag-svclist">${st.services.map((s, n) => `<span class="${st.package_id && s.pkg ? 'pkg' : ''}">${safe(s.name)}${st.package_id && s.pkg ? ' <b>pacote</b>' : s.price_cents != null ? ' <b>' + brl(s.price_cents) + '</b>' : ''}${st.package_id ? `<button type="button" class="fp-ag-pkgtog" data-ag-svc-pkg="${n}" title="${s.pkg ? 'Cobrar à parte' : 'Pelo pacote'}">${s.pkg ? 'cobrar' : 'pacote'}</button>` : ''}<button type="button" data-ag-svc-del="${n}" aria-label="Tirar">×</button></span>`).join('')}${total != null ? `<span class="fp-ag-total">${st.package_id ? 'A cobrar' : 'Total'} ${brl(total)}</span>` : ''}</div>` : ''}
         ${st.pet && items.some(i => (i.price_rules?.size || []).length || (i.price_rules?.breed || []).length) ? `<small class="nv-help">Preços para ${safe(nc(st.pet.name))} (porte, pelagem e raça da ficha).</small>` : ''}`;
       const filt = () => { const t = norm(st.svcFilter || ''); box.querySelectorAll('[data-ag-svc]').forEach(b => { b.hidden = t && !norm(items.find(i => i.id === b.dataset.agSvc)?.name).includes(t); }); };
       if ($('fpAgSvcFilter')) { $('fpAgSvcFilter').oninput = e => { st.svcFilter = e.target.value; filt(); }; filt(); }
@@ -273,6 +307,7 @@
         drawSvc(); drawWhen();
       });
       box.querySelectorAll('[data-ag-svc-del]').forEach(b => b.onclick = () => { st.services.splice(+b.dataset.agSvcDel, 1); drawSvc(); });
+      box.querySelectorAll('[data-ag-svc-pkg]').forEach(b => b.onclick = () => { const x = st.services[+b.dataset.agSvcPkg]; x.pkg = !x.pkg; drawSvc(); });
       const addFree = () => { const v = $('fpAgSvcFree').value.trim(); if (!v) return; st.services.push({ name: v, price_cents: null }); if (!st.colTouched) st.column = guessCol(st.services); drawSvc(); drawWhen(); };
       $('fpAgSvcAdd').onclick = addFree; $('fpAgSvcFree').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addFree(); } };
     }
@@ -288,11 +323,55 @@
         <small class="nv-help">${longDate(st.date)}${closed ? ' · a loja não abre neste dia' : ''} · horários de ${safe(col.name)}${col.capacity ? ` (até ${col.capacity} por horário)` : ''}: o número é quantos pets já estão marcados.</small>
         <div class="fp-ag-times-pick">${sl.map(t => { const n = busy(t), full = col.capacity && n >= col.capacity; return `<button type="button" class="fp-ag-tp${st.time === t ? ' on' : ''}${full ? ' full' : ''}" data-ag-time="${t}">${t}${n ? `<small>${n}</small>` : ''}</button>`; }).join('')}</div>`;
       box.querySelectorAll('[data-ag-colpick]').forEach(b => b.onclick = () => { st.column = b.dataset.agColpick; st.colTouched = true; drawWhen(); });
-      box.querySelectorAll('[data-ag-time]').forEach(b => b.onclick = () => { st.time = b.dataset.agTime; drawWhen(); });
-      $('fpAgDate').onchange = async e => { if (!e.target.value) return; st.date = e.target.value; await loadDay(); drawWhen(); };
+      box.querySelectorAll('[data-ag-time]').forEach(b => b.onclick = () => { st.time = b.dataset.agTime; drawWhen(); drawRep(); });
+      $('fpAgDate').onchange = async e => { if (!e.target.value) return; st.date = e.target.value; await loadDay(); drawWhen(); drawRep(); };
       $('fpAgDur').onchange = e => { st.duration = +e.target.value; };
     }
-    drawCust(); drawPet(); drawSvc(); drawWhen();
+    function drawPkg() {
+      const box = $('fpAgPkg'); if (!box) return;
+      if (!st.customer?.id) { box.innerHTML = ''; return; }
+      const active = pkgs.filter(p => !p.canceled_at && (pkgFree(p) > 0 || p.id === st.package_id));
+      box.innerHTML = `<div class="fp-ag-pkgbox"><div class="fp-ag-pkgh"><b>${FPIcon('package')}Pacote</b>${active.length ? '' : '<small class="nv-help">Este tutor não tem pacote com saldo.</small>'}<button type="button" class="fs-link fp-ag-link" id="fpAgPkgNew">${pkgForm ? 'Fechar' : '+ Novo pacote'}</button></div>
+        ${active.length ? `<div class="fp-ag-chips"><button type="button" class="fp-ag-chip${!st.package_id ? ' on' : ''}" data-ag-pkg=""><b>Sem pacote</b><small>cobra no caixa</small></button>${active.map(p => `<button type="button" class="fp-ag-chip${st.package_id === p.id ? ' on' : ''}" data-ag-pkg="${safe(p.id)}"><b>${safe(p.name)}</b><small>${pkgFree(p)} de ${p.total_uses} livres${p.pet_name ? ' · ' + safe(nc(p.pet_name)) : ''}${p.expires_on ? ' · vence ' + dm(p.expires_on) : ''}</small></button>`).join('')}</div>` : ''}
+        ${pkgForm ? `<div class="fp-ag-pkgform"><div class="fp-ag-row2"><input id="fpAgPkName" maxlength="80" placeholder="Nome (ex.: Banho de cheiro Nv3)" value="${safe(st.services[0]?.name ? 'Pacote ' + st.services[0].name : '')}"><input id="fpAgPkN" inputmode="numeric" maxlength="3" placeholder="Qtd. de usos" value="4"></div>
+          <div class="fp-ag-row2"><input id="fpAgPkPrice" inputmode="decimal" placeholder="Valor pago (opcional)"><label class="nv-field">Vence em (opcional)<input type="date" id="fpAgPkExp"></label></div>
+          <small class="nv-help">O pagamento do pacote é feito no Caixa, como hoje. Aqui fica o saldo: cada atendimento pelo pacote gasta 1 quando o pet chega.</small>
+          <button type="button" class="nv-button secondary fp-ag-sm" id="fpAgPkSave">Criar pacote${st.pet ? ' para ' + safe(nc(st.pet.name)) : ''}</button></div>` : ''}</div>`;
+      box.querySelectorAll('[data-ag-pkg]').forEach(b => b.onclick = () => { st.package_id = b.dataset.agPkg || null; if (st.package_id && !st.services.some(x => x.pkg) && st.services[0]) st.services[0].pkg = true; drawPkg(); drawSvc(); });
+      $('fpAgPkgNew').onclick = () => { pkgForm = !pkgForm; drawPkg(); };
+      $('fpAgPkSave')?.addEventListener('click', async ev => {
+        const name = $('fpAgPkName').value.trim(), n = parseInt($('fpAgPkN').value, 10), price = $('fpAgPkPrice').value.trim();
+        if (!name || !(n > 0)) { $('fpAgErr').textContent = 'Informe o nome e a quantidade de usos do pacote.'; return; }
+        const cents = price ? Math.round(parseFloat(price.replace(/\./g, '').replace(',', '.')) * 100) : null;
+        ev.target.disabled = true;
+        try {
+          const pk = await api('/packages', 'POST', { customer_id: st.customer.id, pet_id: st.pet?.id || null, name, total_uses: n, price_cents: Number.isFinite(cents) ? cents : null, expires_on: $('fpAgPkExp').value || null });
+          pkgForm = false; await loadPkgs(); st.package_id = pk.id; if (!st.services.some(x => x.pkg) && st.services[0]) st.services[0].pkg = true; $('fpAgErr').textContent = ''; drawPkg(); drawSvc();
+          feedback(`Pacote "${pk.name}" criado com ${pk.total_uses} usos.`);
+        } catch (e) { ev.target.disabled = false; $('fpAgErr').textContent = e.message; }
+      });
+    }
+    function drawTr() {
+      const box = $('fpAgTr'); if (!box) return;
+      const t0 = st.time ? mins(st.time) : null;
+      if (st.transport !== 'none') { if (!st.pickup && t0 != null && ['pickup', 'both'].includes(st.transport)) st.pickup = hhmm(Math.max(0, t0 - 30)); if (!st.dropoff && t0 != null && ['dropoff', 'both'].includes(st.transport)) st.dropoff = hhmm(Math.min(23 * 60 + 30, t0 + st.duration)); if (!st.address) st.address = st.customer?.address || ''; }
+      box.innerHTML = `<div class="fp-ag-chips">${[['none', 'Não'], ['pickup', 'Só buscar'], ['dropoff', 'Só entregar'], ['both', 'Buscar e entregar']].map(([k, l]) => `<button type="button" class="fp-ag-chip${st.transport === k ? ' on' : ''}" data-ag-tr="${k}"><b>${l}</b></button>`).join('')}</div>
+        ${st.transport !== 'none' ? `<div class="fp-ag-row2">${['pickup', 'both'].includes(st.transport) ? `<label class="nv-field">Buscar às<input type="time" id="fpAgPick" value="${st.pickup}"></label>` : ''}${['dropoff', 'both'].includes(st.transport) ? `<label class="nv-field">Entregar às<input type="time" id="fpAgDrop" value="${st.dropoff}"></label>` : ''}</div>
+          <input id="fpAgAddr" maxlength="300" placeholder="Endereço (rua, número, bairro, referência)" value="${safe(st.address)}"><small class="nv-help">A taxa do táxi pet entra como serviço (ex.: "Taxi pet 1km até 2km").</small>` : ''}`;
+      box.querySelectorAll('[data-ag-tr]').forEach(b => b.onclick = () => { st.transport = b.dataset.agTr; if (st.transport === 'none') { st.pickup = ''; st.dropoff = ''; } drawTr(); });
+      if ($('fpAgPick')) $('fpAgPick').onchange = e => { st.pickup = e.target.value; };
+      if ($('fpAgDrop')) $('fpAgDrop').onchange = e => { st.dropoff = e.target.value; };
+      if ($('fpAgAddr')) $('fpAgAddr').oninput = e => { st.address = e.target.value; };
+    }
+    function drawRep() {
+      const box = $('fpAgRep'); if (!box) return;
+      box.innerHTML = `<div class="fp-ag-row2"><select id="fpAgEvery"><option value="0">Não repetir</option>${[[7, 'Toda semana'], [14, 'A cada 15 dias'], [21, 'A cada 3 semanas'], [28, 'A cada 4 semanas']].map(([d, l]) => `<option value="${d}"${st.every === d ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        ${st.every ? `<select id="fpAgCount">${Array.from({ length: 11 }, (_, i) => i + 2).map(n => `<option value="${n}"${st.count === n ? ' selected' : ''}>${n} vezes</option>`).join('')}</select>` : ''}</div>
+        ${st.every ? `<small class="nv-help">Marca ${st.count} vezes, de ${dm(st.date)} até ${dm(addDays(st.date, st.every * (st.count - 1)))}, sempre às ${st.time || '—'}.${st.package_id ? ' Usa o pacote enquanto houver saldo.' : ''}</small>` : ''}`;
+      $('fpAgEvery').onchange = e => { st.every = +e.target.value; drawRep(); };
+      if ($('fpAgCount')) $('fpAgCount').onchange = e => { st.count = +e.target.value; drawRep(); };
+    }
+    drawCust(); drawPet(); drawSvc(); drawPkg(); drawWhen(); drawTr(); drawRep();
 
     f.onsubmit = async e => {
       e.preventDefault(); const err = $('fpAgErr'), btn = $('fpAgSave'); err.textContent = '';
@@ -311,10 +390,13 @@
           st.pet = same || await api('/customers/' + st.customer.id + '/pets', 'POST', { name: st.petName.trim() }).catch(() => null);
         }
         const body = { customer_id: st.customer.id, pet_id: st.pet?.id || null, pet_name: (st.pet?.name || st.petName || '').trim(), column_key: st.column, date: st.date, time: st.time,
-          duration_min: st.duration, services: st.services.map(s => ({ catalog_id: s.catalog_id || null, name: s.name, price_cents: s.price_cents ?? null })), notes: st.notes };
+          duration_min: st.duration, services: st.services.map(s => ({ catalog_id: s.catalog_id || null, name: s.name, price_cents: s.price_cents ?? null, pkg: !!(st.package_id && s.pkg) })), notes: st.notes,
+          package_id: st.package_id || null, transport: st.transport, pickup_time: st.transport !== 'none' && ['pickup', 'both'].includes(st.transport) ? st.pickup || null : null,
+          dropoff_time: st.transport !== 'none' && ['dropoff', 'both'].includes(st.transport) ? st.dropoff || null : null, address: st.transport !== 'none' ? (st.address || '').trim() : '' };
+        if (!existing && st.every) body.repeat = { every_days: st.every, count: st.count };
         const saved = existing ? await api('/appointments/' + existing.id, 'PATCH', body) : await api('/appointments', 'POST', body);
         $('editorDialog').close();
-        feedback(`${nc(saved.pet_name) || 'Atendimento'} ${existing ? 'remarcado' : 'agendado'}: ${DOW[dow(saved.date)]} ${dm(saved.date)} às ${saved.time}.`);
+        feedback(`${nc(saved.pet_name) || 'Atendimento'} ${existing ? 'remarcado' : 'agendado'}: ${DOW[dow(saved.date)]} ${dm(saved.date)} às ${saved.time}.` + (saved.series_count > 1 ? ` Repete ${saved.series_count} vezes.` : ''));
         if (activeView === 'agenda' && aliveRef()) { cur = saved.date; month = cur.slice(0, 7); if (mode === 'week' && weekStart(cur) !== weekStart(saved.date)) mode = narrow() ? 'list' : 'day'; await refresh(); }
         pre.onSaved?.(saved);
       } catch (error) { err.textContent = error.message; } finally { if (btn.isConnected) btn.disabled = false; }
@@ -328,19 +410,27 @@
     const pet = nc(a.pet_name), hi = first(a.customer_name);
     return `Olá${hi ? ', ' + hi : ''}! Aqui é da ${storeSettings.name || 'loja'}. Passando para confirmar ${pet ? `o ${svc} do(a) ${pet}` : `o seu ${svc}`} ${when} às ${hourLabel(a.time)}. Podemos confirmar?`;
   };
-  async function openAppt(id) {
-    let a = appts.find(x => x.id === id);
+  async function openAppt(id, given) {
+    let a = given || appts.find(x => x.id === id) || requests.find(x => x.id === id) || runsToday.find(x => x.id === id);
     if (!a) return;
-    const [c] = colorOf(a.column_key), st = stateOf(a), pay = payOf(a), canAct = !a.order_id && !['canceled'].includes(a.status);
+    const [c] = colorOf(a.column_key), pay = payOf(a), canAct = !a.order_id && !['canceled', 'requested'].includes(a.status);
     const past = a.date < today(), sales = !!window.FPSales?.enabled?.() && !!window.FPSales.fromAppointment;
-    const wa = waLink(a.customer_phone, 'x');
+    const wa = waLink(a.customer_phone, 'x'), svcs = a.services || [];
+    const allPkg = !!a.package_id && svcs.length > 0 && svcs.every(s => s.pkg), extra = svcs.filter(s => !(a.package_id && s.pkg));
+    const leg = (k, t, done) => `<div class="fp-ag-leg${done ? ' done' : ''}"><b>${k === 'pickup' ? 'Buscar' : 'Entregar'}${t ? ' às ' + t : ''}</b>${done ? ` <small>feito ${String(done).slice(11, 16) ? new Date(done).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</small>` : ''}
+      <button type="button" class="nv-button secondary fp-ag-sm" data-ag-leg="${k}" data-done="${done ? '0' : '1'}">${done ? 'Desfazer' : 'Feito'}</button></div>`;
     openDialog(`${dialogHeader(`<span class="fp-ag-dot" style="background:${c}"></span>${safe(nc(a.pet_name) || nc(a.customer_name))}`)}
       <div class="fp-ag-detail">
-        <p class="fp-ag-when"><b>${longDate(a.date)} · ${a.time}</b> · ${safe(colOf(a.column_key).name)} · ${a.duration_min} min <span class="fp-ag-ev-p">${pills(a)}</span></p>
+        ${a.status === 'requested' ? `<div class="fp-ag-reqbox"><b>Pedido pelo link</b> · o tutor pediu este horário. Aceite para entrar na agenda (ou mude o horário em Editar).
+          <div class="nv-row"><button type="button" class="nv-button" data-ag-accept="1">Aceitar e avisar no WhatsApp</button><button type="button" class="nv-button secondary" data-ag-accept="0">Só aceitar</button><button type="button" class="nv-button secondary fp-ag-danger" data-ag-refuse>Recusar</button></div></div>` : ''}
+        <p class="fp-ag-when"><b>${cap(longDate(a.date))} · ${a.time}</b> · ${safe(colOf(a.column_key).name)} · ${a.duration_min} min <span class="fp-ag-ev-p">${pills(a)}</span></p>
         <p>Tutor: <button type="button" class="fp-linkbtn" data-history-customer="${safe(a.customer_id)}">${safe(nc(a.customer_name))}</button>${a.customer_phone ? ' · ' + safe(a.customer_phone) : ' · sem WhatsApp'}</p>
         ${a.pet_id ? `<p>${FPIcon('paw')} <button type="button" class="fp-linkbtn" data-open-pet="${safe(a.pet_id)}">${safe(nc(a.pet_name))}</button> <small>${safe([a.pet_species, a.pet_breed, a.pet_size].filter(Boolean).join(' · '))}</small></p>` : ''}
         ${a.pet_temperament || a.pet_notes ? `<div class="fp-ag-alert">${FPIcon('alert')}<div>${a.pet_temperament ? `<b>${safe(a.pet_temperament)}</b>` : ''}${a.pet_temperament && a.pet_notes ? ' · ' : ''}${safe(a.pet_notes || '')}</div></div>` : ''}
-        ${(a.services || []).length ? `<div class="fp-ag-svclist">${a.services.map(s => `<span>${safe(s.name)}${s.price_cents != null ? ' <b>' + brl(s.price_cents) + '</b>' : ''}</span>`).join('')}${a.total_cents != null ? `<span class="fp-ag-total">Total ${brl(a.total_cents)}</span>` : ''}</div>` : '<p class="nv-help">Sem serviço escolhido.</p>'}
+        ${svcs.length ? `<div class="fp-ag-svclist">${svcs.map(s => `<span class="${a.package_id && s.pkg ? 'pkg' : ''}">${safe(s.name)}${a.package_id && s.pkg ? ' <b>pacote</b>' : s.price_cents != null ? ' <b>' + brl(s.price_cents) + '</b>' : ''}</span>`).join('')}${a.total_cents != null ? `<span class="fp-ag-total">${a.package_id ? 'A cobrar' : 'Total'} ${brl(a.total_cents)}</span>` : ''}</div>` : '<p class="nv-help">Sem serviço escolhido.</p>'}
+        ${a.package_id ? `<p class="fp-ag-pkgline">${FPIcon('package')} ${safe(a.package_name || 'Pacote')} · ${a.package_used} de ${a.package_total} usados${a.order_id ? '' : ' · este gasta 1 quando o pet chegar'}</p>` : ''}
+        ${a.transport && a.transport !== 'none' ? `<section class="fp-ag-trbox"><b>${FPIcon('truck')}${TRANSPORT[a.transport]}</b>${a.address ? ` · ${safe(a.address)} <a class="fp-linkbtn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a.address)}" target="_blank" rel="noopener">mapa</a>` : ' · <span class="fp-ag-danger">sem endereço</span>'}
+          ${['pickup', 'both'].includes(a.transport) ? leg('pickup', a.pickup_time, a.pickup_done_at) : ''}${['dropoff', 'both'].includes(a.transport) ? leg('dropoff', a.dropoff_time, a.dropoff_done_at) : ''}</section>` : ''}
         ${a.notes ? `<p class="fp-ag-notes">${safe(a.notes)}</p>` : ''}
         ${a.order_id ? `<p class="fp-ag-order">Pedido ${safe(a.order_number || '')} · ${a.order_status === 'completed' ? 'pronto' : a.order_status === 'queued' ? 'na fila' : 'em atendimento'}${pay ? ' · ' + pay[1].toLowerCase() : ''}</p>` : ''}
         ${canAct && !past && ['scheduled', 'confirmed'].includes(a.status) ? `<section class="fp-ag-confirm"><div class="fp-ag-confirm-h"><b>Confirmação pelo WhatsApp</b>${a.confirm_sent_at ? `<small>enviada ${dm(String(a.confirm_sent_at).slice(0, 10))}</small>` : ''}</div>
@@ -348,34 +438,116 @@
           <div class="nv-row"><button type="button" class="nv-button secondary fp-ag-sm" data-ag-copy>Copiar</button>${wa ? `<button type="button" class="nv-button ${a.confirm_sent_at ? 'secondary' : 'fp-whats'} fp-ag-sm" data-ag-wa>${a.confirm_sent_at ? 'Reenviar' : 'Enviar'}</button>` : ''}
             ${a.status === 'confirmed' ? '<span class="fp-bath-warned">Tutor confirmou</span>' : '<button type="button" class="nv-button secondary fp-ag-sm" data-ag-status="confirmed">Tutor confirmou</button>'}</div></section>` : ''}
         <div class="fp-ag-btns">
-          ${canAct && a.status !== 'no_show' ? (sales ? `<button type="button" class="nv-button" data-ag-arrive>${FPIcon('cash')}Chegou · abrir no caixa</button>` : '') : ''}
-          ${!a.order_id ? `<button type="button" class="nv-button secondary" data-ag-edit>${FPIcon('edit')}Editar / remarcar</button>` : ''}
+          ${canAct && a.status !== 'no_show' ? (allPkg ? `<button type="button" class="nv-button" data-ag-arrive-pkg>${FPIcon('package')}Chegou · usar o pacote</button>` : '')
+            + (sales && (!allPkg) ? `<button type="button" class="nv-button" data-ag-arrive>${FPIcon('cash')}Chegou · abrir no caixa${a.package_id && extra.length ? ' (só o que não é do pacote)' : ''}</button>` : '') : ''}
+          ${!a.order_id ? `<button type="button" class="nv-button secondary" data-ag-edit>${FPIcon('edit')}${a.status === 'requested' ? 'Editar e aceitar' : 'Editar / remarcar'}</button>` : ''}
           ${canAct && a.status !== 'no_show' && a.date <= today() ? '<button type="button" class="nv-button secondary" data-ag-status="no_show">Faltou</button>' : ''}
           ${['canceled', 'no_show'].includes(a.status) ? '<button type="button" class="nv-button secondary" data-ag-status="scheduled">Voltar para agendado</button>' : ''}
           ${canAct && a.status !== 'no_show' ? '<button type="button" class="nv-button secondary fp-ag-danger" data-ag-status="canceled">Cancelar agendamento</button>' : ''}
+          ${a.series_id && canAct ? '<button type="button" class="nv-button secondary fp-ag-danger" data-ag-series>Cancelar este e os próximos da repetição</button>' : ''}
           <button type="button" class="nv-button secondary" data-ag-again>${FPIcon('calendar')}Agendar outro para ${safe(first(a.pet_name) || 'este tutor')}</button>
         </div></div>`);
     const d = $('editorDialog');
-    const upd = x => { const i = appts.findIndex(y => y.id === x.id); if (i >= 0) appts[i] = x; else appts.push(x); if ($('fpAgMain')) { drawMain(); drawSide(); } };
-    d.querySelector('[data-ag-copy]')?.addEventListener('click', async ev => {
-      const t = confirmText(a); let ok = false;
+    const upd = x => { const i = appts.findIndex(y => y.id === x.id); if (i >= 0) appts[i] = x; const r = runsToday.findIndex(y => y.id === x.id); if (r >= 0) runsToday[r] = x; if ($('fpAgMain')) { drawMain(); drawSide(); drawTools(); } };
+    const copy = async (t, btn) => {
+      let ok = false;
       try { await navigator.clipboard.writeText(t); ok = true; } catch { const x = document.createElement('textarea'); x.value = t; x.style.cssText = 'position:fixed;left:-9999px'; document.body.append(x); x.select(); try { ok = document.execCommand('copy'); } catch { ok = false; } x.remove(); }
-      if (ok) { ev.target.textContent = 'Copiada'; feedback('Mensagem copiada. Cole no WhatsApp do tutor.'); } else feedback('Não foi possível copiar. Abra "Ver mensagem" e copie o texto.', true);
-    });
+      if (ok) { btn.textContent = 'Copiada'; feedback('Mensagem copiada. Cole no WhatsApp do tutor.'); } else feedback('Não foi possível copiar. Abra "Ver mensagem" e copie o texto.', true);
+    };
+    const openWa = text => { const w = window.open(waLink(a.customer_phone, text), '_blank'); if (w) w.opener = null; };
+    d.querySelector('[data-ag-copy]')?.addEventListener('click', ev => copy(confirmText(a), ev.target));
     d.querySelector('[data-ag-wa]')?.addEventListener('click', async () => {
-      const w = window.open(waLink(a.customer_phone, confirmText(a)), '_blank'); if (w) w.opener = null;
-      try { a = await api(`/appointments/${a.id}/confirm-sent`, 'POST'); upd(a); openAppt(a.id); } catch (e) { feedback(e.message, true); }
+      openWa(confirmText(a));
+      try { a = await api(`/appointments/${a.id}/confirm-sent`, 'POST'); upd(a); openAppt(a.id, a); } catch (e) { feedback(e.message, true); }
+    });
+    d.querySelectorAll('[data-ag-accept]').forEach(b => b.onclick = async () => {
+      if (b.dataset.agAccept === '1' && wa) openWa(acceptText(a));
+      try { a = await api(`/appointments/${a.id}/status`, 'POST', { status: b.dataset.agAccept === '1' ? 'confirmed' : 'scheduled' }); if (b.dataset.agAccept === '1') a = await api(`/appointments/${a.id}/confirm-sent`, 'POST');
+        d.close(); feedback(`Pedido aceito: ${nc(a.pet_name)} ${dm(a.date)} às ${a.time}.`); await refresh(true); } catch (e) { feedback(e.message, true); }
+    });
+    d.querySelector('[data-ag-refuse]')?.addEventListener('click', async () => {
+      if (!confirm('Recusar este pedido? Ele sai da agenda. Depois você pode avisar o tutor e sugerir outro horário.')) return;
+      if (wa) openWa(`Olá${first(a.customer_name) ? ', ' + first(a.customer_name) : ''}! Aqui é da ${storeSettings.name || 'loja'}. Recebemos seu pedido para ${DOW[dow(a.date)]} (${dm(a.date)}) às ${hourLabel(a.time)}, mas esse horário não vai dar. Podemos ver outro horário?`);
+      try { await api(`/appointments/${a.id}/status`, 'POST', { status: 'canceled' }); d.close(); feedback('Pedido recusado.'); await refresh(true); } catch (e) { feedback(e.message, true); }
+    });
+    d.querySelectorAll('[data-ag-leg]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { a = await api(`/appointments/${a.id}/transport`, 'POST', { leg: b.dataset.agLeg, done: b.dataset.done === '1' }); upd(a); openAppt(a.id, a); } catch (e) { b.disabled = false; feedback(e.message, true); }
     });
     d.querySelectorAll('[data-ag-status]').forEach(b => b.onclick = async () => {
       const s = b.dataset.agStatus;
       if (s === 'canceled' && !confirm(`Cancelar o agendamento de ${nc(a.pet_name) || nc(a.customer_name)} (${dm(a.date)} às ${a.time})?`)) return;
       b.disabled = true;
-      try { a = await api(`/appointments/${a.id}/status`, 'POST', { status: s }); upd(a); if (s === 'confirmed' || s === 'scheduled') openAppt(a.id); else { d.close(); feedback(s === 'canceled' ? 'Agendamento cancelado.' : 'Marcado como falta.'); } }
+      try { a = await api(`/appointments/${a.id}/status`, 'POST', { status: s }); upd(a); if (s === 'confirmed' || s === 'scheduled') openAppt(a.id, a); else { d.close(); feedback(s === 'canceled' ? 'Agendamento cancelado.' : 'Marcado como falta.'); } }
       catch (e) { b.disabled = false; feedback(e.message, true); }
+    });
+    d.querySelector('[data-ag-series]')?.addEventListener('click', async () => {
+      if (!confirm(`Cancelar este agendamento (${dm(a.date)}) e todos os próximos desta repetição?`)) return;
+      try { const r = await api(`/appointments/${a.id}/cancel-series`, 'POST'); d.close(); feedback(`${r.canceled} agendamento(s) cancelado(s).`); await refresh(true); } catch (e) { feedback(e.message, true); }
     });
     d.querySelector('[data-ag-edit]')?.addEventListener('click', () => openBook({}, a));
     d.querySelector('[data-ag-again]')?.addEventListener('click', () => openBook({ customer_id: a.customer_id, pet_id: a.pet_id, pet_name: a.pet_name, column: a.column_key, date: addDays(a.date, 7) }));
-    d.querySelector('[data-ag-arrive]')?.addEventListener('click', () => { d.close(); window.FPSales.fromAppointment(a); });
+    d.querySelector('[data-ag-arrive]')?.addEventListener('click', () => { d.close(); window.FPSales.fromAppointment(a.package_id ? { ...a, services: extra } : a); });
+    // Tudo pelo pacote: o pedido abre direto (sem caixa) e o pacote gasta 1.
+    d.querySelector('[data-ag-arrive-pkg]')?.addEventListener('click', async ev => {
+      ev.target.disabled = true;
+      try {
+        const procs = (await api('/processes')).filter(p => !p.archived_at); if (!procs.length) throw new Error('Cadastre um processo (etapas do atendimento) antes.');
+        let proc = procs[0].id; try { const saved = JSON.parse(localStorage.getItem('fp_sale_live_order') || '{}'); if (procs.some(p => p.id === saved.proc)) proc = saved.proc; } catch { /* padrão */ }
+        const o = await api('/orders', 'POST', { customer_id: a.customer_id, process_id: proc, details: { item_type: 'pet', pet_name: a.pet_name || '', species: a.pet_species || '', breed: a.pet_breed || '', size: a.pet_size || '',
+          service: svcs.map(s => s.name).join(' + ').slice(0, 300), notes: ('Pacote: ' + (a.package_name || '')).slice(0, 300) } });
+        a = await api(`/appointments/${a.id}/checkin`, 'POST', { order_id: o.id }); upd(a); d.close();
+        feedback(`${nc(a.pet_name)} chegou: pedido ${o.order_number || ''} aberto pelo pacote (${a.package_used} de ${a.package_total} usados).`);
+        window.FPOrders?.share?.(o.id);
+      } catch (e) { ev.target.disabled = false; feedback(e.message, true); }
+    });
+  }
+  const acceptText = a => `Olá${first(a.customer_name) ? ', ' + first(a.customer_name) : ''}! Aqui é da ${storeSettings.name || 'loja'}. Seu horário está confirmado: ${(a.services || []).length ? a.services.map(s => s.name.toLocaleLowerCase('pt-BR')).join(' + ') + ' do(a) ' : ''}${nc(a.pet_name)} ${DOW[dow(a.date)]} (${dm(a.date)}) às ${hourLabel(a.time)}. Até lá!`;
+
+  // ---------- leva e traz do dia ----------
+  function openRuns() {
+    const legs = [];
+    runsToday.forEach(a => {
+      if (['pickup', 'both'].includes(a.transport)) legs.push({ a, k: 'pickup', t: a.pickup_time || a.time, done: a.pickup_done_at });
+      if (['dropoff', 'both'].includes(a.transport)) legs.push({ a, k: 'dropoff', t: a.dropoff_time || hhmm(mins(a.time) + a.duration_min), done: a.dropoff_done_at });
+    });
+    legs.sort((x, y) => (x.done ? 1 : 0) - (y.done ? 1 : 0) || x.t.localeCompare(y.t));
+    const msg = l => `Olá${first(l.a.customer_name) ? ', ' + first(l.a.customer_name) : ''}! Aqui é da ${storeSettings.name || 'loja'}. ${l.k === 'pickup' ? `Estamos a caminho para buscar o(a) ${nc(l.a.pet_name)}.` : `O(a) ${nc(l.a.pet_name)} está pronto(a) e já estamos a caminho para entregar.`}`;
+    openDialog(`${dialogHeader(FPIcon('truck') + 'Leva e traz de hoje')}<p class="nv-help">${cap(longDate(today()))} · ${legs.filter(l => !l.done).length} corrida(s) pendente(s). A rota abre no Google Maps.</p>
+      ${legs.length ? `<div class="fp-ag-runs">${legs.map((l, i) => `<article class="fp-ag-run${l.done ? ' done' : ''}"><div class="fp-ag-run-t"><b>${l.t}</b><small>${l.k === 'pickup' ? 'Buscar' : 'Entregar'}</small></div>
+        <div class="fp-ag-run-i"><b>${safe(nc(l.a.pet_name))}</b> · ${safe(nc(l.a.customer_name))}${l.a.customer_phone ? ' · ' + safe(l.a.customer_phone) : ''}<br><small>${l.a.address ? safe(l.a.address) : '<span class="fp-ag-danger">sem endereço</span>'}</small></div>
+        <div class="nv-row">${l.a.address ? `<a class="nv-button secondary fp-ag-sm" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(l.a.address)}" target="_blank" rel="noopener">Mapa</a>` : ''}
+          ${waLink(l.a.customer_phone, 'x') && !l.done ? `<a class="nv-button secondary fp-ag-sm" href="${safe(waLink(l.a.customer_phone, msg(l)))}" target="_blank" rel="noopener">A caminho</a>` : ''}
+          <button type="button" class="nv-button ${l.done ? 'secondary' : ''} fp-ag-sm" data-ag-run="${i}">${l.done ? 'Desfazer' : 'Feito'}</button></div></article>`).join('')}</div>` : '<p class="fp-ag-empty">Nenhum leva e traz marcado para hoje.</p>'}`);
+    $('editorDialog').querySelectorAll('[data-ag-run]').forEach(b => b.onclick = async () => {
+      const l = legs[+b.dataset.agRun]; b.disabled = true;
+      try { const x = await api(`/appointments/${l.a.id}/transport`, 'POST', { leg: l.k, done: !l.done }); const r = runsToday.findIndex(y => y.id === x.id); if (r >= 0) runsToday[r] = x; const i = appts.findIndex(y => y.id === x.id); if (i >= 0) appts[i] = x; drawTools(); drawMain(); openRuns(); }
+      catch (e) { b.disabled = false; feedback(e.message, true); }
+    });
+  }
+
+  // ---------- pacotes ----------
+  async function openPackages(term = '', showAll = false) {
+    const list = await api(`/packages?q=${encodeURIComponent(term)}${showAll ? '&all=1' : ''}`);
+    const free = p => p.total_uses - p.used - p.reserved;
+    openDialog(`${dialogHeader(FPIcon('package') + 'Pacotes')}
+      <div class="fp-ag-row2"><input type="search" id="fpPkQ" placeholder="Buscar por tutor, pet ou pacote" value="${safe(term)}"><label class="fp-ag-check"><input type="checkbox" id="fpPkAll" ${showAll ? 'checked' : ''}> Mostrar cancelados e acabados</label></div>
+      <p class="nv-help">Para criar um pacote, abra um agendamento do tutor e use "+ Novo pacote". O pagamento do pacote é feito no Caixa.</p>
+      <div class="fp-ag-pklist">${list.filter(p => showAll || (!p.canceled_at && p.used < p.total_uses)).map(p => `<article class="fp-ag-pk${p.canceled_at ? ' canceled' : ''}"><div><b>${safe(p.name)}</b> · ${safe(nc(p.customer_name))}${p.pet_name ? ' · ' + safe(nc(p.pet_name)) : ''}
+          <div class="fp-ag-pkbar" title="${p.used} usados, ${p.reserved} agendados"><i style="width:${p.used / p.total_uses * 100}%"></i><i class="r" style="width:${p.reserved / p.total_uses * 100}%"></i></div>
+          <small>${p.used} usados · ${p.reserved} agendados · <b>${free(p)} livres</b> de ${p.total_uses}${p.price_cents != null ? ' · pago ' + brl(p.price_cents) : ''}${p.expires_on ? ' · vence ' + dm(p.expires_on) + '/' + p.expires_on.slice(2, 4) : ''}${p.canceled_at ? ' · cancelado' : ''}</small></div>
+        ${p.canceled_at ? '' : `<div class="nv-row"><button type="button" class="nv-button secondary fp-ag-sm" data-pk-use="${safe(p.id)}"${free(p) < 1 ? ' disabled' : ''} title="Gasta 1 sem agendamento">Usar 1</button><button type="button" class="nv-button secondary fp-ag-sm" data-pk-hist="${safe(p.id)}">Histórico</button><button type="button" class="nv-button secondary fp-ag-sm fp-ag-danger" data-pk-cancel="${safe(p.id)}">Cancelar</button></div>`}
+        <div class="fp-ag-pkhist" id="fpPkH-${safe(p.id)}"></div></article>`).join('') || '<p class="fp-ag-empty">Nenhum pacote ativo.</p>'}</div>`);
+    const d = $('editorDialog'); let t;
+    $('fpPkQ').oninput = e => { clearTimeout(t); t = setTimeout(() => openPackages(e.target.value, $('fpPkAll').checked).then(() => { const n = $('fpPkQ'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }), 300); };
+    $('fpPkAll').onchange = e => openPackages($('fpPkQ').value, e.target.checked);
+    d.querySelectorAll('[data-pk-use]').forEach(b => b.onclick = async () => { const note = prompt('Anotação (opcional), ex.: banho sem agendamento', '') ?? null; if (note === null) return; try { await api(`/packages/${b.dataset.pkUse}/uses`, 'POST', { note }); feedback('Uso lançado no pacote.'); openPackages($('fpPkQ').value, $('fpPkAll').checked); } catch (e) { feedback(e.message, true); } });
+    d.querySelectorAll('[data-pk-cancel]').forEach(b => b.onclick = async () => { if (!confirm('Cancelar este pacote? Os agendamentos futuros dele passam a ser cobrados no caixa.')) return; try { await api(`/packages/${b.dataset.pkCancel}/cancel`, 'POST'); feedback('Pacote cancelado.'); openPackages($('fpPkQ').value, $('fpPkAll').checked); if (activeView === 'agenda') refresh(true); } catch (e) { feedback(e.message, true); } });
+    d.querySelectorAll('[data-pk-hist]').forEach(b => b.onclick = async () => {
+      const box = $('fpPkH-' + b.dataset.pkHist), uses = await api(`/packages/${b.dataset.pkHist}/uses`);
+      box.innerHTML = uses.length ? uses.map(u => `<div>${new Date(u.created_at).toLocaleDateString('pt-BR')} · ${u.appointment_id ? 'atendimento da agenda' + (u.appt_date ? ' de ' + dm(u.appt_date) : '') : 'lançado à mão'}${u.note ? ' · ' + safe(u.note) : ''}${u.appointment_id ? '' : ` <button type="button" class="fp-linkbtn" data-pk-undo="${safe(u.id)}">desfazer</button>`}</div>`).join('') : '<small class="nv-help">Nenhum uso ainda.</small>';
+      box.querySelectorAll('[data-pk-undo]').forEach(x => x.onclick = async () => { try { await api('/package-uses/' + x.dataset.pkUndo, 'DELETE'); openPackages($('fpPkQ').value, $('fpPkAll').checked); } catch (e) { feedback(e.message, true); } });
+    });
   }
 
   // ---------- configurações (dono) ----------
@@ -390,9 +562,22 @@
           <label class="nv-field">Intervalo<select name="slot">${[15, 20, 30, 60].map(v => `<option value="${v}"${s.slot === v ? ' selected' : ''}>${v} min</option>`).join('')}</select></label>
           <label class="nv-field">Duração padrão<select name="dur">${[30, 60, 90, 120, 180].map(v => `<option value="${v}"${s.default_duration === v ? ' selected' : ''}>${v} min</option>`).join('')}</select></label></div>
         <h3>Dias fechados</h3><div class="fp-ag-chips">${DOW3.map((l, i) => `<label class="fp-ag-chip"><input type="checkbox" data-ag-closed="${i}" ${s.closed_weekdays.includes(i) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+        <h3>Link para o tutor pedir horário</h3>
+        <label class="fp-ag-check fp-ag-online-on"><input type="checkbox" name="on_enabled" ${s.online.enabled ? 'checked' : ''}> O tutor marca o horário pelo link da loja</label>
+        <div class="fp-ag-online"${s.online.enabled ? '' : ' hidden'}>
+          <div class="fp-ag-linkbox"><input readonly id="fpAgLink" value="${safe(location.origin + '/agendar/' + (settings.slug || ''))}"><button type="button" class="nv-button secondary fp-ag-sm" id="fpAgLinkCopy">Copiar</button><a class="nv-button secondary fp-ag-sm" href="${safe('/agendar/' + (settings.slug || ''))}" target="_blank" rel="noopener">Abrir</a></div>
+          <small class="nv-help">Coloque no Instagram, no status do WhatsApp ou no QR do balcão. O link lê a agenda na hora: só aparecem horários com vaga.</small>
+          <div class="fp-ag-chips"><label class="fp-ag-chip"><input type="radio" name="on_auto" value="1" ${s.online.auto ? 'checked' : ''}> Entra direto na agenda</label><label class="fp-ag-chip"><input type="radio" name="on_auto" value="0" ${s.online.auto ? '' : 'checked'}> Fica como pedido até a atendente aceitar</label></div>
+          <div class="fp-ag-chips">${s.columns.map(c => `<label class="fp-ag-chip"><input type="checkbox" data-ag-oncol="${safe(c.key)}" ${s.online.columns.includes(c.key) ? 'checked' : ''}> ${safe(c.name)}</label>`).join('')}</div>
+          <div class="fp-ag-row2"><label class="nv-field">Pets por horário pelo link<input name="on_cap" inputmode="numeric" maxlength="2" value="${s.online.capacity}"></label>
+            <label class="nv-field">Antecedência mínima (horas)<input name="on_notice" inputmode="numeric" maxlength="2" value="${s.online.notice_hours}"></label>
+            <label class="nv-field">Mostra os próximos (dias)<input name="on_days" inputmode="numeric" maxlength="2" value="${s.online.days}"></label>
+            <label class="nv-field">Último horário<input type="time" name="on_until" value="${s.online.until || ''}"></label></div></div>
         <p id="fpAgSetErr" class="fp-ag-err" role="alert"></p>
         <div class="nv-row fp-ag-actions"><button type="button" class="nv-button secondary" data-close-dialog>Voltar</button><button class="nv-button">Salvar</button></div></form>`);
       const f = $('fpAgSet');
+      f.elements.on_enabled.onchange = e => { f.querySelector('.fp-ag-online').hidden = !e.target.checked; };
+      $('fpAgLinkCopy').onclick = async ev => { try { await navigator.clipboard.writeText($('fpAgLink').value); ev.target.textContent = 'Copiado'; } catch { $('fpAgLink').select(); } };
       const read = () => { f.querySelectorAll('[data-ag-cname]').forEach(i => { s.columns[+i.dataset.agCname].name = i.value; }); f.querySelectorAll('[data-ag-ccap]').forEach(i => { const v = parseInt(i.value, 10); s.columns[+i.dataset.agCcap].capacity = v > 0 ? v : null; }); };
       f.querySelector('[data-ag-cadd]')?.addEventListener('click', () => { read(); s.columns.push({ key: '', name: '', capacity: null }); draw(); $('fpAgSet').querySelector(`[data-ag-cname="${s.columns.length - 1}"]`).focus(); });
       f.querySelectorAll('[data-ag-cdel]').forEach(b => b.onclick = () => { read(); const c = s.columns[+b.dataset.agCdel]; if (c.key && appts.some(a => a.column_key === c.key) && !confirm(`Há agendamentos em "${c.name}". Tirar a coluna mesmo assim? Eles ficam guardados, mas fora da grade.`)) return; s.columns.splice(+b.dataset.agCdel, 1); draw(); });
@@ -400,8 +585,12 @@
         e.preventDefault(); read();
         const used = new Set();
         const cols = s.columns.filter(c => c.name.trim()).map(c => { let k = c.key || norm(c.name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'col'; while (used.has(k)) k += '2'; used.add(k); return { key: k, name: c.name.trim(), capacity: c.capacity }; });
+        const num = (n, d) => { const v = parseInt(f.elements[n].value, 10); return Number.isFinite(v) ? v : d; };
         const body = { columns: cols, open: f.elements.open.value, close: f.elements.close.value, slot: +f.elements.slot.value, default_duration: +f.elements.dur.value,
-          closed_weekdays: [...f.querySelectorAll('[data-ag-closed]:checked')].map(i => +i.dataset.agClosed) };
+          closed_weekdays: [...f.querySelectorAll('[data-ag-closed]:checked')].map(i => +i.dataset.agClosed),
+          online: { enabled: f.elements.on_enabled.checked, columns: [...f.querySelectorAll('[data-ag-oncol]:checked')].map(i => i.dataset.agOncol).filter(k => cols.some(c => c.key === k)),
+            capacity: Math.max(1, num('on_cap', 2)), notice_hours: Math.max(0, num('on_notice', 2)), days: Math.max(1, num('on_days', 14)), until: f.elements.on_until.value || '', auto: f.querySelector('[name="on_auto"]:checked')?.value !== '0' } };
+        if (body.online.enabled && !body.online.columns.length) { $('fpAgSetErr').textContent = 'Escolha ao menos uma coluna para o link.'; return; }
         try { settings = await api('/agenda/settings', 'PATCH', body); $('editorDialog').close(); feedback('Agenda configurada.'); if (activeView === 'agenda' && aliveRef()) await refresh(); }
         catch (error) { $('fpAgSetErr').textContent = error.message; }
       };
@@ -412,9 +601,12 @@
   // ---------- cliques ----------
   document.addEventListener('click', async e => {
     if (activeView !== 'agenda') return;
-    const t = e.target.closest('[data-ag-step],[data-ag-today],[data-ag-mode],[data-ag-new],[data-ag-new-day],[data-ag-go],[data-ag-day],[data-ag-month],[data-ag-open],[data-ag-settings],.fp-ag-col');
+    const t = e.target.closest('[data-ag-runs],[data-ag-pkgs],[data-ag-open-req],[data-ag-step],[data-ag-today],[data-ag-mode],[data-ag-new],[data-ag-new-day],[data-ag-go],[data-ag-day],[data-ag-month],[data-ag-open],[data-ag-settings],.fp-ag-col');
     if (!t || !boxRef?.contains(t)) return;
     try {
+      if (t.hasAttribute('data-ag-runs')) return openRuns();
+      if (t.hasAttribute('data-ag-pkgs')) return openPackages();
+      if (t.dataset.agOpenReq) return openAppt(t.dataset.agOpenReq);
       if (t.dataset.agStep) { const n = +t.dataset.agStep; return go(addDays(cur, mode === 'week' ? 7 * n : n)); }
       if (t.hasAttribute('data-ag-today')) return go(today());
       if (t.dataset.agMode) { mode = t.dataset.agMode; return refresh(); }
@@ -431,10 +623,27 @@
       }
     } catch (error) { feedback(error.message, true); }
   });
+  // Passar o mouse na grade: destaca o horário onde o clique vai marcar ("+ 09:30").
+  document.addEventListener('mousemove', e => {
+    if (activeView !== 'agenda' || !settings) return;
+    const col = e.target.closest?.('.fp-ag-col');
+    document.querySelectorAll('.fp-ag-hover').forEach(h => { if (!col || h.parentNode !== col || e.target.closest('.fp-ag-ev')) h.remove(); });
+    if (!col || e.target.closest('.fp-ag-ev')) return;
+    const n = Math.floor((e.clientY - col.getBoundingClientRect().top) / ROW), t = hhmm(mins(settings.open) + n * settings.slot);
+    let h = col.querySelector('.fp-ag-hover');
+    if (!h) { h = document.createElement('div'); h.className = 'fp-ag-hover'; col.append(h); }
+    if (h.dataset.n !== String(n)) { h.dataset.n = n; h.style.top = n * ROW + 'px'; h.style.height = ROW + 'px'; h.textContent = '+ ' + t; }
+  });
+  document.addEventListener('mouseleave', () => document.querySelectorAll('.fp-ag-hover').forEach(h => h.remove()), true);
   document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.fp-ag-ev[data-ag-open]')) { e.preventDefault(); e.target.click(); } });
   document.addEventListener('change', e => { if (e.target.matches('[data-ag-canceled]')) { showCanceled = e.target.checked; drawMain(); drawSide(); } });
   window.addEventListener('resize', () => { if (activeView === 'agenda' && boxRef?.isConnected && settings) { const n = narrow(); if (n && mode === 'day') { mode = 'list'; draw(); } } });
 
+  // Pedidos pelo link: número no menu mesmo fora da agenda (a cada 2 minutos).
+  setTimeout(function poll() {
+    if (window.__fpNiche === 'pet' && !document.hidden) api('/appointments/requests').then(r => { requests = activeView === 'agenda' ? requests : r; setBadge(r.length); }).catch(() => {});
+    setTimeout(poll, 120000);
+  }, 4000);
   window.FPAgenda = {
     load, enabled: () => window.__fpNiche === 'pet',
     // Usado pelo "Banho em dia": abre o agendamento já com o tutor e o pet.

@@ -72,3 +72,78 @@ test('agenda: agendamentos, configurações, busca, vínculo com pedido e pagame
     assert.equal((await request('/agenda/settings', { method: 'PATCH', body: s1, token: op.token })).status, 403);
   } finally { await f.cleanup(); }
 });
+
+// Fase 2: repetir, pacotes, leva e traz e pedido pelo link.
+test('agenda fase 2: série, pacote com saldo, leva e traz e pedido pelo link', {
+  skip: process.env.TEST_DATABASE_URL ? false : 'Set TEST_DATABASE_URL', timeout: 90000
+}, async () => {
+  const f = await createStoreFixture(); const { api, request, base } = f;
+  try {
+    await api('/master/tenants/' + f.tenant, { method: 'PATCH', token: f.masterToken, body: { niche: 'pet' } });
+    const ana = await api('/customers', { method: 'POST', body: { name: 'Ana Lima', phone: '85988887777' } }, 201);
+    const thor = await api('/customers/' + ana.id + '/pets', { method: 'POST', body: { name: 'Thor', species: 'Cão' } }, 201);
+
+    // Pacote de 3 banhos; série de 4 semanas com o pacote: 3 usam o pacote, o 4º não.
+    const pk = await api('/packages', { method: 'POST', body: { customer_id: ana.id, pet_id: thor.id, name: 'Banho de cheiro Nv3', total_uses: 3, price_cents: 15000 } }, 201);
+    assert.equal(pk.used, 0); assert.equal(pk.reserved, 0);
+    const s = await api('/appointments', { method: 'POST', body: { customer_id: ana.id, pet_id: thor.id, column_key: 'banho', date: local(1), time: '09:00', package_id: pk.id,
+      services: [{ name: 'Banho de cheiro', price_cents: 5000, pkg: true }, { name: 'Tosa higiênica', price_cents: 2000 }], repeat: { every_days: 7, count: 4 },
+      transport: 'both', pickup_time: '08:30', dropoff_time: '12:00', address: 'Rua A, 10' } }, 201);
+    assert.equal(s.series_count, 4); assert.ok(s.series_id); assert.equal(s.total_cents, 2000); assert.equal(s.transport, 'both'); assert.equal(s.pickup_time, '08:30');
+    const all = await api(`/appointments?from=${local(1)}&to=${local(22)}`);
+    assert.equal(all.length, 4); assert.deepEqual(all.map(a => !!a.package_id), [true, true, true, false]);
+    assert.equal(all[3].total_cents, 7000);
+    let pkgs = await api('/packages?customer_id=' + ana.id); assert.equal(pkgs[0].reserved, 3);
+    // Sem saldo: novo agendamento com o pacote é recusado.
+    assert.equal((await request('/appointments', { method: 'POST', body: { customer_id: ana.id, column_key: 'banho', date: local(2), time: '10:00', package_id: pk.id } })).status, 400);
+
+    // Pet chegou (pedido criado direto, sem caixa): gasta 1; pagamento "pacote".
+    const proc = await api('/processes', { method: 'POST', body: { name: 'Banho', steps: ['Banho', 'Pronto'] } }, 201);
+    const o = await api('/orders', { method: 'POST', body: { customer_id: ana.id, process_id: proc.id, details: { item_type: 'pet', pet_name: 'Thor' } } }, 201);
+    const ci = await api(`/appointments/${all[0].id}/checkin`, { method: 'POST', body: { order_id: o.id } });
+    assert.equal(ci.payment, 'package'); assert.equal(ci.package_used, 1);
+    pkgs = await api('/packages?customer_id=' + ana.id); assert.equal(pkgs[0].used, 1); assert.equal(pkgs[0].reserved, 2);
+
+    // Leva e traz: busca feita / desfeita.
+    const t1 = await api(`/appointments/${all[1].id}/transport`, { method: 'POST', body: { leg: 'pickup', done: true } }); assert.ok(t1.pickup_done_at);
+    assert.equal((await api(`/appointments/${all[1].id}/transport`, { method: 'POST', body: { leg: 'pickup', done: false } })).pickup_done_at, null);
+
+    // Cancelar os próximos da série (a partir do 2º): libera a reserva do pacote.
+    assert.equal((await api(`/appointments/${all[1].id}/cancel-series`, { method: 'POST' })).canceled, 3);
+    pkgs = await api('/packages?customer_id=' + ana.id); assert.equal(pkgs[0].reserved, 0);
+    // Uso à mão e desfazer.
+    const used = await api(`/packages/${pk.id}/uses`, { method: 'POST', body: { note: 'banho sem agenda' } }, 201); assert.equal(used.used, 2);
+    const uses = await api(`/packages/${pk.id}/uses`); const manual = uses.find(u => !u.appointment_id);
+    assert.equal((await fetch(base + '/api/package-uses/' + manual.id, { method: 'DELETE', headers: { Authorization: 'Bearer ' + f.ownerToken } })).status, 204);
+    assert.equal((await request(`/packages/${pk.id}/uses`, { method: 'POST', body: {}, token: f.foreignToken })).status, 404);
+
+    // Pedido pelo link: desligado por padrão; ligado mostra horários e cria pedido pendente.
+    const slug = (await api('/agenda/settings')).slug; assert.ok(slug);
+    assert.equal((await (await fetch(base + '/api/public/agenda/' + slug)).json()).enabled, false);
+    const st = await api('/agenda/settings');
+    await api('/agenda/settings', { method: 'PATCH', body: { columns: st.columns, open: '08:00', close: '18:00', slot: 30, closed_weekdays: [], default_duration: 60,
+      online: { enabled: true, columns: ['banho'], capacity: 1, notice_hours: 0, days: 7, until: '16:00', auto: false } } });
+    const pub = await (await fetch(base + '/api/public/agenda/' + slug)).json();
+    assert.equal(pub.enabled, true); assert.deepEqual(pub.columns.map(c => c.key), ['banho']);
+    const d3 = local(3); assert.ok(pub.slots[d3].banho.includes('08:00')); assert.ok(!pub.slots[d3].banho.includes('16:30'));
+    const post = body => fetch(base + '/api/public/agenda/' + slug + '/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const req1 = { name: 'Ana', phone: '(85) 98888-7777', pet_name: 'thor', column_key: 'banho', date: d3, time: '08:00' };
+    assert.equal((await post(req1)).status, 201);
+    assert.equal((await post({ ...req1, name: 'Outra', phone: '85911112222', pet_name: 'Rex' })).status, 409); // vaga única ocupada
+    assert.equal((await post({ ...req1, column_key: 'vet' })).status, 400);
+    const reqs = await api('/appointments/requests');
+    assert.equal(reqs.length, 1); assert.equal(reqs[0].customer_id, ana.id); assert.equal(reqs[0].pet_id, thor.id); assert.equal(reqs[0].source, 'online');
+    // Aceitar: vira agendado.
+    assert.equal((await api(`/appointments/${reqs[0].id}/status`, { method: 'POST', body: { status: 'scheduled' } })).status, 'scheduled');
+    assert.equal((await api('/appointments/requests')).length, 0);
+    // Tutor novo pelo link: cria cliente e pet.
+    assert.equal((await post({ name: 'Bia Nova', phone: '85977776666', pet_name: 'Mel', column_key: 'banho', date: d3, time: '09:00' })).status, 201);
+    const bia = (await api('/agenda/customers?q=bia nova'))[0]; assert.equal(bia.pets[0].name, 'Mel');
+    // Entra direto na agenda (padrão): já fica agendado, sem pedido pendente.
+    await api('/agenda/settings', { method: 'PATCH', body: { columns: st.columns, open: '08:00', close: '18:00', slot: 30, closed_weekdays: [], default_duration: 60,
+      online: { enabled: true, columns: ['banho'], capacity: 1, notice_hours: 0, days: 7, until: '16:00', auto: true } } });
+    const r3 = await (await post({ name: 'Caio', phone: '85955554444', pet_name: 'Rex', column_key: 'banho', date: d3, time: '10:00' })).json();
+    assert.equal(r3.confirmed, true); assert.deepEqual((await api('/appointments/requests')).map(a => a.pet_name), ['Mel']);
+    assert.equal((await api(`/appointments?from=${d3}`)).find(a => a.pet_name === 'Rex').status, 'scheduled');
+  } finally { await f.cleanup(); }
+});

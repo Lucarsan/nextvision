@@ -27,6 +27,15 @@ test('banho em dia: último banho por animal, faixas de dias e isolamento', {
     assert.equal(r.pets[0].customer_name, 'Ana Lima'); assert.equal(r.pets[0].customer_phone, '85988887777');
     assert.ok(r.pets[0].pet_id, 'liga à ficha do pet criada pelo pedido');
     assert.ok(r.registered >= 3);
+    // Aviso enviado: aparece como "avisado" até o próximo banho; validação e isolamento.
+    assert.equal(r.pets[0].warned_at, null);
+    await api('/pets/bath-status/sent', { method: 'POST', body: { customer_id: ana.id, pet_name: 'Thor' } }, 201);
+    assert.ok((await api('/pets/bath-status')).pets.find(p => p.pet_name === 'Thor').warned_at);
+    assert.equal((await api('/pets/bath-status')).pets.find(p => p.pet_name === 'Mel').warned_at, null);
+    assert.equal((await request('/pets/bath-status/sent', { method: 'POST', body: { customer_id: ana.id } })).status, 400);
+    assert.equal((await request('/pets/bath-status/sent', { method: 'POST', body: { customer_id: ana.id, pet_name: 'Thor' }, token: f.foreignToken })).status, 404);
+    await order(ana.id, 'Thor', 'BANHO DE CHEIRO', 0);
+    const t = (await api('/pets/bath-status')).pets.find(p => p.pet_name === 'Thor'); assert.equal(t.days, 0); assert.equal(t.warned_at, null);
     // A rota não é confundida com /pets/:id e outra loja não vê nada.
     assert.equal((await request('/pets/bath-status', { token: f.foreignToken })).data.pets.length, 0);
   } finally { await f.cleanup(); }

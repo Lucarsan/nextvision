@@ -1,5 +1,6 @@
 // Painel "Animais" e prontuário do pet (dono e operador da loja).
 // - GET  /api/pets/bath-status     dias desde o último banho de cada animal (avisar o tutor)
+// - POST /api/pets/bath-status/sent aviso de banho enviado ao tutor (mostra "avisado em")
 // - GET  /api/pets                 todos os animais com tutor e próximo retorno
 // - GET  /api/pets/:id             ficha completa: pet, tutor e registros
 // - POST /api/pets/:id/records     vacina, vermífugo, antipulgas, procedimento, consulta, exame ou anotação
@@ -33,6 +34,8 @@ export function registerPetRecords(app, { q, auth, roles, route, bad, valid, aud
           (array_agg(breed ORDER BY at DESC))[1] breed, max(at) last_bath, min(at) first_bath, count(*)::int baths FROM v GROUP BY 1, 2)
       SELECT COALESCE(p.name, g.pet_name) pet_name, COALESCE(p.species, g.species) species, COALESCE(p.breed, g.breed) breed,
         g.last_bath, g.first_bath, g.baths, c.id customer_id, c.name customer_name, c.phone customer_phone, p.id pet_id,
+        (SELECT max(m.created_at) FROM customer_messages m WHERE m.tenant_id=$1 AND m.customer_id=g.customer_id AND m.kind='bath'
+          AND m.campaign=left('bath:'||g.k, 64) AND m.created_at > g.last_bath) warned_at,
         ((now() AT TIME ZONE 'America/Sao_Paulo')::date - (g.last_bath AT TIME ZONE 'America/Sao_Paulo')::date)::int days
       FROM g JOIN customers c ON c.id=g.customer_id AND c.tenant_id=$1 AND c.deleted_at IS NULL
       LEFT JOIN LATERAL (SELECT x.id, x.name, x.species, x.breed FROM customer_pets x WHERE x.tenant_id=$1 AND x.customer_id=g.customer_id
@@ -41,6 +44,15 @@ export function registerPetRecords(app, { q, auth, roles, route, bad, valid, aud
     const reg = (await q('SELECT count(*)::int n FROM customer_pets WHERE tenant_id=$1 AND deleted_at IS NULL', [tid(req)])).rows[0].n;
     const since = r.rows.reduce((m, x) => !m || x.first_bath < m ? x.first_bath : m, null);
     res.json({ pets: r.rows, registered: reg, since });
+  }));
+  // Registra o aviso de banho enviado (abriu o WhatsApp ou marcou "Já enviei").
+  app.post('/api/pets/bath-status/sent', ...staff, route(async (req, res) => {
+    const v = valid(z.object({ customer_id: uuid, pet_name: z.string().trim().min(1).max(80) }).strict(), req, res); if (!v) return;
+    const r = await q(`INSERT INTO customer_messages(tenant_id,customer_id,kind,campaign,created_by)
+      SELECT $1,c.id,'bath',left('bath:'||lower($3::text), 64),$4 FROM customers c WHERE c.id=$2 AND c.tenant_id=$1 AND c.deleted_at IS NULL RETURNING id,created_at`,
+      [tid(req), v.customer_id, v.pet_name, req.user.id]);
+    if (!r.rowCount) return bad(res, 404, 'Cliente não encontrado');
+    await audit(req, 'create', 'bath_message', r.rows[0].id); res.status(201).json(r.rows[0]);
   }));
   app.get('/api/pets', ...staff, route(async (req, res) => {
     const r = await q(`SELECT ${prefixed},c.name customer_name,c.phone customer_phone,

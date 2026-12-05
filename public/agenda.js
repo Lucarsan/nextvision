@@ -369,13 +369,13 @@
       if ($('fpAgAddr')) $('fpAgAddr').oninput = e => { st.address = e.target.value; };
     }
     // Taxa do leva e traz: distância de carro da loja até o tutor e valor por trecho (buscar e entregar = 2 trechos).
-    function quoteText() { const legs = st.transport === 'both' ? 2 : 1; return `<b>${String(st.km).replace('.', ',')} km</b>${st.approx ? ' (aprox.)' : ''} · ${st.leg != null ? brl(st.leg) + ' por trecho' + (legs > 1 ? ` · <b>${brl(st.leg * legs)}</b> ida e volta` : '') : 'sem faixa na tabela'}${st.geoSource === 'gps' ? ' · localização do celular' : st.geoSource === 'pin' ? ' · pelo pin' : ''}`; }
+    function quoteText() { const legs = st.transport === 'both' && st.perLeg ? 2 : 1; return `<b>${String(st.km).replace('.', ',')} km</b>${st.approx ? ' (aprox.)' : ''} · ${st.leg != null ? (legs > 1 ? `${brl(st.leg)} por trecho · <b>${brl(st.leg * legs)}</b> buscar e entregar` : `taxa <b>${brl(st.leg)}</b>${st.transport === 'both' ? ' (buscar e entregar)' : ''}`) : 'sem faixa na tabela'}${st.geoSource === 'gps' ? ' · localização do celular' : st.geoSource === 'pin' ? ' · pelo pin' : ''}`; }
     function applyFees() {
       st.services = st.services.filter(x => !x.fee);
       if (st.transport === 'none' || st.km == null || st.leg == null) { drawSvc(); return; }
       const k = String(st.km).replace('.', ',') + ' km';
-      if (['pickup', 'both'].includes(st.transport)) st.services.push({ name: `Leva e traz · buscar (${k})`, price_cents: st.leg, fee: true });
-      if (['dropoff', 'both'].includes(st.transport)) st.services.push({ name: `Leva e traz · entregar (${k})`, price_cents: st.leg, fee: true });
+      if (st.transport === 'both' && st.perLeg) { st.services.push({ name: `Leva e traz · buscar (${k})`, price_cents: st.leg, fee: true }); st.services.push({ name: `Leva e traz · entregar (${k})`, price_cents: st.leg, fee: true }); }
+      else st.services.push({ name: `Leva e traz · ${{ pickup: 'buscar', dropoff: 'entregar', both: 'buscar e entregar' }[st.transport]} (${k})`, price_cents: st.leg, fee: true });
       drawSvc();
     }
     async function calcQuote(manual) {
@@ -385,7 +385,7 @@
       out.textContent = 'Calculando a distância…';
       try {
         const r = await api('/agenda/transport-quote', 'POST', { ...(st.customer?.id ? { customer_id: st.customer.id } : {}), ...(st.address ? { address: st.address } : {}), ...(pin ? { pin } : {}) });
-        st.km = r.km; st.leg = r.per_leg_cents; st.approx = r.approx; st.geoSource = r.source; applyFees(); if ($('fpAgQuoteOut')) $('fpAgQuoteOut').innerHTML = quoteText();
+        st.km = r.km; st.leg = r.per_leg_cents; st.perLeg = !!r.per_leg; st.approx = r.approx; st.geoSource = r.source; applyFees(); if ($('fpAgQuoteOut')) $('fpAgQuoteOut').innerHTML = quoteText();
       } catch (e) { st.km = null; st.leg = null; applyFees(); if ($('fpAgQuoteOut')) $('fpAgQuoteOut').innerHTML = `<span class="fp-ag-danger">${safe(e.message)}</span> A taxa pode ser lançada à mão como serviço.`; }
     }
     function drawRep() {
@@ -588,10 +588,12 @@
           <label class="nv-field">Intervalo<select name="slot">${[15, 20, 30, 60].map(v => `<option value="${v}"${s.slot === v ? ' selected' : ''}>${v} min</option>`).join('')}</select></label>
           <label class="nv-field">Duração padrão<select name="dur">${[30, 60, 90, 120, 180].map(v => `<option value="${v}"${s.default_duration === v ? ' selected' : ''}>${v} min</option>`).join('')}</select></label></div>
         <h3>Dias fechados</h3><div class="fp-ag-chips">${DOW3.map((l, i) => `<label class="fp-ag-chip"><input type="checkbox" data-ag-closed="${i}" ${s.closed_weekdays.includes(i) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
-        <h3>Taxa do leva e traz (por trecho)</h3><p class="nv-help">Buscar e entregar cobra 2 trechos. A distância é de carro, da loja até o tutor.</p>
+        <h3>Taxa do leva e traz</h3><p class="nv-help">Pela distância de carro, da loja até o tutor.</p>
+        <div class="fp-ag-chips"><label class="fp-ag-chip"><input type="radio" name="per_leg" value="0" ${s.transport_fees.per_leg ? '' : 'checked'}> Uma taxa por atendimento (vale para buscar e entregar)</label><label class="fp-ag-chip"><input type="radio" name="per_leg" value="1" ${s.transport_fees.per_leg ? 'checked' : ''}> Cobrar cada trecho (buscar e entregar = 2 taxas)</label></div>
         <div class="fp-ag-fees">${s.transport_fees.tiers.map((t, i) => `<div class="fp-ag-row2"><label class="nv-field">Até (km)<input data-ag-fkm="${i}" inputmode="decimal" value="${String(t.up_to_km).replace('.', ',')}"></label><label class="nv-field">Taxa (R$)<input data-ag-fval="${i}" inputmode="decimal" value="${(t.cents / 100).toFixed(2).replace('.', ',')}"></label><button type="button" class="nv-button secondary fp-ag-sm" data-ag-fdel="${i}">Tirar</button></div>`).join('')}</div>
         <button type="button" class="nv-button secondary fp-ag-sm" data-ag-fadd>+ Faixa</button>
-        <div class="fp-ag-row2"><label class="nv-field">Acima da última faixa: R$ por km<input name="per_km" inputmode="decimal" value="${((s.transport_fees.per_km_cents || 0) / 100).toFixed(2).replace('.', ',')}"></label>
+        <div class="fp-ag-row2"><label class="nv-field">Acima da última faixa: + R$ por km a mais<input name="per_km" inputmode="decimal" value="${((s.transport_fees.per_km_cents || 0) / 100).toFixed(2).replace('.', ',')}"></label>
+          <label class="nv-field">Taxa máxima (R$, opcional)<input name="max_fee" inputmode="decimal" placeholder="sem teto" value="${s.transport_fees.max_cents ? (s.transport_fees.max_cents / 100).toFixed(2).replace('.', ',') : ''}"></label>
           <label class="nv-field">Localização da loja (link do Google Maps, opcional)<input name="store_pin" maxlength="500" placeholder="${s.store_geo ? 'Já localizada' + (s.store_geo.source === 'pin' ? ' pelo pin' : ' pelo endereço') + ' · cole outro link para trocar' : 'Cole o link para mais precisão'}"></label></div>
         <h3>Link para o tutor pedir horário</h3>
         <label class="fp-ag-check fp-ag-online-on"><input type="checkbox" name="on_enabled" ${s.online.enabled ? 'checked' : ''}> O tutor marca o horário pelo link da loja</label>
@@ -625,7 +627,8 @@
           closed_weekdays: [...f.querySelectorAll('[data-ag-closed]:checked')].map(i => +i.dataset.agClosed),
           online: { enabled: f.elements.on_enabled.checked, columns: [...f.querySelectorAll('[data-ag-oncol]:checked')].map(i => i.dataset.agOncol).filter(k => cols.some(c => c.key === k)),
             capacity: Math.max(1, num('on_cap', 2)), notice_hours: Math.max(0, num('on_notice', 2)), days: Math.max(1, num('on_days', 14)), until: f.elements.on_until.value || '', auto: f.querySelector('[name="on_auto"]:checked')?.value !== '0' } };
-        readFees(); body.transport_fees = { tiers: s.transport_fees.tiers.filter(t => t.up_to_km > 0).sort((a, b) => a.up_to_km - b.up_to_km), per_km_cents: s.transport_fees.per_km_cents };
+        readFees(); body.transport_fees = { tiers: s.transport_fees.tiers.filter(t => t.up_to_km > 0).sort((a, b) => a.up_to_km - b.up_to_km), per_km_cents: s.transport_fees.per_km_cents,
+          per_leg: f.querySelector('[name="per_leg"]:checked')?.value === '1', max_cents: f.elements.max_fee.value.trim() ? money(f.elements.max_fee.value) || null : null };
         if (f.elements.store_pin.value.trim()) body.store_pin = f.elements.store_pin.value.trim();
         if (body.online.enabled && !body.online.columns.length) { $('fpAgSetErr').textContent = 'Escolha ao menos uma coluna para o link.'; return; }
         try { settings = await api('/agenda/settings', 'PATCH', body); $('editorDialog').close(); feedback('Agenda configurada.'); if (activeView === 'agenda' && aliveRef()) await refresh(); }

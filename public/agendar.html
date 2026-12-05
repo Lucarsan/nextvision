@@ -104,16 +104,16 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
     drawFee();
     const col = data.columns.find(c => c.key === st.col);
     const svcNames = data.services.filter(s => st.svc.has(s.id)).map(s => s.name);
-    const legs = st.tr === 'both' ? 2 : 1, fee = st.tr !== 'none' && st.quote?.per_leg_cents != null ? st.quote.per_leg_cents * legs : null;
+    const legs = st.tr === 'both' && st.quote?.per_leg ? 2 : 1, fee = st.tr !== 'none' && st.quote?.per_leg_cents != null ? st.quote.per_leg_cents * legs : null;
     $('summary').innerHTML = st.col && st.date && st.time ? `<b>${safe(svcNames.join(' + ') || col.name)}</b> · ${DOWL[dow(st.date)]}, ${dm(st.date)} às ${hour(st.time)}${st.tr !== 'none' ? ' · leva e traz' + (fee != null ? ' ' + brl(fee) : ' (taxa a combinar)') : ''}` : 'Escolha o serviço, o dia e o horário.';
     $('send').disabled = !(st.col && st.date && st.time);
   }
   // Taxa do leva e traz: pela localização do celular ou pelo endereço; cada trecho cobra (buscar e entregar = 2).
   function drawFee() {
     const box = $('fee'); if (!box || st.tr === 'none') return;
-    const legs = st.tr === 'both' ? 2 : 1, q = st.quote;
+    const q = st.quote, legs = st.tr === 'both' && q?.per_leg ? 2 : 1;
     box.innerHTML = q === 'loading' ? 'Calculando a distância…' : q?.error ? `<span style="color:#B42318">${safe(q.error)}</span>` : q?.per_leg_cents != null
-      ? `Distância: ${String(q.km).replace('.', ',')} km${st.geo ? ' (pela sua localização)' : ''}<br>Leva e traz: <b>${brl(q.per_leg_cents * legs)}</b>${legs > 1 ? ` <span class="muted">(${brl(q.per_leg_cents)} cada trecho: buscar e entregar)</span>` : ''}` : '';
+      ? `Distância: ${String(q.km).replace('.', ',')} km${st.geo ? ' (pela sua localização)' : ''}<br>Leva e traz: <b>${brl(q.per_leg_cents * legs)}</b>${legs > 1 ? ` <span class="muted">(${brl(q.per_leg_cents)} cada trecho: buscar e entregar)</span>` : st.tr === 'both' ? ' <span class="muted">(buscar e entregar)</span>' : ''}` : '';
   }
   let qTimer;
   async function quote() {

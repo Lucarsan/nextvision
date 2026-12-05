@@ -169,11 +169,11 @@ test('agenda: taxa do leva e traz pela distância, no balcão e pelo link', {
     assert.equal((await api('/agenda/transport-quote', { method: 'POST', body: { lat: s2.store_geo.lat, lng: s2.store_geo.lng } })).km, 0);
     // Pin do WhatsApp; endereço do cliente guardado no cadastro (2ª vez sai do cadastro).
     const p = await api('/agenda/transport-quote', { method: 'POST', body: { customer_id: ana.id, pin: `https://maps.google.com/?q=${s2.store_geo.lat + 0.05},${s2.store_geo.lng}` } });
-    assert.equal(p.source, 'pin'); assert.ok(p.km > 4, 'acima de 4 km: ' + p.km); assert.equal(p.per_leg_cents, Math.round(p.km * 1000 / 100) * 100);
+    assert.equal(p.source, 'pin'); assert.ok(p.km > 4, 'acima de 4 km: ' + p.km); assert.equal(p.per_leg_cents, 4000 + Math.round((p.km - 4) * 1000 / 100) * 100); assert.equal(p.per_leg, false);
     const again = await api('/agenda/transport-quote', { method: 'POST', body: { customer_id: ana.id } }); assert.equal(again.cached, true); assert.equal(again.km, p.km);
     // Tabela editada pelo dono.
     await api('/agenda/settings', { method: 'PATCH', body: { columns: st.columns, open: '08:00', close: '18:00', slot: 30, closed_weekdays: [], default_duration: 60,
-      transport_fees: { tiers: [{ up_to_km: 2, cents: 1000 }], per_km_cents: 0 }, online: { enabled: true, columns: ['banho'], capacity: 3, notice_hours: 0, days: 7, auto: true } } });
+      transport_fees: { tiers: [{ up_to_km: 2, cents: 1000 }], per_km_cents: 0, per_leg: true }, online: { enabled: true, columns: ['banho'], capacity: 3, notice_hours: 0, days: 7, auto: true } } });
     assert.equal((await api('/agenda/transport-quote', { method: 'POST', body: { lat: s2.store_geo.lat + 0.012, lng: s2.store_geo.lng } })).per_leg_cents, 1000);
     // Link: cotação e pedido com buscar e entregar = 2 trechos como serviços.
     const slug = st.slug, d = (() => { const x = new Date(Date.now() - 3 * 3600000); x.setUTCDate(x.getUTCDate() + 2); return x.toISOString().slice(0, 10); })();
@@ -184,5 +184,14 @@ test('agenda: taxa do leva e traz pela distância, no balcão e pelo link', {
     assert.equal(r.transport_fee_cents, 2000); assert.ok(r.transport_km > 1);
     const ap = (await api(`/appointments?from=${d}`))[0];
     assert.deepEqual(ap.services.map(x => x.price_cents), [1000, 1000]); assert.equal(ap.total_cents, 2000); assert.equal(ap.transport, 'both'); assert.ok(ap.transport_km > 1);
+    // Uma taxa por atendimento (padrão) e teto.
+    await api('/agenda/settings', { method: 'PATCH', body: { columns: st.columns, open: '08:00', close: '18:00', slot: 30, closed_weekdays: [], default_duration: 60,
+      transport_fees: { tiers: [{ up_to_km: 1, cents: 500 }, { up_to_km: 4, cents: 4000 }], per_km_cents: 1000, per_leg: false, max_cents: 5000 }, online: { enabled: true, columns: ['banho'], capacity: 3, notice_hours: 0, days: 7, auto: true } } });
+    const far = await api('/agenda/transport-quote', { method: 'POST', body: { lat: s2.store_geo.lat + 0.1, lng: s2.store_geo.lng } });
+    assert.ok(far.km > 10); assert.equal(far.per_leg_cents, 5000); assert.equal(far.per_leg, false);
+    const r2 = await (await fetch(base + '/api/public/agenda/' + slug + '/request', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Caio', phone: '85955554444', pet_name: 'Rex', column_key: 'banho', date: d, time: '10:00', transport: 'both', lat: s2.store_geo.lat + 0.1, lng: s2.store_geo.lng }) })).json();
+    assert.equal(r2.transport_fee_cents, 5000);
+    const ap2 = (await api(`/appointments?from=${d}`)).find(a => a.pet_name === 'Rex'); assert.equal(ap2.services.length, 1); assert.match(ap2.services[0].name, /buscar e entregar/);
   } finally { await f.cleanup(); }
 });

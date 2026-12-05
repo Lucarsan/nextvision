@@ -89,11 +89,14 @@ export async function drivingKm(a, b) {
   return { km: Math.round(haversineKm(a, b) * 1.3 * 100) / 100, approx: true };
 }
 
-// Taxa por trecho pela tabela: faixas "até X km" e, acima da última, valor por km.
+// Taxa pela tabela: faixas "até X km"; acima da última, a última faixa + valor por km a mais (arredonda para o real);
+// teto opcional (max_cents) para endereço longe não ficar caro demais.
 export function feeFor(km, fees) {
   if (!Number.isFinite(km)) return null;
   const tiers = [...(fees?.tiers || [])].sort((x, y) => x.up_to_km - y.up_to_km);
-  for (const t of tiers) if (km <= t.up_to_km + 1e-9) return t.cents;
-  if (fees?.per_km_cents > 0) return Math.round(km * fees.per_km_cents / 100) * 100; // arredonda para o real
-  return tiers.length ? tiers[tiers.length - 1].cents : null;
+  let v = null;
+  for (const t of tiers) if (km <= t.up_to_km + 1e-9) { v = t.cents; break; }
+  if (v == null && tiers.length) { const last = tiers[tiers.length - 1]; v = last.cents + (fees?.per_km_cents > 0 ? Math.round((km - last.up_to_km) * fees.per_km_cents / 100) * 100 : 0); }
+  if (v != null && fees?.max_cents > 0) v = Math.min(v, fees.max_cents);
+  return v;
 }

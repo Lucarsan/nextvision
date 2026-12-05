@@ -38,8 +38,9 @@ export function agendaSettings(raw = {}, niche = 'pet') {
       until: hm.safeParse(o.until).success ? o.until : '', // último horário que o tutor pode pedir (vazio = até fechar)
       auto: o.auto !== false // true: o horário escolhido pelo tutor já entra agendado; false: fica como pedido até a atendente aceitar
     },
-    // Taxa do leva e traz por trecho (buscar e entregar = 2 trechos). Padrão: a tabela da Alê Pet's.
-    transport_fees: raw.transport_fees?.tiers?.length ? raw.transport_fees : { tiers: [{ up_to_km: 1, cents: 500 }, { up_to_km: 2, cents: 1500 }, { up_to_km: 3, cents: 2500 }, { up_to_km: 4, cents: 4000 }], per_km_cents: 1000 },
+    // Taxa do leva e traz. Padrão: a tabela da Alê Pet's, uma taxa por atendimento (cobre buscar e entregar);
+    // per_leg = cobrar cada trecho (buscar e entregar = 2 taxas); max_cents = teto.
+    transport_fees: { per_leg: false, max_cents: null, ...(raw.transport_fees?.tiers?.length ? raw.transport_fees : { tiers: [{ up_to_km: 1, cents: 500 }, { up_to_km: 2, cents: 1500 }, { up_to_km: 3, cents: 2500 }, { up_to_km: 4, cents: 4000 }], per_km_cents: 1000 }) },
     store_geo: raw.store_geo && Number.isFinite(raw.store_geo.lat) ? raw.store_geo : null
   };
 }
@@ -52,7 +53,7 @@ const settingsBody = z.object({
   online: z.object({ enabled: z.boolean(), columns: z.array(z.string().max(30)).max(8), capacity: z.number().int().min(1).max(50),
     notice_hours: z.number().int().min(0).max(72), days: z.number().int().min(1).max(60), until: z.union([hm, z.literal('')]).optional(), auto: z.boolean().optional() }).strict().optional(),
   transport_fees: z.object({ tiers: z.array(z.object({ up_to_km: z.number().positive().max(200), cents: z.number().int().min(0).max(10000000) }).strict()).min(1).max(12),
-    per_km_cents: z.number().int().min(0).max(1000000) }).strict().optional(),
+    per_km_cents: z.number().int().min(0).max(1000000), per_leg: z.boolean().optional(), max_cents: z.number().int().min(0).max(10000000).nullable().optional() }).strict().optional(),
   store_pin: z.string().trim().max(500).optional() // link do Google Maps / pin da loja (mais exato que o endereço)
 }).strict().refine(v => v.open < v.close, 'O horário de abrir precisa ser antes do de fechar');
 
@@ -179,14 +180,14 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     const addr = String(address || c?.address || '').trim();
     if (!point && c?.geo_lat != null && (c.geo_source !== 'address' || normAddr(c.geo_address) === normAddr(addr))) {
       point = { lat: c.geo_lat, lng: c.geo_lng }; source = c.geo_source;
-      if (c.geo_km != null) return { km: +c.geo_km, approx: false, source, cached: true, per_leg_cents: feeFor(+c.geo_km, s.transport_fees), ...point };
+      if (c.geo_km != null) return { km: +c.geo_km, approx: false, source, cached: true, per_leg_cents: feeFor(+c.geo_km, s.transport_fees), per_leg: !!s.transport_fees.per_leg, ...point };
     }
     if (!point && addr) { point = await geocode(addr, { city: t.city || '', state: t.state || '' }); if (point) source = 'address'; }
     if (!point) return { error: 'Não achei esse endereço no mapa. Confira rua, número e bairro (ou use o CEP), ou cole o pin do WhatsApp.' };
     const d = await drivingKm(from, point); if (!d) return { error: 'Não deu para calcular a distância agora.' };
     if (c) await q('UPDATE customers SET geo_lat=$3,geo_lng=$4,geo_address=$5,geo_km=$6,geo_source=$7,address=COALESCE(NULLIF(address,\'\'),$8) WHERE id=$1 AND tenant_id=$2',
       [c.id, tenantId, point.lat, point.lng, addr || null, d.km, source, addr || null]).catch(() => {});
-    return { km: d.km, approx: d.approx, source, per_leg_cents: feeFor(d.km, s.transport_fees), ...point };
+    return { km: d.km, approx: d.approx, source, per_leg_cents: feeFor(d.km, s.transport_fees), per_leg: !!s.transport_fees.per_leg, ...point };
   }
   const quoteBody = z.object({ customer_id: z.string().uuid().optional(), address: z.string().trim().max(300).optional(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional(), pin: z.string().trim().max(500).optional() }).strict();
   app.post('/api/agenda/transport-quote', ...staff, route(async (req, res) => {
@@ -423,7 +424,7 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     if (!agendaSettings(t.agenda_settings || {}, t.niche).online.enabled) return bad(res, 400, 'Esta loja não recebe pedidos pelo link');
     const v = valid(z.object({ address: z.string().trim().max(300).optional(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() }).strict(), req, res); if (!v) return;
     const r = await quote(t.id, v); if (r.error) return bad(res, 422, r.error);
-    res.json({ km: r.km, approx: r.approx, per_leg_cents: r.per_leg_cents });
+    res.json({ km: r.km, approx: r.approx, per_leg_cents: r.per_leg_cents, per_leg: r.per_leg });
   }));
   app.post('/api/public/agenda/:slug/request', requestLimit, route(async (req, res) => {
     const t = await tenantBySlug(req.params.slug); if (!t) return bad(res, 404, 'Loja não encontrada');
@@ -451,8 +452,9 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
       const qt = await quote(t.id, { customer_id: c.id, address: v.address, lat: v.lat, lng: v.lng });
       if (!qt.error && qt.per_leg_cents != null) {
         km = qt.km; const kmTxt = String(qt.km).replace('.', ',') + ' km';
-        if (['pickup', 'both'].includes(v.transport)) services.push({ name: `Leva e traz · buscar (${kmTxt})`, price_cents: qt.per_leg_cents, fee: true });
-        if (['dropoff', 'both'].includes(v.transport)) services.push({ name: `Leva e traz · entregar (${kmTxt})`, price_cents: qt.per_leg_cents, fee: true });
+        const label = { pickup: 'buscar', dropoff: 'entregar', both: 'buscar e entregar' }[v.transport];
+        if (!qt.per_leg || v.transport !== 'both') services.push({ name: `Leva e traz · ${label} (${kmTxt})`, price_cents: qt.per_leg_cents, fee: true });
+        else { services.push({ name: `Leva e traz · buscar (${kmTxt})`, price_cents: qt.per_leg_cents, fee: true }); services.push({ name: `Leva e traz · entregar (${kmTxt})`, price_cents: qt.per_leg_cents, fee: true }); }
       } else feeNote = 'Taxa do leva e traz a combinar (endereço não achado no mapa)';
     }
     const notes = [v.notes, feeNote, `Pedido pelo link por ${v.name} (${v.phone})`].filter(Boolean).join(' · ').slice(0, 500);

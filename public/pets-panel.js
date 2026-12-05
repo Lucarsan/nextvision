@@ -87,10 +87,10 @@
   // ---------- painel Animais ----------
   let pets = [], filter = 'all', search = '';
   async function load(box, alive) {
-    const [list, due] = await Promise.all([api('/pets'), api('/pet-records/due?days=30')]); if (!alive()) return;
-    pets = list;
+    const [list, due, bath] = await Promise.all([api('/pets'), api('/pet-records/due?days=30'), api('/pets/bath-status').catch(() => null)]); if (!alive()) return;
+    pets = list; baths = bath;
     const late = due.filter(r => dueState(r.next_date) === 'late').length;
-    box.innerHTML = `<section class="nv-card"><div class="nv-heading"><h2>Animais</h2><button class="nv-button" id="fpNewPet">+ Cadastrar animal</button></div>
+    box.innerHTML = `${bathCard()}<section class="nv-card"><div class="nv-heading"><h2>Animais</h2><button class="nv-button" id="fpNewPet">+ Cadastrar animal</button></div>
       <div class="nv-heading"><input id="fpPetSearch" type="search" placeholder="Pesquisar por animal, raça, tutor ou telefone" aria-label="Pesquisar animais" value="${safe(search)}"><span id="fpPetCount" class="nv-help"></span></div>
       <div class="fp-chips" role="group" aria-label="Filtro">${[['all', 'Todos'], ['due', `Retornos em 30 dias (${due.length})`], ['late', `Vencidos (${late})`]].map(([k, l]) => `<button type="button" class="fp-chip${filter === k ? ' on' : ''}" data-pet-filter="${k}">${l}</button>`).join('')}</div>
       <div id="fpPetList" class="nv-customer-list"></div></section>
@@ -98,7 +98,39 @@
     $('fpPetSearch').oninput = e => { search = e.target.value; draw(); };
     box.querySelectorAll('[data-pet-filter]').forEach(b => b.onclick = () => { filter = b.dataset.petFilter; box.querySelectorAll('[data-pet-filter]').forEach(x => x.classList.toggle('on', x === b)); draw(); });
     $('fpNewPet').onclick = () => newPet(() => load(box, alive));
-    draw();
+    box.querySelectorAll('[data-bath-group]').forEach(b => b.onclick = () => { bathGroup = b.dataset.bathGroup; box.querySelectorAll('[data-bath-group]').forEach(x => x.classList.toggle('on', x === b)); drawBath(); });
+    drawBath(); draw();
+  }
+
+  // ---------- Banho em dia: quantos animais estão há X dias sem banho ----------
+  const BATH_GROUPS = [['ok', 'Em dia', 'até 14 dias', d => d <= 14], ['15', '15 a 20 dias', 'sem banho', d => d >= 15 && d <= 20], ['21', '21 a 30 dias', 'sem banho', d => d >= 21 && d <= 30], ['30', 'Mais de 30 dias', 'sem banho', d => d > 30]];
+  let baths = null, bathGroup = '';
+  const bathKey = r => 'fpBathWarned:' + r.customer_id + ':' + norm(r.pet_name);
+  const warnedAt = r => { try { return localStorage.getItem(bathKey(r)) || ''; } catch { return ''; } };
+  function bathCard() {
+    if (!baths || !baths.pets.length) return '';
+    const list = baths.pets, by = g => list.filter(r => g[3](r.days));
+    if (!bathGroup) bathGroup = ([...BATH_GROUPS].reverse().find(g => g[0] !== 'ok' && by(g).length) || BATH_GROUPS[0])[0];
+    const back = list.filter(r => r.baths > 1), gap = back.length ? Math.round(back.reduce((s, r) => s + (new Date(r.last_bath) - new Date(r.first_bath)) / 864e5 / (r.baths - 1), 0) / back.length) : 0;
+    const tiles = BATH_GROUPS.map(g => { const n = by(g).length; return `<button type="button" class="fp-bath-tile fp-bath-${g[0]}${bathGroup === g[0] ? ' on' : ''}" data-bath-group="${g[0]}"><strong>${n}</strong><span>${g[0] === 'ok' ? 'em dia' : n === 1 ? 'animal' : 'animais'}</span><small>${g[0] === 'ok' ? 'banho há até 14 dias' : g[1].toLowerCase() + ' sem banho'}</small></button>`; }).join('');
+    return `<section class="nv-card"><div class="nv-heading"><h2>Banho em dia</h2><span class="nv-help">${list.length} animais com banho na loja desde ${dmy(String(baths.since).slice(0, 10))}</span></div>
+      <div class="fp-bath-tiles">${tiles}</div>
+      <p class="nv-help">${back.length ? `${back.length} animais já voltaram para outro banho; em média, voltam a cada ${gap} dias. ` : ''}Contamos o último atendimento com banho de cada animal. ${baths.registered > list.length ? `Os outros ${baths.registered - list.length} animais cadastrados ainda não tomaram banho registrado no sistema.` : ''}</p>
+      <div id="fpBathList"></div></section>`;
+  }
+  function drawBath() {
+    const box = $('fpBathList'); if (!box || !baths) return;
+    const g = BATH_GROUPS.find(x => x[0] === bathGroup) || BATH_GROUPS[0], list = baths.pets.filter(r => g[3](r.days));
+    if (!list.length) { box.innerHTML = '<p class="nv-help">Nenhum animal nesta faixa.</p>'; return; }
+    const store = storeSettings.name || 'a loja';
+    box.innerHTML = `<div class="fp-due-list">${list.map(r => {
+      const text = `Olá, ${String(r.customer_name || '').split(' ')[0]}! Aqui é da ${store}. Já faz ${r.days} dias do último banho do(a) ${r.pet_name}. Vamos agendar o próximo?`;
+      const wa = g[0] === 'ok' ? '' : waLink(r.customer_phone, text), w = warnedAt(r);
+      const name = r.pet_id ? `<button type="button" class="fp-linkbtn" data-open-pet="${safe(r.pet_id)}">${safe(r.pet_name)}</button>` : safe(r.pet_name);
+      return `<article class="fp-due-row"><div><strong>${name}</strong> · <span class="fp-due fp-due-${r.days > 20 ? 'late' : r.days >= 15 ? 'soon' : 'ok'}">${r.days === 0 ? 'banho hoje' : `há ${r.days} ${r.days === 1 ? 'dia' : 'dias'}`}</span> <small>último banho ${dmy(String(r.last_bath).slice(0, 10))} · ${r.baths} ${r.baths === 1 ? 'banho' : 'banhos'} na loja</small><br><small>${safe(r.customer_name)}${r.customer_phone ? ' · ' + safe(r.customer_phone) : ''}${w ? ' · avisado em ' + dmy(w) : ''}</small></div>
+        <div class="nv-row">${wa ? `<a class="nv-button secondary" href="${safe(wa)}" target="_blank" rel="noopener" data-bath-warn="${safe(bathKey(r))}">${w ? 'Avisar de novo' : 'WhatsApp'}</a>` : ''}</div></article>`;
+    }).join('')}</div>`;
+    box.querySelectorAll('[data-bath-warn]').forEach(a => a.addEventListener('click', () => { try { localStorage.setItem(a.dataset.bathWarn, today()); } catch {} setTimeout(drawBath, 300); }));
   }
   function dueList(due) {
     if (!due.length) return '<p class="nv-help">Nenhum retorno vencido ou nos próximos 30 dias.</p>';

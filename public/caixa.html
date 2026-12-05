@@ -618,6 +618,9 @@
   let brandName = '';
   // TEF Stone (AutoTEF): tef = cliente do pinpad (null = sem TEF); paidTx = cobrança aprovada ainda sem venda gravada.
   let tef = null, tefCfg = { mode: 'off' }, paidTx = null;
+  // Dividido com o pinpad: cada parte em cartão/Pix é cobrada uma depois da outra; splitPaid guarda as já aprovadas desta venda
+  // (recusou uma parte: as aprovadas ficam guardadas e o Finalizar cobra só o que falta, nunca de novo).
+  let splitPaid = [];
   // Como cada pessoa aparece no caixa: o nome de exibição que ela escolheu em "Meu dia" ou o primeiro nome do cadastro.
   // NICK: nome completo → nome de exibição (vem com a lista de vendedoras); serve para as listas que trazem só o nome.
   let NICK = {};
@@ -769,7 +772,7 @@
     $('offAuth').hidden = !$('offline').checked;
     $('st1').querySelector('small').textContent = $('offline').checked ? 'Maquininha avulsa: a venda fica pendente de conciliação (ECONF)'
       : method === 'cash' ? 'Dinheiro: não usa o pinpad'
-      : method === 'split' && tef ? 'Dividido: por enquanto, cobre as partes em cartão/Pix na maquininha avulsa (marque "Pinpad fora do ar")'
+      : method === 'split' && tef ? (splitPaid.length ? 'Já cobrado no pinpad: ' + splitPaid.map(t => (METHOD[t.method] || t.method) + ' ' + brl(t.amount_cents)).join(' + ') + '. Finalize para cobrar o resto.' : 'Dividido: ao finalizar, cada parte em cartão ou Pix vai para o pinpad, uma depois da outra')
       : tef ? (paidTx ? 'Já cobrado no pinpad: ' + brl(paidTx.amount_cents) + '. Finalize para gravar a venda.' : 'Ao finalizar, o valor vai direto para o pinpad' + (tef.mode === 'simulator' ? ' (SIMULADOR: não cobra de verdade)' : tef.mode === 'sandbox' ? ' (Stone de teste)' : ''))
       : 'Enquanto o TEF não é ligado, digite o valor na maquininha';
     // Parcelas: com o pinpad vão para a cobrança; na maquininha avulsa, ficam registradas na venda (digite as mesmas na maquininha).
@@ -790,16 +793,13 @@
     $('finish').textContent = backOn() ? 'Lançar venda do dia ' + dmyS($('backDate').value) : 'Finalizar venda';
     if (back) $('st1').querySelector('small').textContent = 'Venda de outro dia: não passa pelo pinpad nem pelo caixa de hoje';
   }
-  // Pinpad ligado + dividido com cartão/Pix: ainda não cobra em partes no pinpad; só com a maquininha avulsa.
   function drawFinish() {
-    const tefSplit = method === 'split' && tef && !$('offline').checked && !backOn() && splitMerged().some(p => p.method !== 'cash');
     // O que falta para finalizar, escrito embaixo do botão (antes ficava só cinza, sem dizer por quê).
     const why = !items.length ? 'Bipe a peça para começar.'
       : !seller ? 'Falta escolher em "Quem está vendendo?" e digitar o PIN.'
       : total() < 1 && !paidByCredit() ? 'O total da venda não pode ficar zerado.'
       : $('backOn').checked && !$('backDate').value ? 'Falta a data da venda de outro dia.'
-      : !splitOk() ? 'A divisão do pagamento precisa somar ' + brl(total()) + ' (está em ' + brl(splitSum()) + ').'
-      : tefSplit ? 'Com o pinpad, ainda não dá para dividir com cartão ou Pix: use uma forma só, ou marque "Pinpad fora do ar".' : '';
+      : !splitOk() ? 'A divisão do pagamento precisa somar ' + brl(total()) + ' (está em ' + brl(splitSum()) + ').' : '';
     $('finish').disabled = !!why;
     $('finishWhy').textContent = why; $('finishWhy').hidden = !why;
   }
@@ -1066,6 +1066,62 @@
       body.new_customer = f.data;
     }
     else body.anonymous = true;
+    if (splitPaid.length && (method !== 'split' || body.offline_payment || body.sold_on || paidByCredit())) {
+      $('saleMsg').className = 'msg err'; $('saleMsg').textContent = 'Já foi cobrado no pinpad ' + splitPaid.map(t => (METHOD[t.method] || t.method) + ' ' + brl(t.amount_cents)).join(' + ') + ' desta venda. Volte para "Dividido" com essas partes, ou estorne em "Pendências do pinpad".';
+      draw(); return;
+    }
+    if (tef && method === 'split' && !body.offline_payment && !body.sold_on && !paidByCredit()) {
+      // Dividido: cada parte em cartão/Pix vai para o pinpad, uma depois da outra (dinheiro não passa pelo pinpad).
+      const box = $('tefBox'), step = t => { box.hidden = false; box.innerHTML = '<strong>Pinpad</strong><div>' + safe(t) + '</div>'; };
+      const need = splitMerged().filter(p => p.method !== 'cash' && p.amount_cents > 0);
+      // Liga cada cobrança já aprovada a uma parte (mesma forma e valor). Sobrou cobrança sem parte: a divisão mudou.
+      const todo = need.map(p => ({ ...p })), keep = [];
+      for (const t of splitPaid) { const k = todo.findIndex(p => p.method === t.method && p.amount_cents === t.amount_cents); if (k < 0) continue; todo.splice(k, 1); keep.push(t); }
+      if (keep.length !== splitPaid.length) {
+        const lost = splitPaid.filter(t => !keep.includes(t));
+        $('saleMsg').className = 'msg err'; $('saleMsg').textContent = 'Já foi cobrado no pinpad ' + lost.map(t => (METHOD[t.method] || t.method) + ' ' + brl(t.amount_cents)).join(' + ') + ' e a divisão mudou. Deixe essa parte com a mesma forma e valor, ou estorne em "Pendências do pinpad".';
+        draw(); return;
+      }
+      if (todo.length) {
+        // Confere a venda no servidor ANTES de cobrar qualquer parte.
+        try {
+          step('Conferindo a venda…');
+          const ck = await api('/store/sales', 'POST', { ...body, check_only: true });
+          if (ck.total_cents !== total()) throw Error('O total da venda mudou (' + brl(ck.total_cents) + '). Confira e finalize de novo.');
+        } catch (e) { box.hidden = true; $('saleMsg').className = 'msg err'; $('saleMsg').textContent = (splitPaid.length ? '' : 'Nada foi cobrado. ') + e.message; draw(); return; }
+        // Cobranças aprovadas sem venda (a página recarregou no meio): oferece usar em vez de cobrar de novo.
+        let pend = [];
+        if (!splitPaid.length) { try { pend = (await api('/store/tef/pending?reuse=1')).items; } catch { } }
+        for (let i = todo.length - 1; i >= 0; i--) {
+          const p = todo[i], r = pend.find(t => t.method === p.method && t.amount_cents === p.amount_cents && !splitPaid.some(x => x.id === t.id));
+          if (r && confirm('Já existe uma cobrança APROVADA no pinpad de ' + brl(r.amount_cents) + ' no ' + (METHOD[r.method] || r.method) + ' às '
+            + new Date(r.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Fortaleza' }) + (r.card_mask ? ', cartão final ' + r.card_mask.slice(-4) : '')
+            + ', sem venda gravada.\n\nÉ desta cliente? OK = usar essa cobrança (não cobra de novo).\nCancelar = cobrar no pinpad.')) { splitPaid.push(r); todo.splice(i, 1); }
+        }
+        const nAll = need.length;
+        for (const p of todo) {
+          const pos = splitPaid.length + 1, tag = 'Parte ' + pos + ' de ' + nAll + ' · ' + METHOD[p.method] + ' ' + brl(p.amount_cents) + (p.method === 'credit' && p.installments > 1 ? ' em ' + p.installments + 'x' : '');
+          const st = t => step(tag + (splitPaid.length ? ' (já aprovado: ' + splitPaid.map(t => METHOD[t.method] + ' ' + brl(t.amount_cents)).join(' + ') + ')' : '') + ' — ' + t);
+          let tx;
+          try {
+            tx = p.method === 'pix'
+              ? await tef.payPix(p.amount_cents, (img, text) => { box.hidden = false; box.innerHTML = '<strong>' + safe(tag) + '</strong><div>QR Code no pinpad' + (img ? ' e aqui:' : '') + '</div>' + (img ? '<img alt="QR Code do Pix" src="data:image/png;base64,' + safe(img) + '">' : '') + (text ? '<code>' + safe(text) + '</code>' : '') + '<div class="sub">Aguardando o pagamento…</div>'; }, st)
+              : await tef.payCard(p.method, p.amount_cents, p.installments || 1, st);
+          } catch (e) { box.hidden = true; $('saleMsg').className = 'msg err'; $('saleMsg').textContent = e.message + (splitPaid.length ? ' As partes já aprovadas ficam guardadas: toque em Finalizar para cobrar só o que falta.' : ''); draw(); return; }
+          if (tx.warnings?.length) alert(tx.warnings.join('\n'));
+          if (tx.status !== 'approved') {
+            box.hidden = true; $('saleMsg').className = 'msg err';
+            $('saleMsg').textContent = (tx.status === 'unknown' || tx.status === 'pending' ? 'O pinpad não respondeu na ' + tag + '. NÃO cobre de novo antes de conferir no app da Stone; a cobrança ficou em "Pendências do pinpad".'
+              : tag + ': ' + (tx.status === 'declined' ? 'recusado: ' : tx.status === 'expired' ? 'Pix expirado: ' : '') + (tx.message || 'Erro no pinpad').replace(/\.$/, '') + '.')
+              + (splitPaid.length ? ' As partes já aprovadas ficam guardadas: toque em Finalizar para cobrar só o que falta (pode trocar a forma dessa parte).' : ' Tente de novo ou use outra forma.');
+            loadTefPending(); draw(); return;
+          }
+          splitPaid.push(tx); draw();
+        }
+        step('Tudo aprovado no pinpad. Gravando a venda…');
+      }
+      if (splitPaid.length) body.tef_transaction_ids = splitPaid.map(t => t.id);
+    }
     if (tef && method !== 'cash' && method !== 'split' && !body.offline_payment && !body.sold_on && !paidByCredit()) {
       // Cobra no pinpad antes de gravar. Cobrança já aprovada (venda não gravou antes) é reaproveitada, nunca cobrada de novo.
       if (paidTx && (paidTx.method !== method || paidTx.amount_cents !== total())) {
@@ -1109,7 +1165,7 @@
     }
     const paidByCreditSale = paidByCredit();
     try {
-      const soldTx = paidTx;
+      const soldTx = paidTx, soldSplit = splitPaid.slice();
       const r = await api('/store/sales', 'POST', body);
       const c = r.customer || customer;
       const earned = r.sale.cashback_earned_cents || 0;
@@ -1122,14 +1178,16 @@
           + (r.sale.receipt_code ? ' Seu comprovante e a garantia da joia: ' + location.origin + '/g/' + r.sale.receipt_code : '');
         wa = 'https://wa.me/' + (ph.length <= 11 ? '55' + ph : ph) + '?text=' + encodeURIComponent(text);
       }
-      const payStep = soldTx
+      const payStep = soldSplit.length
+        ? 'Aprovado no pinpad Stone: ' + soldSplit.map(t => safe(METHOD[t.method] || t.method) + ' ' + brl(t.amount_cents) + (t.method !== 'pix' && t.auth_code ? ' (aut. ' + safe(t.auth_code) + ')' : '')).join(' + ')
+        : soldTx
         ? (soldTx.method === 'pix' ? 'Pix recebido no pinpad Stone' : (METHOD[soldTx.method] || 'Cartão') + ' aprovado no pinpad Stone' + (soldTx.brand_name ? ' · ' + safe(soldTx.brand_name) : '') + (soldTx.auth_code ? ' · aut. ' + safe(soldTx.auth_code) : ''))
         : body.offline_payment ? 'Cobrado na maquininha avulsa (pinpad fora do ar)'
         : paidByCreditSale ? 'Pago com crédito de troca' : 'Pagamento: ' + (METHOD[body.payment_method] || (body.payments ? 'dividido' : 'registrado'));
       $('doneBox').innerHTML = '<div class="okhead"><span class="okico">✓</span><div><strong>Venda nº ' + r.sale.sale_number + (body.sold_on ? ' lançada no dia ' + dmyS(body.sold_on) : ' registrada') + ' · ' + brl(r.sale.total_cents) + '</strong><div class="sub" style="margin:2px 0 0">Vendida por ' + safe(short(seller.name)) + (r.sale.wholesale_cnpj ? ' · desconto lojista: ' + safe(r.sale.wholesale_name || r.sale.wholesale_cnpj) : '') + (earned ? ' · cashback de ' + brl(earned) : '') + '</div></div></div>'
         + '<ul class="oksteps"><li class="' + (body.offline_payment ? 'warn' : 'ok') + '">' + payStep + '</li><li class="ok">Venda gravada no sistema e estoque atualizado</li>'
         + (r.sale.nfce ? '<li class="nfline" id="nfLine">Cupom fiscal (NFC-e): emitindo…</li>' : '') + '</ul>'
-        + (wa ? '<a href="' + wa + '" target="_blank" rel="noopener">Enviar comprovante e cashback pelo WhatsApp</a>' : '') + (r.sale.receipt_code ? '<a href="/g/' + r.sale.receipt_code + '" target="_blank" rel="noopener">Ver comprovante (' + r.sale.receipt_code + ')</a>' : '') + '<button type="button" id="printRc">Imprimir comprovante</button>' + (soldTx ? '<button type="button" id="tefRcBtn">Comprovante do cartão</button>' : '') + '<button type="button" id="newSale">Nova venda</button>';
+        + (wa ? '<a href="' + wa + '" target="_blank" rel="noopener">Enviar comprovante e cashback pelo WhatsApp</a>' : '') + (r.sale.receipt_code ? '<a href="/g/' + r.sale.receipt_code + '" target="_blank" rel="noopener">Ver comprovante (' + r.sale.receipt_code + ')</a>' : '') + '<button type="button" id="printRc">Imprimir comprovante</button>' + (soldTx ? '<button type="button" id="tefRcBtn">Comprovante do cartão</button>' : '') + soldSplit.map((t, i) => '<button type="button" data-tefrc="' + safe(t.id) + '">Comprovante ' + safe(METHOD[t.method] || t.method) + (soldSplit.length > 1 ? ' ' + (i + 1) : '') + '</button>').join('') + '<button type="button" id="newSale">Nova venda</button>';
       showDone(); $('st1').classList.add('done');
       if (wa && c?.id) {
         api('/store/kiosk/messages').then(d => {
@@ -1139,11 +1197,11 @@
         }).catch(() => {});
       }
       if (r.sale.nfce) watchNfce(r.sale.id);
-      loadMoves(); $('printRc').onclick = () => printSale(r.sale.id); $('newSale').onclick = resetSale; if (soldTx) $('tefRcBtn').onclick = () => showTefReceipt(soldTx.id);
-      items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; discAuth = null; discReset(); $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; $('tefBox').hidden = true;
+      loadMoves(); $('printRc').onclick = () => printSale(r.sale.id); $('newSale').onclick = resetSale; if (soldTx) $('tefRcBtn').onclick = () => showTefReceipt(soldTx.id); $('doneBox').querySelectorAll('[data-tefrc]').forEach(b => b.onclick = () => showTefReceipt(b.dataset.tefrc));
+      items = []; seller = null; sellerPin = ''; splitRows = []; discMode = 'pct'; discAuth = null; discReset(); $('discBrl').value = ''; $('discPct').value = ''; $('addBrl').value = ''; $('shipBrl').value = ''; $('inst').value = '1'; $('offline').checked = false; $('offAuth').value = ''; paidTx = null; splitPaid = []; $('tefBox').hidden = true;
       draw(); $('finish').disabled = true;
     } catch (e) {
-      $('saleMsg').textContent = (paidTx ? 'O pagamento foi APROVADO no pinpad, mas a venda não gravou: ' : '') + e.message + (paidTx ? ' Corrija e toque em Finalizar de novo (não cobra outra vez).' : '');
+      $('saleMsg').textContent = (paidTx || splitPaid.length ? 'O pagamento foi APROVADO no pinpad, mas a venda não gravou: ' : '') + e.message + (paidTx || splitPaid.length ? ' Corrija e toque em Finalizar de novo (não cobra outra vez).' : '');
       $('saleMsg').className = 'msg err'; draw();
     }
   }
@@ -1532,11 +1590,11 @@
       + ' · ' + brl(t.amount_cents) + ' · ' + safe(METHOD[t.method] || t.method) + (t.card_mask ? ' ' + safe(t.card_mask.slice(-4)) : '') + ' · ' + PEND[t.reason] + (t.sale_number ? ' (venda nº ' + t.sale_number + ')' : '') + '</span>'
       + (t.reason !== 'no_answer' && t.method !== 'pix' ? '<button type="button" data-rv="' + safe(t.id) + '">Estornar no pinpad</button>' : '')
       + '<button type="button" data-rs="' + safe(t.id) + '">Resolvido</button></p><div class="sub" style="margin:-2px 0 6px">' + safe(pendHint(t)) + '</div>').join('');
-    box.querySelectorAll('[data-rv]').forEach(b => b.onclick = () => { const t = d.items.find(x => x.id === b.dataset.rv); if (paidTx?.id === t.id) paidTx = null; reverseOne(t.id, t.method, t.amount_cents); });
+    box.querySelectorAll('[data-rv]').forEach(b => b.onclick = () => { const t = d.items.find(x => x.id === b.dataset.rv); if (paidTx?.id === t.id) paidTx = null; splitPaid = splitPaid.filter(x => x.id !== t.id); reverseOne(t.id, t.method, t.amount_cents); });
     box.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => {
       const t = d.items.find(x => x.id === b.dataset.rs), pixBack = t?.method === 'pix' && t.reason !== 'no_answer';
       const note = prompt(pixBack ? 'Confirme: o Pix de ' + brl(t.amount_cents) + ' já foi devolvido pelo app da Stone?' : 'O que foi conferido? (ex.: "não passou no app da Stone")', pixBack ? 'Pix devolvido pelo app da Stone' : ''); if (!note || note.trim().length < 3) return;
-      try { await api('/store/tef/transactions/' + b.dataset.rs + '/resolve', 'POST', { note: note.trim() }); if (paidTx?.id === b.dataset.rs) paidTx = null; } catch (e) { alert(e.message); }
+      try { await api('/store/tef/transactions/' + b.dataset.rs + '/resolve', 'POST', { note: note.trim() }); if (paidTx?.id === b.dataset.rs) paidTx = null; splitPaid = splitPaid.filter(x => x.id !== b.dataset.rs); } catch (e) { alert(e.message); }
       loadTefPending(); draw();
     });
   }

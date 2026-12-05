@@ -29,6 +29,11 @@
   const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const opts = (list, cur) => list.map(v => `<option${v === cur ? ' selected' : ''}>${safe(v)}</option>`).join('');
   const petSummary = p => [p.species, p.breed, p.size ? 'porte ' + p.size : '', p.sex === 'F' ? 'fêmea' : p.sex === 'M' ? 'macho' : '', age(p.birth_date)].filter(Boolean).join(' · ');
+  // Nomes só para exibir e nas mensagens (o cadastro não muda): "MICHELLY" → "Michelly", "ana DA silva" → "Ana da Silva".
+  const LOWER = new Set(['da', 'das', 'de', 'do', 'dos', 'e', 'di', 'du', 'del']);
+  const nc = s => String(s || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR').split(' ')
+    .map((w, i) => i && LOWER.has(w) ? w : w.replace(/(^|[-'’])(\p{L})/gu, (m, a, b) => a + b.toLocaleUpperCase('pt-BR'))).join(' ');
+  const first = s => { const m = String(s || '').match(/\p{L}[\p{L}\p{M}'’-]*/u); return m && !/^contato\s+\d+$/i.test(String(s).trim()) ? nc(m[0]) : ''; };
   const waLink = (phone, text) => { let d = String(phone || '').replace(/\D/g, ''); if (!d) return ''; if (d.length <= 11) d = '55' + d; return `https://wa.me/${d}?text=${encodeURIComponent(text)}`; };
 
   // ---------- campos do pet (usados no cadastro de cliente e na ficha) ----------
@@ -61,7 +66,7 @@
   // Devolve { html, bind(form), save(customerId) }.
   function customerPetsEditor(existing = []) {
     let n = 0; const removed = new Set();
-    const block = (p, key) => `<fieldset class="fp-pet-block" data-pet-block="${key}"${p.id ? ` data-pet-id="${safe(p.id)}"` : ''}><legend>${p.id ? safe(p.name) : 'Novo animal'}</legend>${petFields(p, key + '_')}<button type="button" class="nv-button secondary fp-pet-remove" data-pet-remove="${key}">${FPIcon('trash')}${p.id ? 'Remover este animal' : 'Descartar'}</button></fieldset>`;
+    const block = (p, key) => `<fieldset class="fp-pet-block" data-pet-block="${key}"${p.id ? ` data-pet-id="${safe(p.id)}"` : ''}><legend>${p.id ? safe(nc(p.name)) : 'Novo animal'}</legend>${petFields(p, key + '_')}<button type="button" class="nv-button secondary fp-pet-remove" data-pet-remove="${key}">${FPIcon('trash')}${p.id ? 'Remover este animal' : 'Descartar'}</button></fieldset>`;
     const html = `<section class="fp-pets-editor"><h3>${FPIcon('paw')}Animais</h3>${breedList()}<div data-pets-list>${existing.map(p => block(p, 'p' + (n++))).join('')}</div>
       <button type="button" class="nv-button secondary" data-pet-add>${FPIcon('plus')}Adicionar animal</button><p class="nv-help">Opcional. Você também pode cadastrar depois, em Animais.</p></section>`;
     return {
@@ -106,7 +111,7 @@
   // Faixas da mais atrasada para a mais recente; "em dia" fica por último.
   const BATH_GROUPS = [['30', 'Mais de 30 dias', d => d > 30], ['21', '21 a 30 dias', d => d >= 21 && d <= 30], ['15', '15 a 20 dias', d => d >= 15 && d <= 20], ['ok', 'Em dia', d => d <= 14]];
   let baths = null, bathGroup = '';
-  const bathMsg = r => `Olá, ${String(r.customer_name || '').trim().split(' ')[0]}! Aqui é da ${storeSettings.name || 'loja'}. Já faz ${r.days} dias do último banho do(a) ${r.pet_name}. Vamos agendar o próximo?`;
+  const bathMsg = r => `Olá${first(r.customer_name) ? ', ' + first(r.customer_name) : ''}! Aqui é da ${storeSettings.name || 'loja'}. Já faz ${r.days} dias do último banho do(a) ${nc(r.pet_name)}. Vamos agendar o próximo?`;
   const bathRow = i => baths?.pets[i];
   function bathCard() {
     if (!baths || !baths.pets.length) return '';
@@ -128,9 +133,9 @@
     const head = late ? `<div class="fp-bath-bar"><b>${g[1]} sem banho</b><span class="nv-help">${idx.length - todo} de ${idx.length} avisados</span>${todo ? '<button type="button" class="nv-button fp-whats fp-bath-btn" data-bath-next>Enviar próximo</button>' : ''}</div>` : `<div class="fp-bath-bar"><b>Em dia</b><span class="nv-help">banho nos últimos 14 dias</span></div>`;
     box.innerHTML = head + `<div class="fp-due-list">${idx.map(i => {
       const r = baths.pets[i], wa = late && waLink(r.customer_phone, 'x');
-      const name = r.pet_id ? `<button type="button" class="fp-linkbtn" data-open-pet="${safe(r.pet_id)}">${safe(r.pet_name)}</button>` : safe(r.pet_name);
+      const name = r.pet_id ? `<button type="button" class="fp-linkbtn" data-open-pet="${safe(r.pet_id)}">${safe(nc(r.pet_name))}</button>` : safe(nc(r.pet_name));
       const days = `<span class="fp-bath-days fp-bath-days-${r.days > 30 ? '30' : r.days >= 21 ? '21' : r.days >= 15 ? '15' : 'ok'}">${r.days === 0 ? 'banho hoje' : `${r.days} ${r.days === 1 ? 'dia' : 'dias'}`}</span>`;
-      return `<article class="fp-due-row fp-bath-row${r.warned_at ? ' sent' : ''}">${days}<div><strong>${name}</strong> <small>${safe([r.species, r.breed].filter(Boolean).join(' · '))}</small><br><small>${safe(r.customer_name)}${r.customer_phone ? ' · ' + safe(r.customer_phone) : ' · sem WhatsApp'} · último banho ${dmy(String(r.last_bath).slice(0, 10))} · ${r.baths} ${r.baths === 1 ? 'banho' : 'banhos'} na loja</small>
+      return `<article class="fp-due-row fp-bath-row${r.warned_at ? ' sent' : ''}">${days}<div><strong>${name}</strong> <small>${safe([r.species, r.breed].filter(Boolean).join(' · '))}</small><br><small>${safe(nc(r.customer_name))}${r.customer_phone ? ' · ' + safe(r.customer_phone) : ' · sem WhatsApp'} · último banho ${dmy(String(r.last_bath).slice(0, 10))} · ${r.baths} ${r.baths === 1 ? 'banho' : 'banhos'} na loja</small>
         ${late ? `<details><summary>Ver mensagem</summary><pre class="fp-bath-pre">${safe(bathMsg(r))}</pre></details>` : ''}</div>
         ${late ? `<div class="nv-row">${r.warned_at ? `<span class="fp-bath-warned">Avisado ${dmy(String(r.warned_at).slice(0, 10))}</span>` : ''}<button type="button" class="nv-button secondary fp-bath-btn" data-bath-copy="${i}">Copiar</button>${r.warned_at ? '' : `<button type="button" class="nv-button secondary fp-bath-btn" data-bath-done="${i}" title="Marcar como avisado (já mandou pelo WhatsApp)">Já enviei</button>`}${wa ? `<button type="button" class="nv-button ${r.warned_at ? 'secondary' : 'fp-whats'} fp-bath-btn" data-bath-send="${i}">${r.warned_at ? 'Reenviar' : 'Enviar'}</button>` : ''}</div>` : ''}</article>`;
     }).join('')}</div>`;
@@ -166,9 +171,9 @@
     const store = storeSettings.name || 'a loja';
     return `<div class="fp-due-list">${due.map(r => {
       const late = dueState(r.next_date) === 'late';
-      const text = `Olá, ${String(r.customer_name || '').split(' ')[0]}! Aqui é da ${store}. ${late ? 'Passou a data' : 'Está chegando a data'} de ${KINDS[r.kind] === 'Vacina' ? 'vacina' : 'retorno'} do(a) ${r.pet_name}: ${r.title}, ${late ? 'que venceu em' : 'em'} ${dmy(r.next_date)}. Quer agendar?`;
+      const text = `Olá${first(r.customer_name) ? ', ' + first(r.customer_name) : ''}! Aqui é da ${store}. ${late ? 'Passou a data' : 'Está chegando a data'} de ${KINDS[r.kind] === 'Vacina' ? 'vacina' : 'retorno'} do(a) ${nc(r.pet_name)}: ${r.title}, ${late ? 'que venceu em' : 'em'} ${dmy(r.next_date)}. Quer agendar?`;
       const wa = waLink(r.customer_phone, text);
-      return `<article class="fp-due-row"><div><strong><button type="button" class="fp-linkbtn" data-open-pet="${safe(r.pet_id)}">${safe(r.pet_name)}</button></strong> · ${safe(r.title)} ${dueBadge(r.next_date)}<br><small>${safe(r.customer_name)}${r.customer_phone ? ' · ' + safe(r.customer_phone) : ''}</small></div>
+      return `<article class="fp-due-row"><div><strong><button type="button" class="fp-linkbtn" data-open-pet="${safe(r.pet_id)}">${safe(nc(r.pet_name))}</button></strong> · ${safe(r.title)} ${dueBadge(r.next_date)}<br><small>${safe(nc(r.customer_name))}${r.customer_phone ? ' · ' + safe(r.customer_phone) : ''}</small></div>
         <div class="nv-row">${wa ? `<a class="nv-button secondary" href="${safe(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<button type="button" class="nv-button secondary" data-record-done="${safe(r.id)}" title="Marcar como resolvido">Resolvido</button></div></article>`;
     }).join('')}</div>`;
   }
@@ -179,7 +184,7 @@
       && (filter === 'all' || (filter === 'late' ? dueState(p.next_due) === 'late' : ['late', 'soon'].includes(dueState(p.next_due)))));
     $('fpPetCount').textContent = `${list.length} de ${pets.length} animais`;
     const shown = list.slice(0, 200);
-    box.innerHTML = shown.map(p => `<article class="nv-customer-row"><div class="nv-customer-avatar fp-pet-avatar">${FPIcon('paw')}</div><div class="nv-customer-info"><h3><button type="button" class="fp-linkbtn" data-open-pet="${safe(p.id)}">${safe(p.name)}</button> ${dueBadge(p.next_due)}</h3><p>${safe(petSummary(p))}</p><p>Tutor: <button type="button" class="fp-linkbtn" data-history-customer="${safe(p.customer_id)}">${safe(p.customer_name)}</button>${p.customer_phone ? ' · ' + safe(p.customer_phone) : ''}</p></div><div class="nv-customer-actions"><button class="nv-button secondary" data-open-pet="${safe(p.id)}">Ficha</button></div></article>`).join('')
+    box.innerHTML = shown.map(p => `<article class="nv-customer-row"><div class="nv-customer-avatar fp-pet-avatar">${FPIcon('paw')}</div><div class="nv-customer-info"><h3><button type="button" class="fp-linkbtn" data-open-pet="${safe(p.id)}">${safe(nc(p.name))}</button> ${dueBadge(p.next_due)}</h3><p>${safe(petSummary(p))}</p><p>Tutor: <button type="button" class="fp-linkbtn" data-history-customer="${safe(p.customer_id)}">${safe(nc(p.customer_name))}</button>${p.customer_phone ? ' · ' + safe(p.customer_phone) : ''}</p></div><div class="nv-customer-actions"><button class="nv-button secondary" data-open-pet="${safe(p.id)}">Ficha</button></div></article>`).join('')
       + (list.length > shown.length ? `<p class="nv-help">Mostrando 200 de ${list.length}. Pesquise pelo nome para encontrar os demais.</p>` : '')
       || '<p class="nv-help">Nenhum animal encontrado.</p>';
   }
@@ -189,10 +194,10 @@
     const p = await api('/pets/' + id);
     const recs = p.records.map(r => `<li class="fp-rec"><div><span class="fp-rec-kind">${safe(KINDS[r.kind] || r.kind)}</span> <strong>${safe(r.title)}</strong> · ${dmy(r.record_date)}${r.next_date ? (r.done_next ? ` <span class="fp-due fp-due-ok">próxima ${dmy(r.next_date)} ✓</span>` : ' ' + dueBadge(r.next_date).replace('retorno', 'próxima')) : ''}${r.notes ? `<br><small>${safe(r.notes)}</small>` : ''}</div><div class="nv-row"><button type="button" class="nv-button secondary" data-record-edit="${safe(r.id)}">Editar</button></div></li>`).join('');
     const orders = p.orders.map(o => `<li>${dmy(o.created_at)} · ${safe(o.service || o.process || 'Atendimento')} · ${o.status === 'completed' ? 'concluído' : o.status === 'live' ? 'em andamento' : o.status === 'paused' ? 'pausado' : 'na fila'}</li>`).join('');
-    openDialog(`${dialogHeader(FPIcon('paw') + safe(p.name))}<div class="fp-pet-card">
+    openDialog(`${dialogHeader(FPIcon('paw') + safe(nc(p.name)))}<div class="fp-pet-card">
       <p class="fp-pet-sum">${safe(petSummary(p)) || 'Sem dados do animal'}${p.weight_kg ? ' · ' + String(p.weight_kg).replace('.', ',') + ' kg' : ''}${p.color ? ' · ' + safe(p.color) : ''}${p.neutered ? ' · castrado' : ''}</p>
       ${p.notes ? `<p class="fp-pet-notes">${safe(p.notes)}</p>` : ''}
-      <p>Tutor: <button type="button" class="fp-linkbtn" data-history-customer="${safe(p.customer_id)}">${safe(p.customer_name)}</button>${p.customer_phone ? ' · ' + safe(p.customer_phone) : ''}</p>
+      <p>Tutor: <button type="button" class="fp-linkbtn" data-history-customer="${safe(p.customer_id)}">${safe(nc(p.customer_name))}</button>${p.customer_phone ? ' · ' + safe(p.customer_phone) : ''}</p>
       <div class="nv-row"><button type="button" class="nv-button secondary" id="fpPetEdit">Editar dados</button><button type="button" class="nv-button" id="fpRecAdd">+ Registrar vacina, procedimento…</button></div>
       <div id="fpRecForm"></div>
       <h3>Prontuário</h3>${recs ? `<ul class="fp-rec-list">${recs}</ul>` : '<p class="nv-help">Nenhum registro ainda.</p>'}
@@ -243,7 +248,7 @@
   async function ensureCustomers() { if (!cachedCustomers.length) cachedCustomers = await api('/customers'); }
   async function editPet(p) {
     await ensureCustomers();
-    openDialog(`${dialogHeader('Editar ' + safe(p.name))}<form id="fpPetForm" autocomplete="off">${breedList()}<div class="nv-field"><span>Tutor</span><div data-owner></div></div>${petFields(p)}
+    openDialog(`${dialogHeader('Editar ' + safe(nc(p.name)))}<form id="fpPetForm" autocomplete="off">${breedList()}<div class="nv-field"><span>Tutor</span><div data-owner></div></div>${petFields(p)}
       <div class="nv-row"><button class="nv-button">Salvar</button><button type="button" class="nv-button secondary" id="fpPetBack">Voltar</button><button type="button" class="nv-button secondary fp-danger" id="fpPetDel">Excluir animal</button></div><p role="status"></p></form>`);
     const f = $('fpPetForm'); const owner = ownerPicker(f, p.customer_id);
     $('fpPetBack').onclick = () => openPet(p.id);

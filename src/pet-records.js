@@ -36,6 +36,8 @@ export function registerPetRecords(app, { q, auth, roles, route, bad, valid, aud
         g.last_bath, g.first_bath, g.baths, c.id customer_id, c.name customer_name, c.phone customer_phone, p.id pet_id,
         (SELECT max(m.created_at) FROM customer_messages m WHERE m.tenant_id=$1 AND m.customer_id=g.customer_id AND m.kind='bath'
           AND m.campaign=left('bath:'||g.k, 64) AND m.created_at > g.last_bath) warned_at,
+        (SELECT to_char(min(ap.starts_at) AT TIME ZONE 'America/Fortaleza','YYYY-MM-DD"T"HH24:MI') FROM appointments ap WHERE ap.tenant_id=$1 AND ap.customer_id=g.customer_id
+          AND ap.status IN ('scheduled','confirmed') AND ap.starts_at > now() - interval '12 hours' AND (ap.pet_name='' OR lower(trim(ap.pet_name))=g.k)) next_appt,
         ((now() AT TIME ZONE 'America/Sao_Paulo')::date - (g.last_bath AT TIME ZONE 'America/Sao_Paulo')::date)::int days
       FROM g JOIN customers c ON c.id=g.customer_id AND c.tenant_id=$1 AND c.deleted_at IS NULL
       LEFT JOIN LATERAL (SELECT x.id, x.name, x.species, x.breed FROM customer_pets x WHERE x.tenant_id=$1 AND x.customer_id=g.customer_id

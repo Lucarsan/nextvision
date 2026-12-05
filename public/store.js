@@ -508,9 +508,10 @@ async function loadSection(view) {
     if (view === 'orders') return await loadOrders(box, version);
     if (view === 'customers') return await loadCustomers(box, version);
     if (view === 'pets' && window.FPPets) return await window.FPPets.load(box, () => version === viewVersion);
+    if (view === 'agenda' && window.FPAgenda) return await window.FPAgenda.load(box, () => version === viewVersion);
     if ((view === 'cash' || view === 'stock' || view === 'messages' || view === 'goals' || view === 'dayservices' || view === 'svcprices') && window.FPSales) return await window.FPSales.load(view, box, () => version === viewVersion);
     if (window.FPTools?.has(view)) return await window.FPTools.load(view, box, () => version === viewVersion);
-    if (view === 'more') { box.innerHTML = '<section class="nv-card"><h2>Mais opções</h2><div class="nv-list">'+[...(window.FPTools?.moreItems()||[]),...(window.FPSales?.moreItems()||[]),['customers','Clientes'],...(window.FPPets?.enabled()?[['pets','Animais']]:[]),['processes','Processos'],['plan','Meu plano'],['settings','Configurações'],['support','Suporte']].map(([key,label])=>'<button class="nv-button secondary" data-view="'+key+'">'+label+'</button>').join('')+'</div></section>';return;}
+    if (view === 'more') { box.innerHTML = '<section class="nv-card"><h2>Mais opções</h2><div class="nv-list">'+[...(window.FPAgenda?.enabled()?[['agenda','Agenda']]:[]),...(window.FPTools?.moreItems()||[]),...(window.FPSales?.moreItems()||[]),['customers','Clientes'],...(window.FPPets?.enabled()?[['pets','Animais']]:[]),['processes','Processos'],['plan','Meu plano'],['settings','Configurações'],['support','Suporte']].map(([key,label])=>'<button class="nv-button secondary" data-view="'+key+'">'+label+'</button>').join('')+'</div></section>';return;}
     if (view === 'queues') { box.innerHTML = '<section class="nv-card"><h2>Fila de atendimento</h2><p class="nv-help">Atendimento por ordem de chegada. Arraste pelo ⋮⋮ para mudar a ordem.</p><div id="queueList" class="nv-list"></div></section>'; drawQueue(); return; }
     await loadEditor(view, box, version);
   } catch (error) { if (version === viewVersion) box.innerHTML = `<section class="nv-card" role="alert">${safe(error.message)}</section>`; }
@@ -519,7 +520,7 @@ async function switchView(view) {
   activeView = view;
   document.querySelectorAll('[data-view]').forEach(node => node.classList.toggle('active', node.dataset.view === view));
   $('dashboardContent').hidden = view !== 'home'; $('sectionContent').hidden = view === 'home';
-  const names = { home: 'Visão geral', orders: 'Pedidos', customers: 'Clientes', pets: 'Animais', queues: 'Fila de atendimento', processes: 'Processos', cameras: 'Câmeras', settings: 'Configurações', support: 'Suporte', plan:'Meu plano', more:'Mais opções', ...(window.FPSales?.titles||{}), ...(window.FPTools?.titles||{}) };
+  const names = { home: 'Visão geral', agenda: 'Agenda', orders: 'Pedidos', customers: 'Clientes', pets: 'Animais', queues: 'Fila de atendimento', processes: 'Processos', cameras: 'Câmeras', settings: 'Configurações', support: 'Suporte', plan:'Meu plano', more:'Mais opções', ...(window.FPSales?.titles||{}), ...(window.FPTools?.titles||{}) };
   document.querySelector('.nv-top h1').textContent = names[view] || '';
   if (view !== 'home') await loadSection(view); else { viewVersion++; renderLiveLists(); }
 }
@@ -614,6 +615,7 @@ window.addEventListener('fp-wake', refreshVisible);
   try {
     const me = await api('/me'); if (!['owner', 'operator'].includes(me.role)) { location.replace('/'); return; } window.__fpRole = me.role;
     storeSettings = await api('/store/settings'); window.__fpNiche = storeSettings.niche;
+    if (storeSettings.niche === 'pet' && !document.querySelector('.nv-sidebar [data-view="agenda"]')) document.querySelector('.nv-menu [data-view="home"]')?.insertAdjacentHTML('afterend', '<button data-view="agenda">' + FPIcon('calendar') + 'Agenda</button>');
     if (storeSettings.niche === 'pet' && !document.querySelector('.nv-sidebar [data-view="pets"]')) document.querySelector('.nv-sidebar [data-view="customers"]')?.insertAdjacentHTML('afterend', '<button data-view="pets">' + FPIcon('paw') + 'Animais</button>');
     if (storeSettings.demo_mode && $('syncStatus')) { const d = document.createElement('div'); d.className = 'nv-demo-banner'; d.textContent = 'Loja de demonstração: os pedidos novos começam sozinhos e avançam uma etapa a cada ' + (storeSettings.demo_step_seconds || 40) + ' s. O link do cliente mostra vídeos de exemplo e, no fim, a foto final. Você também pode avançar, pausar ou voltar pelos botões.'; $('syncStatus').before(d); }
     $('storeBrandName').textContent = storeSettings.name || 'Minha loja'; document.querySelector('.nv-profile span').textContent = storeSettings.name || 'Minha loja';

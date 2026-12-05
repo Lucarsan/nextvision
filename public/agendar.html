@@ -47,7 +47,7 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
     <div id="svcWrap" hidden><label>O que vai fazer? (opcional)</label><div class="chips" id="svcs"></div></div></section>
   <section class="card"><h2><i>3</i>Dia e horário</h2><div class="days" id="days"></div><p class="muted" id="dayInfo"></p><div class="times" id="times"></div></section>
   <section class="card" id="offersCard" hidden><h2><i>+</i><span id="offersTitle">Quer algo a mais?</span></h2><p class="muted" style="margin:-4px 0 10px">Fica junto do atendimento; você paga na loja.</p><div class="offers" id="offers"></div></section>
-  <section class="card"><h2><i>4</i>Leva e traz</h2><div class="chips" id="tr"></div><div id="addrWrap" hidden><button type="button" class="btn ghost" id="gps" style="margin-top:12px">📍 Usar minha localização</button>
+  <section class="card"><h2><i>4</i>Leva e traz</h2><div class="chips" id="tr"></div><div id="addrWrap" hidden><button type="button" class="btn ghost" id="gps" style="margin-top:12px">Usar minha localização</button>
     <label for="addr">Ou digite o endereço (rua, número e bairro, ou o CEP)</label><input id="addr" maxlength="300" autocomplete="street-address">
     <p class="fee" id="fee"></p></div>
     <label for="notes">Alguma observação? (opcional)</label><textarea id="notes" rows="2" maxlength="300" placeholder="Ex.: ele é medroso; tem alergia a…"></textarea></section>
@@ -143,10 +143,19 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
   $('pet').addEventListener('input', () => { if (data) drawOffers(); });
   $('addr').addEventListener('input', () => { st.geo = null; clearTimeout(qTimer); qTimer = setTimeout(quote, 900); });
   $('gps').addEventListener('click', () => {
-    if (!navigator.geolocation) { st.quote = { error: 'Este celular não liberou a localização. Digite o endereço.' }; drawFee(); return; }
-    st.quote = 'loading'; drawFee();
-    navigator.geolocation.getCurrentPosition(p => { st.geo = { lat: p.coords.latitude, lng: p.coords.longitude }; $('gps').textContent = '📍 Localização do celular usada'; quote(); },
-      () => { st.quote = { error: 'Não deu para pegar a localização. Digite o endereço.' }; drawFee(); }, { enableHighAccuracy: true, timeout: 12000 });
+    if (!navigator.geolocation || !window.isSecureContext) { st.quote = { error: 'Este navegador não libera a localização. Digite o endereço (ou o CEP).' }; drawFee(); return; }
+    st.quote = 'loading'; drawFee(); $('fee').textContent = 'Buscando sua localização… se o celular perguntar, toque em Permitir.';
+    const ok = p => { st.geo = { lat: p.coords.latitude, lng: p.coords.longitude }; $('gps').textContent = 'Localização do celular usada'; quote(); };
+    const inApp = /Instagram|FBAN|FBAV|FB_IAB|Line\//i.test(navigator.userAgent);
+    // Explica o motivo; GPS demorando ou sem sinal: tenta de novo pela rede (Wi-Fi/operadora), menos exato mas rápido.
+    const fail = (e, retried) => {
+      if (!retried && e && e.code !== 1) return navigator.geolocation.getCurrentPosition(ok, e2 => fail(e2, true), { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+      const msg = e?.code === 1 ? (inApp ? 'O navegador do Instagram/Facebook bloqueou a localização. Toque nos três pontinhos e escolha "Abrir no navegador", ou digite o endereço.'
+          : 'A localização não foi permitida. Para liberar: toque no cadeado ao lado do endereço da página › Permissões › Localização. Ou digite o endereço.')
+        : 'A localização do celular está desligada ou sem sinal. Ligue a localização e tente de novo, ou digite o endereço (ou o CEP).';
+      st.quote = { error: msg }; drawFee();
+    };
+    navigator.geolocation.getCurrentPosition(ok, e => fail(e, false), { enableHighAccuracy: true, timeout: 10000, maximumAge: 120000 });
   });
   // Algo a mais (petisco, hidratação, tag…): cartões com foto e quantidade; vai para o caixa da loja.
   function drawOffers() {

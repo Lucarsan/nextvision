@@ -420,6 +420,13 @@ export async function importRows(c, unitId, rows, userId) {
   return out;
 }
 
+// Valor da planilha: número ou texto como "R$ 1.159,00" / "159,90" / "159.9".
+export const moneyNum = v => {
+  if (typeof v === 'number') return v;
+  let t = String(v ?? '').replace(/[^\d.,-]/g, '');
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  return t ? Number(t) : NaN;
+};
 const titleCase = s => String(s || '').toLowerCase().replace(/(^|\s)(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).trim();
 // Lê as abas da planilha antiga: DATA | Nº | CLIENTE | FONE | DESCRIÇÃO | VALOR | SERVIÇO | STATUS | RETORNO AO CLIENTE | CLIENTE EM LOJA.
 export async function parseSheet(buf) {
@@ -441,7 +448,7 @@ export async function parseSheet(buf) {
       if (head) return;
       const names = row.values.map(x => String(val({ value: x }) ?? '').trim().toUpperCase());
       if (names.includes('CLIENTE') && names.some(n => n.startsWith('DESCRI'))) {
-        head = i; names.forEach((n, k) => { if (!n) return; if (n === 'DATA') col.date = k; else if (/^N/.test(n) && n.length <= 3) col.number = k; else if (n === 'CLIENTE') col.name = k; else if (n === 'FONE' || n === 'TELEFONE') col.phone = k;
+        head = i; names.forEach((n, k) => { if (!n) return; if (n === 'DATA') col.date = k; else if ((/^N/.test(n) && n.length <= 3) || /^N[º°O.]?\s*(DA\s+)?OS$/.test(n)) col.number = k; else if (n === 'CLIENTE') col.name = k; else if (n === 'FONE' || n === 'TELEFONE') col.phone = k;
           else if (n.startsWith('DESCRI')) col.desc = k; else if (n === 'VALOR') col.price = k; else if (n.startsWith('SERVI')) col.kind = k; else if (n === 'STATUS') col.status = k; else if (n.startsWith('RETORNO')) col.back = k; else if (n.startsWith('CLIENTE EM')) col.came = k; });
       }
     });
@@ -458,10 +465,10 @@ export async function parseSheet(buf) {
       const st = String(g(col.status) ?? '').toUpperCase();
       const status = resolved || /ENTREGUE/.test(st) ? 'entregue' : /RETORN|EM LOJA/.test(st) ? 'pronta' : 'aguardando';
       const kindRaw = String(g(col.kind) ?? '').toUpperCase();
-      const kind = /BANHO/.test(kindRaw) ? 'banho' : /CONSERT/.test(kindRaw) ? 'conserto' : /LIMP/.test(kindRaw) ? 'limpeza' : /AJUST/.test(kindRaw) ? 'ajuste'
+      const kind = /BANHO/.test(kindRaw) ? 'banho' : /CONSERT/.test(kindRaw) ? 'conserto' : /LIMP/.test(kindRaw) ? 'limpeza' : /AJUST/.test(kindRaw) ? 'ajuste' : /GRAVA|TROCA/.test(kindRaw) ? 'outro'
         : /BANH|OURO/i.test(desc) ? 'banho' : /LIMP/i.test(desc) ? 'limpeza' : 'conserto';
       const rec = asDate(g(col.date)), back = asDate(g(col.back)), came = asDate(g(col.came));
-      const priceN = Number(String(g(col.price) ?? '').replace(',', '.')); const price = Number.isFinite(priceN) && priceN > 0 ? Math.round(priceN * 100) : 0;
+      const priceN = moneyNum(g(col.price)); const price = Number.isFinite(priceN) && priceN > 0 ? Math.round(priceN * 100) : 0;
       const msg = /MSG|MENSAGEM/i.test(desc);
       const backRaw = g(col.back), extra = [backRaw != null && String(backRaw).trim() && !back ? 'retorno: ' + (backRaw instanceof Date ? 'data inválida na planilha' : String(backRaw).trim()) : '', !rec ? 'data não informada na planilha' : ''].filter(Boolean).join(' · ');
       out.push({ number: (num || 'S/N').slice(0, 20), customer_name: (name || 'Sem nome').slice(0, 120), phone: ph, description: desc.slice(0, 500), price_cents: price, kind, status,

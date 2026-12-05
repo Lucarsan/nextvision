@@ -132,6 +132,7 @@ test('serviços: OS da joalheria do quiosque ao painel da rede', { skip }, async
     const joy = (await api('/store/kiosk/customers/' + os.customer_id)).services.map(s => s.number).sort();
     assert.deepEqual(joy, ['1792', '4580', '4581']);
     const gis = (await api('/store/services?q=giselma')).items[0];
+    assert.equal(gis.billing, 'cortesia'); assert.equal(gis.price_cents, 0); assert.equal(gis.purchase_price_cents, 20800);
     assert.equal(gis.status, 'pronta'); assert.equal(gis.received_on, '2025-06-05'); assert.ok(gis.notified_at); assert.ok(gis.attention.some(a => a.code === 'prazo_90'));
     // Próximo número continua depois do maior.
     assert.equal((await api('/store/services/next-number')).number, '4582');

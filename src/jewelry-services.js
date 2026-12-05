@@ -401,6 +401,7 @@ export const BIG_JSON_PATHS = new Set(['/api/network/services/import']);
 export async function importRows(c, unitId, rows, userId) {
   const out = { read: rows.length, created: 0, skipped: 0, customers_created: 0, customers_linked: 0, without_phone: 0, by_status: {} };
   const event = (id, note) => c.query("INSERT INTO jewelry_service_events(service_id,action,note,user_id) VALUES($1,'importada',$2,$3)", [id, note, userId]);
+  // O VALOR da planilha antiga é o valor da peça, não cobrança: a OS entra como cortesia (sem custo) e o valor vai para "valor pago na compra".
   for (const r of rows) {
     const dup = await c.query(`SELECT 1 FROM jewelry_services WHERE tenant_id=$1 AND imported AND number=$2 AND fp_fold(customer_name)=fp_fold($3) AND received_on IS NOT DISTINCT FROM $4::date AND description=$5 AND coalesce(product_code,'')=$6`, [unitId, r.number, r.customer_name, r.received_on, r.description, r.product_code || '']);
     if (dup.rowCount) { out.skipped++; continue; }
@@ -410,8 +411,8 @@ export async function importRows(c, unitId, rows, userId) {
       custId = before?.id || (await saveNewCustomer(c, unitId, { name: titleCase(r.customer_name), phone: r.phone })).id;
       if (before) out.customers_linked++; else out.customers_created++;
     } else out.without_phone++;
-    const s = (await c.query(`INSERT INTO jewelry_services(tenant_id,number,public_code,kind,customer_id,customer_name,customer_phone,description,price_cents,received_on,status,sent_at,ready_at,notified_at,delivered_at,note,imported,created_by,product_code,purchased_on,canceled_at,cancel_reason)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,$12,$13,$14,$15,$16,true,$17,nullif($18,''),$19::date,$20,$21) RETURNING id`,
+    const s = (await c.query(`INSERT INTO jewelry_services(tenant_id,number,public_code,kind,customer_id,customer_name,customer_phone,description,price_cents,received_on,status,sent_at,ready_at,notified_at,delivered_at,note,imported,created_by,product_code,purchased_on,canceled_at,cancel_reason,billing,purchase_price_cents)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,0,$10::date,$11,$12,$13,$14,$15,$16,true,$17,nullif($18,''),$19::date,$20,$21,'cortesia',nullif($9::int,0)) RETURNING id`,
       [unitId, r.number, newCode(), r.kind, custId, r.customer_name, r.phone || null, r.description, r.price_cents, r.received_on, r.status,
         r.status === 'aguardando' ? r.received_ts : null, r.ready_ts, r.notified_ts, r.delivered_ts, r.note, userId, r.product_code || '', r.purchased_on || null, r.canceled_ts || null, r.cancel_reason || null])).rows[0];
     await event(s.id, 'planilha antiga');

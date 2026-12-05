@@ -85,7 +85,8 @@
     const box = $('fpAgTools'); if (!box) return;
     const pend = runsToday.reduce((n, a) => n + (['pickup', 'both'].includes(a.transport) && !a.pickup_done_at ? 1 : 0) + (['dropoff', 'both'].includes(a.transport) && !a.dropoff_done_at ? 1 : 0), 0);
     box.innerHTML = `<button type="button" class="nv-button secondary fp-ag-sm" data-ag-runs>${FPIcon('truck')}Leva e traz${pend ? ` <span class="fp-ag-count">${pend}</span>` : ''}</button>
-      <button type="button" class="nv-button secondary fp-ag-sm" data-ag-pkgs>${FPIcon('package')}Pacotes</button>`;
+      <button type="button" class="nv-button secondary fp-ag-sm" data-ag-pkgs>${FPIcon('package')}Pacotes</button>
+      <button type="button" class="nv-button secondary fp-ag-sm" data-ag-offers title="O que oferecer ao tutor no link">${FPIcon('gift')}Ofertas</button>`;
   }
   function go(iso) { cur = iso; month = iso.slice(0, 7); refresh(); }
 
@@ -224,7 +225,7 @@
       package_id: existing.package_id || null, transport: existing.transport || 'none', pickup: existing.pickup_time || '', dropoff: existing.dropoff_time || '', address: existing.address || '', every: 0, count: 4,
       km: existing.transport_km ?? null, leg: (existing.services || []).find(x => x.fee)?.price_cents ?? null
     } : { customer: null, pet: null, petName: pre.pet_name || '', column: pre.column || '', colTouched: !!pre.column, date: pre.date || cur, time: pre.time || '', duration: settings.default_duration, services: [], notes: '',
-      package_id: null, transport: 'none', pickup: '', dropoff: '', address: '', every: 0, count: 4, km: null, leg: null };
+      package_id: null, transport: 'none', pickup: '', dropoff: '', address: '', every: 0, count: 4, km: null, leg: null, alsoCol: '', alsoTime: '', alsoDur: settings.default_duration, alsoTouched: false, alsoSvc: [] };
     const custId = existing?.customer_id || pre.customer_id;
     if (custId) { try { st.customer = await api('/agenda/customers/' + custId); } catch { /* cliente excluído */ } }
     if (st.customer) st.pet = st.customer.pets.find(p => p.id === (existing?.pet_id || pre.pet_id)) || st.customer.pets.find(p => norm(p.name) === norm(st.petName)) || (st.customer.pets.length === 1 && !st.petName ? st.customer.pets[0] : null);
@@ -246,6 +247,7 @@
       <h3>Serviços</h3><div id="fpAgSvc"></div>
       <div id="fpAgPkg"></div>
       <h3>Quando</h3><div id="fpAgWhen"></div>
+      ${existing ? '' : '<div id="fpAgAlso"></div>'}
       <h3>Leva e traz</h3><div id="fpAgTr"></div>
       ${existing ? '' : '<h3>Repetir</h3><div id="fpAgRep"></div>'}
       <label class="nv-field">Observações<textarea name="notes" rows="2" maxlength="500" placeholder="Ex.: tutor busca às 12h; usar shampoo dele">${safe(st.notes)}</textarea></label>
@@ -323,10 +325,10 @@
           <label class="nv-field">Duração<select id="fpAgDur">${durs.map(d => `<option value="${d}"${d === st.duration ? ' selected' : ''}>${d < 60 ? d + ' min' : (d / 60 | 0) + 'h' + (d % 60 ? d % 60 : '')}</option>`).join('')}</select></label></div>
         <small class="nv-help">${longDate(st.date)}${closed ? ' · a loja não abre neste dia' : ''} · horários de ${safe(col.name)}${col.capacity ? ` (até ${col.capacity} por horário)` : ''}: o número é quantos pets já estão marcados.</small>
         <div class="fp-ag-times-pick">${sl.map(t => { const n = busy(t), full = col.capacity && n >= col.capacity; return `<button type="button" class="fp-ag-tp${st.time === t ? ' on' : ''}${full ? ' full' : ''}" data-ag-time="${t}">${t}${n ? `<small>${n}</small>` : ''}</button>`; }).join('')}</div>`;
-      box.querySelectorAll('[data-ag-colpick]').forEach(b => b.onclick = () => { st.column = b.dataset.agColpick; st.colTouched = true; drawWhen(); });
-      box.querySelectorAll('[data-ag-time]').forEach(b => b.onclick = () => { st.time = b.dataset.agTime; drawWhen(); drawRep(); });
+      box.querySelectorAll('[data-ag-colpick]').forEach(b => b.onclick = () => { st.column = b.dataset.agColpick; st.colTouched = true; drawWhen(); drawAlso(); });
+      box.querySelectorAll('[data-ag-time]').forEach(b => b.onclick = () => { st.time = b.dataset.agTime; drawWhen(); drawAlso(); drawRep(); });
       $('fpAgDate').onchange = async e => { if (!e.target.value) return; st.date = e.target.value; await loadDay(); drawWhen(); drawRep(); };
-      $('fpAgDur').onchange = e => { st.duration = +e.target.value; };
+      $('fpAgDur').onchange = e => { st.duration = +e.target.value; drawAlso(); };
     }
     function drawPkg() {
       const box = $('fpAgPkg'); if (!box) return;
@@ -388,6 +390,31 @@
         st.km = r.km; st.leg = r.per_leg_cents; st.perLeg = !!r.per_leg; st.approx = r.approx; st.geoSource = r.source; applyFees(); if ($('fpAgQuoteOut')) $('fpAgQuoteOut').innerHTML = quoteText();
       } catch (e) { st.km = null; st.leg = null; applyFees(); if ($('fpAgQuoteOut')) $('fpAgQuoteOut').innerHTML = `<span class="fp-ag-danger">${safe(e.message)}</span> A taxa pode ser lançada à mão como serviço.`; }
     }
+    // Junto no mesmo atendimento: "Vai querer tosa também?" — entra na outra coluna logo depois, no mesmo cadastro.
+    function alsoDefaultTime() { if (!st.time) return ''; const m = mins(st.time) + st.duration, r = Math.ceil((m - mins(settings.open)) / settings.slot) * settings.slot + mins(settings.open); return hhmm(Math.min(r, mins(settings.close) - settings.slot)); }
+    function drawAlso() {
+      const box = $('fpAgAlso'); if (!box) return;
+      const others = settings.columns.filter(c => c.key !== st.column);
+      if (!others.length) { box.innerHTML = ''; return; }
+      if (st.alsoCol && (st.alsoCol === st.column || !others.some(c => c.key === st.alsoCol))) { st.alsoCol = ''; st.alsoSvc = []; }
+      if (st.alsoCol && !st.alsoTouched) st.alsoTime = alsoDefaultTime();
+      const key = c => norm(c.name).split(/\s+/)[0], kw = n => norm(n).split(/\s+/)[0];
+      const col = others.find(c => c.key === st.alsoCol);
+      const its = col ? items.filter(i => norm(i.name).includes(key(col))) : [];
+      const busy = t => dayList.filter(a => a.column_key === st.alsoCol && mins(a.time) <= mins(t) && mins(a.time) + a.duration_min > mins(t)).length;
+      const tosa = others.find(c => kw(c.name) === 'tosa'), main = colOf(st.column);
+      const q1 = others.length === 1 ? others[0] : tosa && kw(main.name) === 'banho' ? tosa : null;
+      box.innerHTML = `<div class="fp-ag-alsobox"><b>${q1 ? `Vai querer ${safe(q1.name.toLocaleLowerCase('pt-BR'))} também?` : 'Vai fazer outro serviço logo depois?'}</b>
+        <div class="fp-ag-chips"><button type="button" class="fp-ag-chip${!st.alsoCol ? ' on' : ''}" data-ag-also=""><b>Não</b></button>${others.map(c => `<button type="button" class="fp-ag-chip fp-ag-colchip${st.alsoCol === c.key ? ' on' : ''}" style="--c:${colorOf(c.key)[0]}" data-ag-also="${safe(c.key)}"><b>${others.length === 1 ? 'Sim, ' + safe(c.name.toLocaleLowerCase('pt-BR')) : safe(c.name)}</b></button>`).join('')}</div>
+        ${col ? `${its.length ? `<div class="fp-ag-chips">${its.map(i => { const on = st.alsoSvc.some(x => x.catalog_id === i.id), p = priceFor(i, st.pet); return `<button type="button" class="fp-ag-chip${on ? ' on' : ''}" data-ag-also-svc="${safe(i.id)}"><b>${on ? '✓ ' : ''}${safe(i.name)}</b><small>${p != null ? brl(p) : 'sem preço'}</small></button>`; }).join('')}</div>` : ''}
+          <div class="fp-ag-row2"><label class="nv-field">${safe(col.name)} às<select id="fpAgAlsoTime">${slots().map(t => { const n = busy(t); return `<option value="${t}"${st.alsoTime === t ? ' selected' : ''}>${t}${n ? ` (${n} marcado${n > 1 ? 's' : ''})` : ''}</option>`; }).join('')}</select></label>
+            <label class="nv-field">Duração<select id="fpAgAlsoDur">${[30, 60, 90, 120, 180].map(d => `<option value="${d}"${st.alsoDur === d ? ' selected' : ''}>${d < 60 ? d + ' min' : (d / 60 | 0) + 'h' + (d % 60 ? d % 60 : '')}</option>`).join('')}</select></label></div>
+          <small class="nv-help">Entra na coluna ${safe(col.name)}, no mesmo atendimento: quando o pet chegar, um "Chegou" só abre o caixa com tudo.</small>` : ''}</div>`;
+      box.querySelectorAll('[data-ag-also]').forEach(b => b.onclick = () => { st.alsoCol = b.dataset.agAlso; st.alsoSvc = []; st.alsoTouched = false; drawAlso(); });
+      box.querySelectorAll('[data-ag-also-svc]').forEach(b => b.onclick = () => { const i = items.find(x => x.id === b.dataset.agAlsoSvc), at = st.alsoSvc.findIndex(x => x.catalog_id === i.id); if (at >= 0) st.alsoSvc.splice(at, 1); else st.alsoSvc.push({ catalog_id: i.id, name: i.name, price_cents: priceFor(i, st.pet) }); drawAlso(); });
+      if ($('fpAgAlsoTime')) $('fpAgAlsoTime').onchange = e => { st.alsoTime = e.target.value; st.alsoTouched = true; };
+      if ($('fpAgAlsoDur')) $('fpAgAlsoDur').onchange = e => { st.alsoDur = +e.target.value; };
+    }
     function drawRep() {
       const box = $('fpAgRep'); if (!box) return;
       box.innerHTML = `<div class="fp-ag-row2"><select id="fpAgEvery"><option value="0">Não repetir</option>${[[7, 'Toda semana'], [14, 'A cada 15 dias'], [21, 'A cada 3 semanas'], [28, 'A cada 4 semanas']].map(([d, l]) => `<option value="${d}"${st.every === d ? ' selected' : ''}>${l}</option>`).join('')}</select>
@@ -396,7 +423,7 @@
       $('fpAgEvery').onchange = e => { st.every = +e.target.value; drawRep(); };
       if ($('fpAgCount')) $('fpAgCount').onchange = e => { st.count = +e.target.value; drawRep(); };
     }
-    drawCust(); drawPet(); drawSvc(); drawPkg(); drawWhen(); drawTr(); drawRep();
+    drawCust(); drawPet(); drawSvc(); drawPkg(); drawWhen(); drawAlso(); drawTr(); drawRep();
 
     f.onsubmit = async e => {
       e.preventDefault(); const err = $('fpAgErr'), btn = $('fpAgSave'); err.textContent = '';
@@ -420,9 +447,10 @@
           dropoff_time: st.transport !== 'none' && ['dropoff', 'both'].includes(st.transport) ? st.dropoff || null : null, address: st.transport !== 'none' ? (st.address || '').trim() : '',
           transport_km: st.transport !== 'none' ? st.km : null };
         if (!existing && st.every) body.repeat = { every_days: st.every, count: st.count };
+        if (!existing && st.alsoCol && st.alsoTime) body.also = { column_key: st.alsoCol, time: st.alsoTime, duration_min: st.alsoDur, services: st.alsoSvc.map(x => ({ catalog_id: x.catalog_id, name: x.name, price_cents: x.price_cents ?? null })) };
         const saved = existing ? await api('/appointments/' + existing.id, 'PATCH', body) : await api('/appointments', 'POST', body);
         $('editorDialog').close();
-        feedback(`${nc(saved.pet_name) || 'Atendimento'} ${existing ? 'remarcado' : 'agendado'}: ${DOW[dow(saved.date)]} ${dm(saved.date)} às ${saved.time}.` + (saved.series_count > 1 ? ` Repete ${saved.series_count} vezes.` : ''));
+        feedback(`${nc(saved.pet_name) || 'Atendimento'} ${existing ? 'remarcado' : 'agendado'}: ${DOW[dow(saved.date)]} ${dm(saved.date)} às ${saved.time}` + (body.also ? ` + ${colOf(body.also.column_key).name.toLocaleLowerCase('pt-BR')} às ${body.also.time}` : '') + '.' + (saved.series_count > 1 ? ` Repete ${saved.series_count} vezes.` : ''));
         if (activeView === 'agenda' && aliveRef()) { cur = saved.date; month = cur.slice(0, 7); if (mode === 'week' && weekStart(cur) !== weekStart(saved.date)) mode = narrow() ? 'list' : 'day'; await refresh(); }
         pre.onSaved?.(saved);
       } catch (error) { err.textContent = error.message; } finally { if (btn.isConnected) btn.disabled = false; }
@@ -441,7 +469,8 @@
     if (!a) return;
     const [c] = colorOf(a.column_key), pay = payOf(a), canAct = !a.order_id && !['canceled', 'requested'].includes(a.status);
     const past = a.date < today(), sales = !!window.FPSales?.enabled?.() && !!window.FPSales.fromAppointment;
-    const wa = waLink(a.customer_phone, 'x'), svcs = a.services || [];
+    const mates = a.group_id ? [...appts, ...runsToday].filter((x, i, arr) => x.group_id === a.group_id && x.id !== a.id && arr.findIndex(y => y.id === x.id) === i && x.status !== 'canceled') : [];
+    const wa = waLink(a.customer_phone, 'x'), svcs = [...(a.services || []), ...mates.flatMap(m => m.services || [])];
     const allPkg = !!a.package_id && svcs.length > 0 && svcs.every(s => s.pkg), extra = svcs.filter(s => !(a.package_id && s.pkg));
     const leg = (k, t, done) => `<div class="fp-ag-leg${done ? ' done' : ''}"><b>${k === 'pickup' ? 'Buscar' : 'Entregar'}${t ? ' às ' + t : ''}</b>${done ? ` <small>feito ${String(done).slice(11, 16) ? new Date(done).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</small>` : ''}
       <button type="button" class="nv-button secondary fp-ag-sm" data-ag-leg="${k}" data-done="${done ? '0' : '1'}">${done ? 'Desfazer' : 'Feito'}</button></div>`;
@@ -453,6 +482,7 @@
         <p>Tutor: <button type="button" class="fp-linkbtn" data-history-customer="${safe(a.customer_id)}">${safe(nc(a.customer_name))}</button>${a.customer_phone ? ' · ' + safe(a.customer_phone) : ' · sem WhatsApp'}</p>
         ${a.pet_id ? `<p>${FPIcon('paw')} <button type="button" class="fp-linkbtn" data-open-pet="${safe(a.pet_id)}">${safe(nc(a.pet_name))}</button> <small>${safe([a.pet_species, a.pet_breed, a.pet_size].filter(Boolean).join(' · '))}</small></p>` : ''}
         ${a.pet_temperament || a.pet_notes ? `<div class="fp-ag-alert">${FPIcon('alert')}<div>${a.pet_temperament ? `<b>${safe(a.pet_temperament)}</b>` : ''}${a.pet_temperament && a.pet_notes ? ' · ' : ''}${safe(a.pet_notes || '')}</div></div>` : ''}
+        ${mates.length ? `<p class="fp-ag-mates">Junto: ${mates.map(m => `<button type="button" class="fp-linkbtn" data-ag-open-mate="${safe(m.id)}">${safe(colOf(m.column_key).name)} às ${m.time}</button>`).join(', ')}</p>` : ''}
         ${svcs.length ? `<div class="fp-ag-svclist">${svcs.map(s => `<span class="${a.package_id && s.pkg ? 'pkg' : ''}">${safe(s.name)}${a.package_id && s.pkg ? ' <b>pacote</b>' : s.price_cents != null ? ' <b>' + brl(s.price_cents) + '</b>' : ''}</span>`).join('')}${a.total_cents != null ? `<span class="fp-ag-total">${a.package_id ? 'A cobrar' : 'Total'} ${brl(a.total_cents)}</span>` : ''}</div>` : '<p class="nv-help">Sem serviço escolhido.</p>'}
         ${a.package_id ? `<p class="fp-ag-pkgline">${FPIcon('package')} ${safe(a.package_name || 'Pacote')} · ${a.package_used} de ${a.package_total} usados${a.order_id ? '' : ' · este gasta 1 quando o pet chegar'}</p>` : ''}
         ${a.transport && a.transport !== 'none' ? `<section class="fp-ag-trbox"><b>${FPIcon('truck')}${TRANSPORT[a.transport]}</b>${a.address ? ` · ${safe(a.address)} <a class="fp-linkbtn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a.address)}" target="_blank" rel="noopener">mapa</a>` : ' · <span class="fp-ag-danger">sem endereço</span>'}
@@ -513,7 +543,8 @@
     });
     d.querySelector('[data-ag-edit]')?.addEventListener('click', () => openBook({}, a));
     d.querySelector('[data-ag-again]')?.addEventListener('click', () => openBook({ customer_id: a.customer_id, pet_id: a.pet_id, pet_name: a.pet_name, column: a.column_key, date: addDays(a.date, 7) }));
-    d.querySelector('[data-ag-arrive]')?.addEventListener('click', () => { d.close(); window.FPSales.fromAppointment(a.package_id ? { ...a, services: extra } : a); });
+    d.querySelectorAll('[data-ag-open-mate]').forEach(b => b.onclick = () => openAppt(b.dataset.agOpenMate));
+    d.querySelector('[data-ag-arrive]')?.addEventListener('click', () => { d.close(); window.FPSales.fromAppointment({ ...a, services: a.package_id ? extra : svcs }); });
     // Tudo pelo pacote: o pedido abre direto (sem caixa) e o pacote gasta 1.
     d.querySelector('[data-ag-arrive-pkg]')?.addEventListener('click', async ev => {
       ev.target.disabled = true;
@@ -641,9 +672,10 @@
   // ---------- cliques ----------
   document.addEventListener('click', async e => {
     if (activeView !== 'agenda') return;
-    const t = e.target.closest('[data-ag-runs],[data-ag-pkgs],[data-ag-open-req],[data-ag-step],[data-ag-today],[data-ag-mode],[data-ag-new],[data-ag-new-day],[data-ag-go],[data-ag-day],[data-ag-month],[data-ag-open],[data-ag-settings],.fp-ag-col');
+    const t = e.target.closest('[data-ag-offers],[data-ag-runs],[data-ag-pkgs],[data-ag-open-req],[data-ag-step],[data-ag-today],[data-ag-mode],[data-ag-new],[data-ag-new-day],[data-ag-go],[data-ag-day],[data-ag-month],[data-ag-open],[data-ag-settings],.fp-ag-col');
     if (!t || !boxRef?.contains(t)) return;
     try {
+      if (t.hasAttribute('data-ag-offers')) return openOffers();
       if (t.hasAttribute('data-ag-runs')) return openRuns();
       if (t.hasAttribute('data-ag-pkgs')) return openPackages();
       if (t.dataset.agOpenReq) return openAppt(t.dataset.agOpenReq);
@@ -678,6 +710,86 @@
   document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.fp-ag-ev[data-ag-open]')) { e.preventDefault(); e.target.click(); } });
   document.addEventListener('change', e => { if (e.target.matches('[data-ag-canceled]')) { showCanceled = e.target.checked; drawMain(); drawSide(); } });
   window.addEventListener('resize', () => { if (activeView === 'agenda' && boxRef?.isConnected && settings) { const n = narrow(); if (n && mode === 'day') { mode = 'list'; draw(); } } });
+
+  // ---------- ofertas no link (petisco, hidratação, tag NFC…) ----------
+  // Aparecem no link de agendamento e na página do acompanhamento ao vivo. Até 8 ativas; foto ajustada no próprio navegador.
+  async function openOffers() {
+    const list = await api('/link-offers');
+    openDialog(`${dialogHeader(FPIcon('gift') + 'Ofertas no link')}
+      <p class="nv-help">O tutor vê estas ofertas ao marcar pelo link e na página do acompanhamento enquanto o pet está na loja. O pedido dele aparece aqui no painel para lançar no caixa. Até 8 aparecem, na ordem da lista.</p>
+      <div class="fp-ag-offlist">${list.map(o => `<article class="fp-ag-off${o.active ? '' : ' off'}">${o.photo ? `<img src="${safe(o.photo)}" alt="">` : `<span class="ph">${FPIcon('gift')}</span>`}
+        <div><b>${safe(o.title)}</b> · ${brl(o.price_cents)}${o.active ? '' : ' · <i>pausada</i>'}<br><small>${safe(o.description || '')}${o.product_name ? ' · produto: ' + safe(o.product_name) : o.catalog_name ? ' · serviço: ' + safe(o.catalog_name) : ''}</small><br>
+          <small>${[o.show_booking ? 'no agendamento' : '', o.show_live ? 'no acompanhamento ao vivo' : ''].filter(Boolean).join(' e ') || 'não aparece'}</small></div>
+        <button type="button" class="nv-button secondary fp-ag-sm" data-off-edit="${safe(o.id)}">Editar</button></article>`).join('') || '<p class="fp-ag-empty">Nenhuma oferta ainda. Ex.: petisco durante o banho, hidratação, tag NFC com os dados do pet.</p>'}</div>
+      <div class="nv-row fp-ag-actions"><button type="button" class="nv-button" data-off-new>+ Nova oferta</button></div>`);
+    const d = $('editorDialog');
+    d.querySelector('[data-off-new]').onclick = () => offerForm(null);
+    d.querySelectorAll('[data-off-edit]').forEach(b => b.onclick = () => offerForm(list.find(o => o.id === b.dataset.offEdit)));
+  }
+  // Foto: reduz para até 640 px (JPEG) para caber no limite e carregar rápido no celular do tutor.
+  const shrink = file => new Promise((ok, fail) => { const img = new Image(); img.onload = () => { const k = Math.min(1, 640 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); let q = .85, data; do { data = c.toDataURL('image/jpeg', q); q -= .1; } while (data.length > 340000 && q > .3); URL.revokeObjectURL(img.src); ok(data.split(',')[1]); }; img.onerror = () => fail(new Error('Não consegui abrir essa imagem.')); img.src = URL.createObjectURL(file); });
+  async function offerForm(o) {
+    const items = await loadCatalog(); let link = o?.product_id ? { kind: 'product', id: o.product_id, name: o.product_name } : o?.catalog_id ? { kind: 'service', id: o.catalog_id, name: o.catalog_name } : null, photoB64 = null;
+    openDialog(`${dialogHeader(o ? 'Editar oferta' : 'Nova oferta')}<form id="fpOffForm" class="fp-ag-form">
+      <label class="nv-field">Nome<input name="title" maxlength="60" required value="${safe(o?.title || '')}" placeholder="Ex.: Petisco natural de frango"></label>
+      <label class="nv-field">Descrição curta (opcional)<input name="description" maxlength="140" value="${safe(o?.description || '')}" placeholder="Ex.: o pet ganha durante o banho"></label>
+      <div class="fp-ag-row2"><label class="nv-field">Preço (R$)<input name="price" inputmode="decimal" required value="${o ? (o.price_cents / 100).toFixed(2).replace('.', ',') : ''}"></label>
+        <label class="nv-field">Foto<input type="file" name="photo" accept="image/*"></label></div>
+      <div id="fpOffPhoto">${o?.photo ? `<img src="${safe(o.photo)}" alt="" class="fp-ag-offimg">` : ''}</div>
+      <h3>No caixa entra como</h3><div id="fpOffLink"></div>
+      <h3>Onde aparece</h3><div class="fp-ag-chips"><label class="fp-ag-chip"><input type="checkbox" name="show_booking" ${!o || o.show_booking ? 'checked' : ''}> No link de agendamento</label><label class="fp-ag-chip"><input type="checkbox" name="show_live" ${!o || o.show_live ? 'checked' : ''}> No acompanhamento ao vivo</label><label class="fp-ag-chip"><input type="checkbox" name="active" ${!o || o.active ? 'checked' : ''}> Ativa</label></div>
+      <p id="fpOffErr" class="fp-ag-err" role="alert"></p>
+      <div class="nv-row fp-ag-actions">${o ? '<button type="button" class="nv-button secondary fp-ag-danger" id="fpOffDel">Excluir</button>' : ''}<button type="button" class="nv-button secondary" id="fpOffBack">Voltar</button><button class="nv-button">Salvar</button></div></form>`);
+    const f = $('fpOffForm');
+    const drawLink = () => {
+      const box = $('fpOffLink');
+      box.innerHTML = link ? `<div class="fp-ag-picked"><div>${link.kind === 'product' ? 'Produto do estoque' : 'Serviço do cadastro'}: <b>${safe(link.name || '')}</b></div><button type="button" class="nv-button secondary fp-ag-sm" id="fpOffUnlink">Trocar</button></div>`
+        : `<p class="nv-help">Ligue a um produto do estoque (dá baixa ao vender) ou a um serviço do cadastro. Sem ligar, entra como item avulso.</p>
+          <div class="fp-ag-row2"><select id="fpOffSvc"><option value="">Serviço do cadastro…</option>${items.map(i => `<option value="${safe(i.id)}">${safe(i.name)}</option>`).join('')}</select><input id="fpOffProdQ" placeholder="ou buscar produto do estoque"></div><div id="fpOffProd" class="fp-ag-results"></div>`;
+      $('fpOffUnlink')?.addEventListener('click', () => { link = null; drawLink(); });
+      if ($('fpOffSvc')) $('fpOffSvc').onchange = e => { const i = items.find(x => x.id === e.target.value); if (!i) return; link = { kind: 'service', id: i.id, name: i.name }; if (!f.elements.title.value) f.elements.title.value = i.name; if (!f.elements.price.value && i.price_cents != null) f.elements.price.value = (i.price_cents / 100).toFixed(2).replace('.', ','); drawLink(); };
+      let t; if ($('fpOffProdQ')) $('fpOffProdQ').oninput = e => { clearTimeout(t); t = setTimeout(async () => { const term = e.target.value.trim(), out = $('fpOffProd'); if (term.length < 2) { out.innerHTML = ''; return; }
+        const rows = (await api('/store/products?q=' + encodeURIComponent(term)).catch(() => [])).slice(0, 8);
+        out.innerHTML = rows.map(p => `<button type="button" data-off-prod="${safe(p.id)}"><b>${safe(p.name)}</b> <small>${brl(p.price_cents)}${p.stock_qty != null ? ' · estoque ' + p.stock_qty : ''}</small></button>`).join('') || '<p class="nv-help">Nenhum produto.</p>';
+        out.querySelectorAll('[data-off-prod]').forEach(b => b.onclick = () => { const p = rows.find(x => x.id === b.dataset.offProd); link = { kind: 'product', id: p.id, name: p.name }; if (!f.elements.title.value) f.elements.title.value = p.name; if (!f.elements.price.value) f.elements.price.value = (p.price_cents / 100).toFixed(2).replace('.', ','); drawLink(); });
+      }, 250); };
+    };
+    drawLink();
+    f.elements.photo.onchange = async e => { const file = e.target.files[0]; if (!file) return; try { photoB64 = await shrink(file); $('fpOffPhoto').innerHTML = `<img src="data:image/jpeg;base64,${photoB64}" alt="" class="fp-ag-offimg">`; } catch (err) { $('fpOffErr').textContent = err.message; } };
+    $('fpOffBack').onclick = openOffers;
+    $('fpOffDel')?.addEventListener('click', async () => { if (!confirm('Excluir esta oferta?')) return; try { await api('/link-offers/' + o.id, 'DELETE'); openOffers(); } catch (e) { $('fpOffErr').textContent = e.message; } });
+    f.onsubmit = async e => {
+      e.preventDefault(); const cents = Math.round(parseFloat(f.elements.price.value.replace(/\./g, '').replace(',', '.')) * 100);
+      if (!Number.isFinite(cents) || cents < 0) { $('fpOffErr').textContent = 'Informe o preço.'; return; }
+      const body = { title: f.elements.title.value.trim(), description: f.elements.description.value.trim(), price_cents: cents, product_id: link?.kind === 'product' ? link.id : null, catalog_id: link?.kind === 'service' ? link.id : null,
+        show_booking: f.elements.show_booking.checked, show_live: f.elements.show_live.checked, active: f.elements.active.checked };
+      try { const saved = o ? await api('/link-offers/' + o.id, 'PATCH', body) : await api('/link-offers', 'POST', body); if (photoB64) await api(`/link-offers/${saved.id}/photo`, 'PUT', { mime_type: 'image/jpeg', base64: photoB64 }); feedback('Oferta salva.'); openOffers(); }
+      catch (err) { $('fpOffErr').textContent = err.message; }
+    };
+  }
+
+  // ---------- pedidos do tutor durante o atendimento (aparece em qualquer tela do painel) ----------
+  let offerReqs = [];
+  function drawOfferReqs() {
+    let box = document.getElementById('fpOfferReqs');
+    if (!offerReqs.length) { box?.remove(); return; }
+    if (!box) { box = document.createElement('aside'); box.id = 'fpOfferReqs'; box.className = 'fp-offreq'; box.setAttribute('aria-live', 'polite'); document.body.append(box); }
+    box.innerHTML = `<b>${FPIcon('gift')}Tutor pediu pelo link</b>${offerReqs.slice(0, 4).map(r => `<div class="fp-offreq-i"><div><b>${safe(nc(r.pet_name) || nc(r.customer_name) || 'Pedido ' + (r.order_number || ''))}</b>: ${safe(r.title)}${r.qty > 1 ? ' ' + r.qty + 'x' : ''} · ${brl(r.price_cents * r.qty)}<br><small>${safe(nc(r.customer_name || ''))}${r.order_number ? ' · pedido ' + safe(r.order_number) : ''}</small></div>
+      <div class="nv-row">${window.FPSales?.enabled?.() ? `<button type="button" class="nv-button fp-ag-sm" data-req-add="${safe(r.id)}">Lançar no caixa</button>` : `<button type="button" class="nv-button fp-ag-sm" data-req-ok="${safe(r.id)}">Ok, anotado</button>`}<button type="button" class="nv-button secondary fp-ag-sm" data-req-no="${safe(r.id)}">Recusar</button></div></div>`).join('')}${offerReqs.length > 4 ? `<small>+ ${offerReqs.length - 4} pedido(s)</small>` : ''}`;
+  }
+  async function pollOfferReqs() { try { offerReqs = await api('/offer-requests'); drawOfferReqs(); } catch { /* sem rede */ } }
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-req-add],[data-req-ok],[data-req-no]'); if (!b) return;
+    const id = b.dataset.reqAdd || b.dataset.reqOk || b.dataset.reqNo, r = offerReqs.find(x => x.id === id); if (!r) return;
+    b.disabled = true;
+    try {
+      await api(`/offer-requests/${id}/status`, 'POST', { status: b.dataset.reqNo ? 'declined' : 'added' });
+      offerReqs = offerReqs.filter(x => x.id !== id); drawOfferReqs();
+      if (b.dataset.reqAdd) window.FPSales.fromAppointment({ id: null, fromOffer: true, order_id_hint: r.order_id, customer_id: r.customer_id, pet_id: null, pet_name: r.pet_name || '', time: '',
+        services: [{ name: r.title + (r.qty > 1 ? ` (${r.qty}x)` : ''), price_cents: r.price_cents * r.qty, qty: r.qty, offer: true, ...(r.product_id ? { product_id: r.product_id } : {}), ...(r.catalog_id ? { catalog_id: r.catalog_id } : {}) }] });
+    } catch (err) { b.disabled = false; feedback(err.message, true); }
+  });
+  setTimeout(function loop() { if (!document.hidden && typeof api === 'function' && sessionStorage.getItem('nv_token')) pollOfferReqs(); setTimeout(loop, 20000); }, 3000);
 
   // Pedidos pelo link: número no menu mesmo fora da agenda (a cada 2 minutos).
   setTimeout(function poll() {

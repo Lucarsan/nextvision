@@ -3222,27 +3222,35 @@ ${view === 'sum' ? `
     if (addTo) exitAdd();
     cart = []; quickCart = []; svc = {}; svcCart = []; svcPet = null; cbWanted = false; applyCart();
     try {
-      await pick(a.customer_id, a.pet_id || undefined);
+      if (a.customer_id) await pick(a.customer_id, a.pet_id || undefined);
+      // Pedido do tutor durante o atendimento: já marca "pagamento do pedido" do pet que está na loja.
+      if (a.order_id_hint && $('fsOrder')?.querySelector(`option[value="${a.order_id_hint}"]`)) $('fsOrder').value = a.order_id_hint;
       if (isPet() && !svcPet && a.pet_name) { const pet = (await customerPets()).find(p => normName(p.name) === normName(a.pet_name)); if (pet) { svcPet = pet; svc.model = pet.name; } else svc.model = a.pet_name; }
       setMode('service');
       const items = await loadServiceItems();
       for (const x of a.services || []) {
+        // Produto (oferta do link: petisco, tag…): vai para os produtos da venda, com a quantidade.
+        if (x.product_id) { const qty = x.qty || 1, unit = Math.round((x.price_cents || 0) / qty); cart.push({ id: x.product_id, name: x.name.replace(/\s*\(\d+x\)$/, ''), barcode: null, price_cents: unit, cost_cents: null, stock_qty: null, quantity: qty }); continue; }
         const i = x.catalog_id && items.find(c => c.id === x.catalog_id);
-        if (i) svcCart.push(petItem(i, svcPet));
+        if (i && x.offer) svcCart.push({ ...petItem(i, svcPet), name: x.name, price: centsText(x.price_cents), autoPrice: false, calc: '' }); // oferta: preço da oferta
+        else if (i) svcCart.push(petItem(i, svcPet));
         else svcCart.push({ name: x.name, price: x.price_cents != null ? centsText(x.price_cents) : '', model: svcPet?.name || a.pet_name || '', petId: svcPet?.id || null });
       }
+      if (cart.length) applyCart();
       drawService(); $('fsSale')?.dispatchEvent(new Event('input'));
       for (let n = 0; n < 20 && !$('fsLiveOn'); n++) await new Promise(r => setTimeout(r, 100));
-      if ($('fsLiveOn')) $('fsLiveOn').checked = true;
+      // Pedido do tutor durante o atendimento: o pedido já existe; não abre outro.
+      if ($('fsLiveOn')) $('fsLiveOn').checked = !a.fromOffer;
       const pet = a.pet_name ? a.pet_name.charAt(0).toLocaleUpperCase('pt-BR') + a.pet_name.slice(1).toLocaleLowerCase('pt-BR') : '';
       $('fsApptBanner')?.remove();
-      $('fsSale').insertAdjacentHTML('beforebegin', `<div class="fs-appt-banner" id="fsApptBanner">${FPIcon('calendar')}<div><b>Atendimento da agenda${pet ? ': ' + esc(pet) : ''}</b> · ${esc(a.time || '')} · confira os serviços e registre (pago agora ou "a receber"). O pedido fica ligado ao agendamento.</div><button type="button" class="nv-button secondary fs-small" id="fsApptOff">Não é este</button></div>`);
+      $('fsSale').insertAdjacentHTML('beforebegin', a.fromOffer ? `<div class="fs-appt-banner" id="fsApptBanner">${FPIcon('gift')}<div><b>Pedido do tutor pelo link${pet ? ': ' + esc(pet) : ''}</b> · confira e registre (pago agora ou "a receber").</div><button type="button" class="nv-button secondary fs-small" id="fsApptOff">Fechar</button></div>`
+        : `<div class="fs-appt-banner" id="fsApptBanner">${FPIcon('calendar')}<div><b>Atendimento da agenda${pet ? ': ' + esc(pet) : ''}</b> · ${esc(a.time || '')} · confira os serviços e registre (pago agora ou "a receber"). O pedido fica ligado ao agendamento.</div><button type="button" class="nv-button secondary fs-small" id="fsApptOff">Não é este</button></div>`);
       $('fsApptOff').onclick = () => { apptActive = null; $('fsApptBanner')?.remove(); };
     } catch (err) { feedback(err.message, true); }
   }
   function linkAppt(orderId) {
     const a = apptActive; apptActive = null; $('fsApptBanner')?.remove();
-    if (!a || !orderId) return;
+    if (!a || !orderId || !a.id) return;
     api('/appointments/' + a.id + '/checkin', 'POST', { order_id: orderId }).catch(() => { /* a agenda liga sozinha pelo pet e pelo dia */ });
   }
   window.FPSales = {

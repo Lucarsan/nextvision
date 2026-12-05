@@ -195,3 +195,58 @@ test('agenda: taxa do leva e traz pela distância, no balcão e pelo link', {
     const ap2 = (await api(`/appointments?from=${d}`)).find(a => a.pet_name === 'Rex'); assert.equal(ap2.services.length, 1); assert.match(ap2.services[0].name, /buscar e entregar/);
   } finally { await f.cleanup(); }
 });
+
+// Banho + tosa no mesmo cadastro; ofertas no link de agendamento e no acompanhamento ao vivo.
+test('agenda: banho e tosa juntos (um Chegou só) e ofertas no link', {
+  skip: process.env.TEST_DATABASE_URL ? false : 'Set TEST_DATABASE_URL', timeout: 90000
+}, async () => {
+  const f = await createStoreFixture(); const { api, request, base } = f;
+  try {
+    await api('/master/tenants/' + f.tenant, { method: 'PATCH', token: f.masterToken, body: { niche: 'pet' } });
+    const ana = await api('/customers', { method: 'POST', body: { name: 'Ana Lima', phone: '85988887777' } }, 201);
+    const thor = await api('/customers/' + ana.id + '/pets', { method: 'POST', body: { name: 'Thor' } }, 201);
+    // Banho 09:00 + tosa 10:00 no mesmo cadastro.
+    const a = await api('/appointments', { method: 'POST', body: { customer_id: ana.id, pet_id: thor.id, column_key: 'banho', date: local(0), time: '09:00', services: [{ name: 'Banho', price_cents: 5000 }],
+      also: { column_key: 'tosa', time: '10:00', duration_min: 60, services: [{ name: 'Tosa na tesoura', price_cents: 7000 }] } } }, 201);
+    assert.equal((await request('/appointments', { method: 'POST', body: { customer_id: ana.id, column_key: 'banho', date: local(0), time: '09:00', also: { column_key: 'banho', time: '10:00' } } })).status, 400);
+    let day = await api('/appointments?from=' + local(0));
+    assert.equal(day.length, 2); assert.ok(a.group_id); assert.deepEqual(day.map(x => [x.column_key, x.time, x.group_id === a.group_id]), [['banho', '09:00', true], ['tosa', '10:00', true]]);
+    // Chegou (um pedido): os dois ficam ligados ao mesmo pedido.
+    const proc = await api('/processes', { method: 'POST', body: { name: 'Banho', steps: ['Banho', 'Pronto'] } }, 201);
+    const o = await api('/orders', { method: 'POST', body: { customer_id: ana.id, process_id: proc.id, details: { item_type: 'pet', pet_name: 'Thor' } } }, 201);
+    await api(`/appointments/${a.id}/checkin`, { method: 'POST', body: { order_id: o.id } });
+    day = await api('/appointments?from=' + local(0));
+    assert.deepEqual(day.map(x => [x.status, x.order_id]), [['arrived', o.id], ['arrived', o.id]]);
+
+    // Ofertas: cadastro, foto, pedido no link de agendamento e durante o atendimento.
+    const of1 = await api('/link-offers', { method: 'POST', body: { title: 'Petisco natural', description: 'Bifinho de frango', price_cents: 500, show_booking: true, show_live: true } }, 201);
+    const of2 = await api('/link-offers', { method: 'POST', body: { title: 'Tag NFC', price_cents: 3500, show_booking: true, show_live: false } }, 201);
+    const png = Buffer.from('89504E470D0A1A0A0000000D4948445200000001000000010806000000', 'hex').toString('base64');
+    const ph = await api(`/link-offers/${of1.id}/photo`, { method: 'PUT', body: { mime_type: 'image/png', base64: png } }); assert.ok(ph.photo);
+    assert.equal((await fetch(base + ph.photo)).status, 200);
+    assert.equal((await request('/link-offers', { token: f.foreignToken })).data.length, 0);
+    const st = await api('/agenda/settings'); const slug = st.slug;
+    await api('/agenda/settings', { method: 'PATCH', body: { columns: st.columns, open: '08:00', close: '18:00', slot: 30, closed_weekdays: [], default_duration: 60,
+      online: { enabled: true, columns: ['banho', 'tosa', 'vet'], capacity: 2, notice_hours: 0, days: 7, auto: true } } });
+    const pub = await (await fetch(base + '/api/public/agenda/' + slug)).json();
+    assert.deepEqual(pub.offers.map(x => x.title), ['Petisco natural', 'Tag NFC']);
+    const d = local(2);
+    const r = await (await fetch(base + '/api/public/agenda/' + slug + '/request', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Bia', phone: '85977776666', pet_name: 'Mel', column_key: 'banho', date: d, time: '09:00', offers: [{ id: of1.id, qty: 2 }, { id: of2.id }], also: [{ column_key: 'tosa' }, { column_key: 'vet' }] }) })).json();
+    assert.equal(r.ok, true); assert.deepEqual(r.also.map(x => [x.column_key, x.time]), [['tosa', '10:00'], ['vet', '11:00']]);
+    const mel = (await api('/appointments?from=' + d));
+    assert.equal(mel.length, 3); assert.equal(mel[0].group_id, mel[1].group_id); assert.equal(mel[2].group_id, mel[0].group_id);
+    assert.deepEqual(mel[0].services.map(x => [x.name, x.price_cents]), [['Petisco natural (2x)', 1000], ['Tag NFC', 3500]]);
+    // Acompanhamento ao vivo: só ofertas "ao vivo"; pedir soma a quantidade; painel lança ou recusa.
+    const token = new URL(o.tracking_url).pathname.split('/').pop();
+    const live = await (await fetch(base + `/api/public/orders/${token}/offers`)).json();
+    assert.equal(live.open, true); assert.deepEqual(live.offers.map(x => x.title), ['Petisco natural']);
+    const ask = body => fetch(base + `/api/public/orders/${token}/offers`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await ask({ offer_id: of1.id })).status, 201); assert.equal((await ask({ offer_id: of1.id })).status, 201);
+    assert.equal((await ask({ offer_id: of2.id })).status, 404);
+    let pend = await api('/offer-requests'); assert.equal(pend.length, 1); assert.equal(pend[0].qty, 2); assert.equal(pend[0].pet_name, 'Thor');
+    await api(`/offer-requests/${pend[0].id}/status`, { method: 'POST', body: { status: 'added' } });
+    assert.equal((await api('/offer-requests')).length, 0);
+    assert.equal((await (await fetch(base + `/api/public/orders/${token}/offers`)).json()).asked[0].status, 'added');
+  } finally { await f.cleanup(); }
+});

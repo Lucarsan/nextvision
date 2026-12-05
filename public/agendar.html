@@ -27,6 +27,9 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
 .err{color:#B42318;font-size:14px;min-height:1em;margin:8px 0 0}.muted{color:var(--muted);font-size:13px}.hp{position:absolute;left:-9999px}
 .summary{background:var(--accent-soft);border-radius:14px;padding:12px 14px;font-size:15px;line-height:1.5}
 .ok{text-align:center;padding:26px 18px}.ok .big{width:64px;height:64px;border-radius:50%;background:#DCFCE7;color:var(--ok);display:grid;place-items:center;margin:0 auto 12px;font-size:32px}
+.offers{display:grid;gap:10px}.offer{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px}.offer.on{border-color:var(--accent);background:var(--accent-soft)}
+.offer img,.offer .ph{width:64px;height:64px;border-radius:12px;object-fit:cover;flex:none;background:#F1F5F9;display:grid;place-items:center;font-size:24px}.ot{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.ot small{color:var(--muted);font-size:13px}.ot span{font-weight:700}
+.oq{display:flex;align-items:center;gap:8px}.oq button{border:1px solid var(--line);background:#fff;border-radius:10px;min-width:38px;height:38px;font:inherit;font-weight:700;cursor:pointer;padding:0 10px}.oq button:last-child{background:var(--ink);color:#fff;border-color:var(--ink)}
 .fee{margin:10px 0 0;font-size:15px;line-height:1.45}.fee b{font-size:17px}.foot{text-align:center;color:var(--muted);font-size:12px;margin-top:6px}.foot a{color:var(--muted)}
 [hidden]{display:none!important}
 </style></head><body><main>
@@ -43,6 +46,7 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
   <section class="card"><h2><i>2</i>Serviço</h2><div class="chips" id="cols"></div>
     <div id="svcWrap" hidden><label>O que vai fazer? (opcional)</label><div class="chips" id="svcs"></div></div></section>
   <section class="card"><h2><i>3</i>Dia e horário</h2><div class="days" id="days"></div><p class="muted" id="dayInfo"></p><div class="times" id="times"></div></section>
+  <section class="card" id="offersCard" hidden><h2><i>+</i><span id="offersTitle">Quer algo a mais?</span></h2><p class="muted" style="margin:-4px 0 10px">Fica junto do atendimento; você paga na loja.</p><div class="offers" id="offers"></div></section>
   <section class="card"><h2><i>4</i>Leva e traz</h2><div class="chips" id="tr"></div><div id="addrWrap" hidden><button type="button" class="btn ghost" id="gps" style="margin-top:12px">📍 Usar minha localização</button>
     <label for="addr">Ou digite o endereço (rua, número e bairro, ou o CEP)</label><input id="addr" maxlength="300" autocomplete="street-address">
     <p class="fee" id="fee"></p></div>
@@ -62,7 +66,12 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
   const hour = t => t.endsWith(':00') ? +t.slice(0, 2) + 'h' : t.replace(':', 'h');
   const dow = iso => new Date(iso + 'T12:00:00').getDay(), dm = iso => iso.slice(8, 10) + '/' + iso.slice(5, 7);
   const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '');
-  const st = { col: '', svc: new Set(), date: '', time: '', tr: 'none', geo: null, quote: null };
+  // cols: serviços escolhidos (banho, tosa, veterinário…), na ordem da loja; o horário é do primeiro, os outros vêm em seguida.
+  const st = { cols: [], col: '', svc: new Set(), offers: new Map(), date: '', time: '', tr: 'none', geo: null, quote: null };
+  const norm = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const kw = c => norm(c.name).split(/\s+/)[0].replace(/inario$|inaria$/, '');
+  // Serviços do cadastro de cada tipo (Banho → "banho…"; Veterinário → "consulta, vacina…"); taxa de táxi fica de fora.
+  const svcsOf = c => data.services.filter(x => !/taxi|taxa|km\b/.test(norm(x.name)) && (c.key === 'vet' ? /consult|vacin|veterin|exame/.test(norm(x.name)) : norm(x.name).includes(kw(c))));
   let data = null;
   const wa = (n, text) => n ? 'https://wa.me/' + (String(n).length <= 11 ? '55' : '') + n + (text ? '?text=' + encodeURIComponent(text) : '') : '';
   // Volta com os dados já preenchidos (mesmo aparelho).
@@ -78,19 +87,19 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
     $('form').hidden = false;
     $('howNote').textContent = d.auto ? 'O horário fica marcado na hora. Se precisar mudar, fale com a loja pelo WhatsApp.' : 'É um pedido: o horário fica guardado e a loja confirma pelo WhatsApp.';
     $('send').textContent = d.auto ? 'Marcar este horário' : 'Pedir este horário';
-    st.col = d.columns.length === 1 ? d.columns[0].key : '';
+    st.cols = d.columns.length === 1 ? [d.columns[0].key] : []; st.col = st.cols[0] || '';
     draw();
   }
   function daysOf() { return Object.keys(data.slots).filter(dt => data.slots[dt][st.col]?.length).sort(); }
   function draw() {
-    $('cols').innerHTML = data.columns.map(c => `<button type="button" class="chip${st.col === c.key ? ' on' : ''}" data-col="${safe(c.key)}">${safe(c.name)}</button>`).join('');
-    // Serviços do tipo escolhido (Banho → "banho…"); taxa de táxi fica de fora (é o leva e traz).
-    const norm = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const col0 = data.columns.find(c => c.key === st.col), key = col0 ? norm(col0.name).split(/\s+/)[0] : '';
-    const shown = !st.col ? [] : data.services.filter(x => !/taxi|taxa|km\b/.test(norm(x.name)) && (!key || norm(x.name).includes(key)));
-    [...st.svc].forEach(id => { if (!shown.some(x => x.id === id)) st.svc.delete(id); });
-    $('svcWrap').hidden = !shown.length;
-    $('svcs').innerHTML = shown.map(s => `<button type="button" class="chip${st.svc.has(s.id) ? ' on' : ''}" data-svc="${safe(s.id)}">${safe(s.name)}${s.price_cents != null ? `<small>a partir de ${brl(s.price_cents)}</small>` : ''}</button>`).join('');
+    st.cols = data.columns.map(c => c.key).filter(k => st.cols.includes(k)); st.col = st.cols[0] || '';
+    $('cols').innerHTML = data.columns.map(c => `<button type="button" class="chip${st.cols.includes(c.key) ? ' on' : ''}" data-col="${safe(c.key)}">${st.cols.includes(c.key) ? '✓ ' : ''}${safe(c.name)}</button>`).join('')
+      + (data.columns.length > 1 ? '<p class="muted" style="flex-basis:100%;margin:2px 0 0">Pode escolher mais de um (ex.: banho e tosa).</p>' : '');
+    const picked = data.columns.filter(c => st.cols.includes(c.key)), groups = picked.map(c => [c, svcsOf(c)]).filter(([, l]) => l.length);
+    [...st.svc].forEach(id => { if (!groups.some(([, l]) => l.some(x => x.id === id))) st.svc.delete(id); });
+    $('svcWrap').hidden = !groups.length;
+    $('svcs').innerHTML = groups.map(([c, l]) => `${groups.length > 1 ? `<p class="muted" style="flex-basis:100%;margin:6px 0 0;font-weight:700">${safe(c.name)}</p>` : ''}${l.map(s => `<button type="button" class="chip${st.svc.has(s.id) ? ' on' : ''}" data-svc="${safe(s.id)}">${safe(s.name)}${s.price_cents != null ? `<small>a partir de ${brl(s.price_cents)}</small>` : ''}</button>`).join('')}`).join('');
+    drawOffers();
     const days = st.col ? daysOf() : [];
     if (st.date && !days.includes(st.date)) { st.date = ''; st.time = ''; }
     if (!st.date && days.length) st.date = days[0];
@@ -98,14 +107,17 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
     const times = st.col && st.date ? data.slots[st.date][st.col] || [] : [];
     if (st.time && !times.includes(st.time)) st.time = '';
     $('dayInfo').textContent = st.date ? `${DOWL[dow(st.date)]}, ${dm(st.date)}: ${times.length} horário(s) livre(s)` : '';
-    $('times').innerHTML = times.map(t => `<button type="button" class="time${st.time === t ? ' on' : ''}" data-time="${t}">${t}</button>`).join('');
+    $('times').innerHTML = times.map(t => `<button type="button" class="time${st.time === t ? ' on' : ''}" data-time="${t}">${t}</button>`).join('')
+      + (picked.length > 1 && times.length ? `<p class="muted" style="grid-column:1/-1;margin:4px 0 0">Horário do ${safe(picked[0].name.toLowerCase())}. ${picked.slice(1).map(c => safe(c.name)).join(' e ')} ${picked.length > 2 ? 'entram' : 'entra'} logo em seguida.</p>` : '');
     $('tr').innerHTML = [['none', 'Eu levo e busco'], ['pickup', 'Buscar em casa'], ['dropoff', 'Entregar em casa'], ['both', 'Buscar e entregar']].map(([k, l]) => `<button type="button" class="chip${st.tr === k ? ' on' : ''}" data-tr="${k}">${l}</button>`).join('');
     $('addrWrap').hidden = st.tr === 'none';
     drawFee();
-    const col = data.columns.find(c => c.key === st.col);
     const svcNames = data.services.filter(s => st.svc.has(s.id)).map(s => s.name);
     const legs = st.tr === 'both' && st.quote?.per_leg ? 2 : 1, fee = st.tr !== 'none' && st.quote?.per_leg_cents != null ? st.quote.per_leg_cents * legs : null;
-    $('summary').innerHTML = st.col && st.date && st.time ? `<b>${safe(svcNames.join(' + ') || col.name)}</b> · ${DOWL[dow(st.date)]}, ${dm(st.date)} às ${hour(st.time)}${st.tr !== 'none' ? ' · leva e traz' + (fee != null ? ' ' + brl(fee) : ' (taxa a combinar)') : ''}` : 'Escolha o serviço, o dia e o horário.';
+    const offs = [...st.offers].map(([id, n]) => [data.offers.find(o => o.id === id), n]).filter(([o]) => o);
+    $('summary').innerHTML = st.col && st.date && st.time ? `<b>${safe(svcNames.join(' + ') || picked.map(c => c.name).join(' + '))}</b> · ${DOWL[dow(st.date)]}, ${dm(st.date)} às ${hour(st.time)}${picked.length > 1 ? ` (${picked.slice(1).map(c => safe(c.name.toLowerCase())).join(' e ')} em seguida)` : ''}`
+      + (offs.length ? `<br>+ ${offs.map(([o, n]) => safe(o.title) + (n > 1 ? ' ' + n + 'x' : '')).join(', ')} · ${brl(offs.reduce((a, [o, n]) => a + o.price_cents * n, 0))}` : '')
+      + (st.tr !== 'none' ? '<br>Leva e traz' + (fee != null ? ' ' + brl(fee) : ' (taxa a combinar)') : '') : 'Escolha o serviço, o dia e o horário.';
     $('send').disabled = !(st.col && st.date && st.time);
   }
   // Taxa do leva e traz: pela localização do celular ou pelo endereço; cada trecho cobra (buscar e entregar = 2).
@@ -125,6 +137,7 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
     } catch { st.quote = { error: 'Sem conexão para calcular a taxa.' }; }
     draw();
   }
+  $('pet').addEventListener('input', () => { if (data) drawOffers(); });
   $('addr').addEventListener('input', () => { st.geo = null; clearTimeout(qTimer); qTimer = setTimeout(quote, 900); });
   $('gps').addEventListener('click', () => {
     if (!navigator.geolocation) { st.quote = { error: 'Este celular não liberou a localização. Digite o endereço.' }; drawFee(); return; }
@@ -132,9 +145,21 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
     navigator.geolocation.getCurrentPosition(p => { st.geo = { lat: p.coords.latitude, lng: p.coords.longitude }; $('gps').textContent = '📍 Localização do celular usada'; quote(); },
       () => { st.quote = { error: 'Não deu para pegar a localização. Digite o endereço.' }; drawFee(); }, { enableHighAccuracy: true, timeout: 12000 });
   });
+  // Algo a mais (petisco, hidratação, tag…): cartões com foto e quantidade; vai para o caixa da loja.
+  function drawOffers() {
+    const box = $('offersCard'); if (!box) return;
+    const list = data.offers || []; box.hidden = !list.length; if (!list.length) return;
+    const pet = $('pet').value.trim();
+    $('offersTitle').textContent = `Quer algo a mais${pet ? ' para o(a) ' + pet : ''}?`;
+    $('offers').innerHTML = list.map(o => { const n = st.offers.get(o.id) || 0; return `<div class="offer${n ? ' on' : ''}">${o.photo ? `<img src="${safe(o.photo)}" alt="" loading="lazy">` : '<span class="ph">🐾</span>'}
+      <div class="ot"><b>${safe(o.title)}</b>${o.description ? `<small>${safe(o.description)}</small>` : ''}<span>${brl(o.price_cents)}</span></div>
+      <div class="oq">${n ? `<button type="button" data-off-minus="${safe(o.id)}" aria-label="Menos">−</button><b>${n}</b>` : ''}<button type="button" data-off-plus="${safe(o.id)}" aria-label="Adicionar">${n ? '+' : 'Adicionar'}</button></div></div>`; }).join('');
+  }
   document.addEventListener('click', e => {
+    const o = e.target.closest('[data-off-plus],[data-off-minus]');
+    if (o && data) { const id = o.dataset.offPlus || o.dataset.offMinus, n = (st.offers.get(id) || 0) + (o.dataset.offPlus ? 1 : -1); if (n > 0) st.offers.set(id, Math.min(5, n)); else st.offers.delete(id); draw(); return; }
     const b = e.target.closest('[data-col],[data-svc],[data-day],[data-time],[data-tr]'); if (!b || !data) return;
-    if (b.dataset.col) { st.col = b.dataset.col; st.time = ''; }
+    if (b.dataset.col) { const k = b.dataset.col; st.cols = st.cols.includes(k) ? st.cols.filter(x => x !== k) : [...st.cols, k]; st.time = ''; }
     if (b.dataset.svc) st.svc.has(b.dataset.svc) ? st.svc.delete(b.dataset.svc) : st.svc.add(b.dataset.svc);
     if (b.dataset.day) { st.date = b.dataset.day; st.time = ''; }
     if (b.dataset.time) st.time = b.dataset.time;
@@ -145,7 +170,9 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
   });
   $('form').addEventListener('submit', async e => {
     e.preventDefault(); const err = $('err'); err.textContent = '';
-    const body = { name: $('name').value.trim(), phone: $('phone').value.trim(), pet_name: $('pet').value.trim(), column_key: st.col, service_ids: [...st.svc], date: st.date, time: st.time,
+    const picked = data.columns.filter(c => st.cols.includes(c.key)), idsOf = c => svcsOf(c).filter(x => st.svc.has(x.id)).map(x => x.id);
+    const body = { name: $('name').value.trim(), phone: $('phone').value.trim(), pet_name: $('pet').value.trim(), column_key: st.col, service_ids: idsOf(picked[0]), date: st.date, time: st.time,
+      also: picked.slice(1).map(c => ({ column_key: c.key, service_ids: idsOf(c) })), offers: [...st.offers].map(([id, qty]) => ({ id, qty })),
       transport: st.tr, address: st.tr === 'none' ? '' : ($('addr').value.trim() || (st.geo ? 'Localização enviada pelo celular' : '')), notes: $('notes').value.trim(), ...(st.tr !== 'none' && st.geo ? st.geo : {}) };
     if (e.target.website.value) return;
     if (body.name.length < 2) return void (err.textContent = 'Informe seu nome.');
@@ -160,8 +187,9 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
       try { localStorage.setItem('fp_agendar', JSON.stringify({ name: body.name, phone: body.phone, pet: body.pet_name, addr: body.address })); } catch { /* ok */ }
       $('form').hidden = true; $('done').hidden = false; window.scrollTo(0, 0);
       $('doneTitle').textContent = d.confirmed ? 'Horário marcado!' : 'Pedido enviado!';
-      $('doneText').textContent = d.confirmed ? `${body.pet_name} está na agenda da ${data.store.name}: ${DOWL[dow(body.date)]}, ${dm(body.date)} às ${hour(body.time)}. Se precisar mudar, chame a loja no WhatsApp.`
-        : `Pedimos ${DOWL[dow(body.date)]}, ${dm(body.date)} às ${hour(body.time)} para o(a) ${body.pet_name}. A ${data.store.name} vai confirmar pelo seu WhatsApp.`;
+      const more = (d.also || []).map(x => ` · ${x.name} às ${hour(x.time)}`).join('') + ((d.also_pending || []).length ? ` · ${d.also_pending.join(' e ')}: a loja combina o horário` : '');
+      $('doneText').textContent = d.confirmed ? `${body.pet_name} está na agenda da ${data.store.name}: ${DOWL[dow(body.date)]}, ${dm(body.date)} às ${hour(body.time)}${more}. Se precisar mudar, chame a loja no WhatsApp.`
+        : `Pedimos ${DOWL[dow(body.date)]}, ${dm(body.date)} às ${hour(body.time)}${more} para o(a) ${body.pet_name}. A ${data.store.name} vai confirmar pelo seu WhatsApp.`;
       if (data.store.whatsapp) { $('doneWa').hidden = false; $('doneWa').href = wa(data.store.whatsapp, `Olá! Acabei de pedir um horário pelo link: ${body.pet_name}, ${dm(body.date)} às ${hour(body.time)}.`); }
     } catch { err.textContent = 'Sem conexão. Tente de novo.'; } finally { $('send').disabled = !(st.col && st.date && st.time); }
   });

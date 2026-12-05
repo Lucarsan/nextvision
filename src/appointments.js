@@ -2,30 +2,41 @@
 // O tutor chama no WhatsApp; a atendente abre a agenda, vê o dia e marca: cliente, pet, serviços, horário e coluna
 // (tipo de serviço: banho, tosa, veterinário…). Quando o pet chega, o caixa abre já preenchido e o pedido criado
 // ali fica ligado ao agendamento. Lançou direto no caixa? O pedido do mesmo pet no mesmo dia é ligado sozinho.
-// - GET   /api/agenda/settings · PATCH (dono): colunas, horário de funcionamento, intervalo, vagas por horário
-// - GET   /api/agenda/customers?q=   busca por cliente, pet ou WhatsApp (com os pets do tutor)
-// - GET   /api/appointments?from=&to=  agendamentos do período, com pet, tutor, pedido e pagamento
-// - GET   /api/appointments/counts?from=&to=  quantos por dia (calendário do mês)
-// - POST  /api/appointments · PATCH /api/appointments/:id
-// - POST  /api/appointments/:id/status   confirmado, agendado, faltou, cancelado
-// - POST  /api/appointments/:id/checkin  liga o pedido aberto no caixa (pet chegou)
-// - POST  /api/appointments/:id/confirm-sent  mensagem de confirmação enviada pelo WhatsApp
+// Fase 2: repetir (série), pacotes com saldo, leva e traz e pedido de horário pelo link da loja.
+// - GET   /api/agenda/settings · PATCH (dono): colunas, horário, intervalo, vagas, dias fechados, link do tutor
+// - GET   /api/agenda/customers?q=  · /api/agenda/customers/:id   busca por cliente, pet ou WhatsApp (com os pets)
+// - GET   /api/appointments?from=&to=  · /api/appointments/counts · /api/appointments/requests (pedidos pelo link)
+// - POST  /api/appointments (repeat: série) · PATCH /api/appointments/:id
+// - POST  /api/appointments/:id/status | checkin | confirm-sent | transport | cancel-series
+// - GET   /api/packages?customer_id=&q= · POST /api/packages · POST /api/packages/:id/cancel · POST|GET /api/packages/:id/uses · DELETE /api/package-uses/:id
+// - GET   /api/public/agenda/:slug · POST /api/public/agenda/:slug/request   página pública /agendar/<loja>
 import { z } from 'zod';
 
 const TZ = 'America/Fortaleza';
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const optHm = z.union([hm, z.literal(''), z.null()]).optional().transform(v => v || null);
 const DEFAULT_COLUMNS = {
   pet: [{ key: 'banho', name: 'Banho' }, { key: 'tosa', name: 'Tosa' }, { key: 'vet', name: 'Veterinário' }],
   other: [{ key: 'servicos', name: 'Serviços' }]
 };
 export function agendaSettings(raw = {}, niche = 'pet') {
   const cols = Array.isArray(raw.columns) && raw.columns.length ? raw.columns : DEFAULT_COLUMNS[niche] || DEFAULT_COLUMNS.other;
+  const columns = cols.map(c => ({ key: String(c.key), name: String(c.name), capacity: c.capacity > 0 ? Math.floor(c.capacity) : null }));
+  const o = raw.online || {};
   return {
-    columns: cols.map(c => ({ key: String(c.key), name: String(c.name), capacity: c.capacity > 0 ? Math.floor(c.capacity) : null })),
-    open: raw.open || '07:00', close: raw.close || '19:00', slot: [15, 20, 30, 60].includes(raw.slot) ? raw.slot : 30,
+    columns, open: raw.open || '07:00', close: raw.close || '19:00', slot: [15, 20, 30, 60].includes(raw.slot) ? raw.slot : 30,
     closed_weekdays: Array.isArray(raw.closed_weekdays) ? raw.closed_weekdays : [0],
-    default_duration: raw.default_duration > 0 ? raw.default_duration : 60
+    default_duration: raw.default_duration > 0 ? raw.default_duration : 60,
+    online: {
+      enabled: !!o.enabled,
+      columns: Array.isArray(o.columns) ? o.columns.filter(k => columns.some(c => c.key === k)) : columns.filter(c => c.key !== 'vet').map(c => c.key),
+      capacity: o.capacity > 0 ? Math.floor(o.capacity) : 2,
+      notice_hours: o.notice_hours >= 0 ? Math.floor(o.notice_hours) : 2,
+      days: o.days > 0 ? Math.floor(o.days) : 14,
+      until: hm.safeParse(o.until).success ? o.until : '', // último horário que o tutor pode pedir (vazio = até fechar)
+      auto: o.auto !== false // true: o horário escolhido pelo tutor já entra agendado; false: fica como pedido até a atendente aceitar
+    }
   };
 }
 const settingsBody = z.object({
@@ -33,10 +44,12 @@ const settingsBody = z.object({
     .refine(l => new Set(l.map(c => c.key)).size === l.length, 'Colunas repetidas'),
   open: hm, close: hm, slot: z.union([z.literal(15), z.literal(20), z.literal(30), z.literal(60)]),
   closed_weekdays: z.array(z.number().int().min(0).max(6)).max(6),
-  default_duration: z.number().int().min(10).max(720)
+  default_duration: z.number().int().min(10).max(720),
+  online: z.object({ enabled: z.boolean(), columns: z.array(z.string().max(30)).max(8), capacity: z.number().int().min(1).max(50),
+    notice_hours: z.number().int().min(0).max(72), days: z.number().int().min(1).max(60), until: z.union([hm, z.literal('')]).optional(), auto: z.boolean().optional() }).strict().optional()
 }).strict().refine(v => v.open < v.close, 'O horário de abrir precisa ser antes do de fechar');
 
-const service = z.object({ catalog_id: z.string().uuid().nullable().optional(), name: z.string().trim().min(1).max(120), price_cents: z.number().int().min(0).max(100000000).nullable().optional() }).strict();
+const service = z.object({ catalog_id: z.string().uuid().nullable().optional(), name: z.string().trim().min(1).max(120), price_cents: z.number().int().min(0).max(100000000).nullable().optional(), pkg: z.boolean().optional() }).strict();
 const apptBody = z.object({
   customer_id: z.string().uuid(),
   pet_id: z.string().uuid().nullable().optional(),
@@ -45,24 +58,45 @@ const apptBody = z.object({
   date: day, time: hm,
   duration_min: z.number().int().min(10).max(720).default(60),
   services: z.array(service).max(20).default([]),
-  notes: z.string().trim().max(500).default('')
+  notes: z.string().trim().max(500).default(''),
+  package_id: z.string().uuid().nullable().optional(),
+  transport: z.enum(['none', 'pickup', 'dropoff', 'both']).default('none'),
+  pickup_time: optHm, dropoff_time: optHm,
+  address: z.string().trim().max(300).default(''),
+  repeat: z.object({ every_days: z.union([z.literal(7), z.literal(14), z.literal(21), z.literal(28)]), count: z.number().int().min(2).max(12) }).strict().optional()
 }).strict();
 
+const PKG_USED = `(SELECT count(*) FROM package_uses u WHERE u.package_id=pk.id)::int`;
+const PKG_RESERVED = `(SELECT count(*) FROM appointments r WHERE r.package_id=pk.id AND r.status IN ('requested','scheduled','confirmed') AND NOT EXISTS(SELECT 1 FROM package_uses u WHERE u.appointment_id=r.id))::int`;
+const PKG_SELECT = `SELECT pk.id,pk.customer_id,pk.pet_id,pk.name,pk.total_uses,pk.price_cents,to_char(pk.expires_on,'YYYY-MM-DD') expires_on,pk.notes,pk.created_at,pk.canceled_at,
+    ${PKG_USED} used, ${PKG_RESERVED} reserved, c.name customer_name, c.phone customer_phone, p.name pet_name
+  FROM pet_packages pk JOIN customers c ON c.id=pk.customer_id AND c.tenant_id=pk.tenant_id LEFT JOIN customer_pets p ON p.id=pk.pet_id`;
+
 const SELECT = `SELECT a.id,a.customer_id,a.pet_id,a.pet_name,a.column_key,a.starts_at,a.duration_min,a.services,a.total_cents,a.notes,a.status,
-    a.order_id,a.confirm_sent_at,a.created_at,
+    a.order_id,a.confirm_sent_at,a.created_at,a.series_id,a.package_id,a.transport,a.address,a.pickup_done_at,a.dropoff_done_at,a.source,
+    to_char(a.pickup_time,'HH24:MI') pickup_time, to_char(a.dropoff_time,'HH24:MI') dropoff_time,
     to_char(a.starts_at AT TIME ZONE '${TZ}','YYYY-MM-DD') date, to_char(a.starts_at AT TIME ZONE '${TZ}','HH24:MI') time,
-    c.name customer_name,c.phone customer_phone,
+    c.name customer_name,c.phone customer_phone,c.address customer_address,
     p.species pet_species,p.breed pet_breed,p.size pet_size,p.coat pet_coat,p.temperament pet_temperament,p.notes pet_notes,
     o.status order_status,o.order_number,
+    pk.name package_name, pk.total_uses package_total, CASE WHEN pk.id IS NULL THEN NULL ELSE ${PKG_USED} END package_used,
     CASE WHEN a.order_id IS NULL THEN NULL
       WHEN EXISTS(SELECT 1 FROM sales s WHERE s.tenant_id=a.tenant_id AND s.order_id=a.order_id AND s.canceled_at IS NULL) THEN 'paid'
       WHEN EXISTS(SELECT 1 FROM pending_sales ps WHERE ps.tenant_id=a.tenant_id AND ps.order_id=a.order_id AND ps.paid_sale_id IS NULL AND ps.canceled_at IS NULL) THEN 'pending'
+      WHEN a.package_id IS NOT NULL THEN 'package'
       ELSE 'none' END payment
   FROM appointments a JOIN customers c ON c.id=a.customer_id AND c.tenant_id=a.tenant_id
   LEFT JOIN customer_pets p ON p.id=a.pet_id AND p.tenant_id=a.tenant_id AND p.deleted_at IS NULL
-  LEFT JOIN orders o ON o.id=a.order_id AND o.tenant_id=a.tenant_id AND o.deleted_at IS NULL`;
+  LEFT JOIN orders o ON o.id=a.order_id AND o.tenant_id=a.tenant_id AND o.deleted_at IS NULL
+  LEFT JOIN pet_packages pk ON pk.id=a.package_id AND pk.tenant_id=a.tenant_id`;
 
-export function registerAppointments(app, { q, auth, roles, route, bad, valid, audit, uuid, tid }) {
+const minutes = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const nowLocal = () => { const d = new Date(Date.now() - 3 * 3600000); return { date: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
+const isoDay = v => v ? (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10) : null;
+
+export function registerAppointments(app, { q, auth, roles, route, bad, valid, audit, uuid, tid, rateLimit }) {
   const staff = [auth, roles('owner', 'operator')];
   const settingsOf = async id => { const t = (await q('SELECT agenda_settings,niche FROM tenants WHERE id=$1', [id])).rows[0]; return agendaSettings(t?.agenda_settings || {}, t?.niche); };
   const range = req => {
@@ -71,6 +105,11 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     if ((new Date(to) - new Date(from)) / 864e5 > 62) return null;
     return { from, to };
   };
+  // Pacote: gasta 1 quando o pet chega (agendamento ligado a pedido).
+  const consumePackages = tenant => q(`INSERT INTO package_uses(tenant_id,package_id,appointment_id)
+      SELECT a.tenant_id,a.package_id,a.id FROM appointments a WHERE a.tenant_id=$1 AND a.package_id IS NOT NULL AND a.status='arrived'
+        AND NOT EXISTS(SELECT 1 FROM package_uses u WHERE u.appointment_id=a.id) ON CONFLICT (appointment_id) DO NOTHING`, [tenant])
+    .catch(e => console.error('Agenda: uso do pacote', e.code || e.message));
   // Pedido aberto no caixa sem passar pela agenda: liga ao agendamento do mesmo tutor + pet no mesmo dia.
   const autoLink = (tenant, from, to) => q(`UPDATE appointments a SET order_id=m.order_id, status='arrived', updated_at=now()
     FROM (SELECT DISTINCT ON (a2.id) a2.id, o.id order_id FROM appointments a2
@@ -81,9 +120,15 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
       WHERE a2.tenant_id=$1 AND a2.order_id IS NULL AND a2.status IN ('scheduled','confirmed')
         AND (a2.starts_at AT TIME ZONE '${TZ}')::date BETWEEN $2::date AND LEAST($3::date,(now() AT TIME ZONE '${TZ}')::date)
       ORDER BY a2.id, abs(extract(epoch FROM o.created_at-a2.starts_at))) m
-    WHERE a.id=m.id AND a.order_id IS NULL AND NOT EXISTS(SELECT 1 FROM appointments x WHERE x.order_id=m.order_id)`, [tenant, from, to]).catch(e => console.error('Agenda: vínculo automático', e.code || e.message));
+    WHERE a.id=m.id AND a.order_id IS NULL AND NOT EXISTS(SELECT 1 FROM appointments x WHERE x.order_id=m.order_id)`, [tenant, from, to])
+    .then(() => consumePackages(tenant)).catch(e => console.error('Agenda: vínculo automático', e.code || e.message));
   const one = async (req, id) => (await q(SELECT + ' WHERE a.id=$1 AND a.tenant_id=$2', [id, tid(req)])).rows[0];
-  const checkRefs = async (req, v) => {
+  // Saldo livre do pacote (fora este agendamento): total − usados − reservados.
+  const pkgFree = async (tenant, pkgId, exceptAppt) => (await q(`SELECT pk.total_uses - ${PKG_USED}
+      - (SELECT count(*) FROM appointments r WHERE r.package_id=pk.id AND r.status IN ('requested','scheduled','confirmed') AND r.id IS DISTINCT FROM $3::uuid
+           AND NOT EXISTS(SELECT 1 FROM package_uses u WHERE u.appointment_id=r.id))::int free, to_char(pk.expires_on,'YYYY-MM-DD') expires_on, pk.customer_id
+      FROM pet_packages pk WHERE pk.id=$1 AND pk.tenant_id=$2 AND pk.canceled_at IS NULL`, [pkgId, tenant, exceptAppt || null])).rows[0];
+  const checkRefs = async (req, v, exceptAppt) => {
     if (!(await q('SELECT 1 FROM customers WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL', [v.customer_id, tid(req)])).rowCount) return 'Cliente não encontrado';
     if (v.pet_id) {
       const p = (await q('SELECT name FROM customer_pets WHERE id=$1 AND tenant_id=$2 AND customer_id=$3 AND deleted_at IS NULL', [v.pet_id, tid(req), v.customer_id])).rows[0];
@@ -91,17 +136,33 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     }
     const s = await settingsOf(tid(req));
     if (!s.columns.some(c => c.key === v.column_key)) return 'Coluna da agenda inválida';
+    if (v.package_id) {
+      const pk = await pkgFree(tid(req), v.package_id, exceptAppt);
+      if (!pk || pk.customer_id !== v.customer_id) return 'Pacote não encontrado para este tutor';
+      if (pk.expires_on && pk.expires_on < v.date) return 'O pacote vence antes deste dia';
+      if (pk.free < 1) return 'O pacote não tem saldo';
+    }
+    if (v.transport === 'none') { v.pickup_time = null; v.dropoff_time = null; }
     return '';
   };
-  const totalOf = services => services.length && services.every(x => x.price_cents != null) ? services.reduce((a, x) => a + x.price_cents, 0) : null;
+  const totalOf = services => { const paid = services.filter(x => !x.pkg); return paid.every(x => x.price_cents != null) ? paid.reduce((a, x) => a + x.price_cents, 0) : null; };
 
-  app.get('/api/agenda/settings', ...staff, route(async (req, res) => res.json(await settingsOf(tid(req)))));
+  app.get('/api/agenda/settings', ...staff, route(async (req, res) => {
+    const s = await settingsOf(tid(req)), t = (await q('SELECT slug FROM tenants WHERE id=$1', [tid(req)])).rows[0];
+    res.json({ ...s, slug: t?.slug || '' });
+  }));
   app.patch('/api/agenda/settings', auth, roles('owner'), route(async (req, res) => {
     const v = valid(settingsBody, req, res); if (!v) return;
-    await q('UPDATE tenants SET agenda_settings=$2 WHERE id=$1', [tid(req), JSON.stringify(v)]);
-    await audit(req, 'update', 'agenda_settings', tid(req)); res.json(await settingsOf(tid(req)));
+    const cur = (await q('SELECT agenda_settings FROM tenants WHERE id=$1', [tid(req)])).rows[0]?.agenda_settings || {};
+    await q('UPDATE tenants SET agenda_settings=$2 WHERE id=$1', [tid(req), JSON.stringify({ ...cur, ...v })]);
+    await audit(req, 'update', 'agenda_settings', tid(req));
+    const t = (await q('SELECT slug FROM tenants WHERE id=$1', [tid(req)])).rows[0];
+    res.json({ ...(await settingsOf(tid(req))), slug: t?.slug || '' });
   }));
 
+  const CUST = `SELECT c.id,c.name,c.phone,c.address,
+      coalesce((SELECT json_agg(json_build_object('id',p.id,'name',p.name,'species',p.species,'breed',p.breed,'size',p.size,'coat',p.coat,'temperament',p.temperament,'notes',p.notes) ORDER BY lower(p.name))
+        FROM customer_pets p WHERE p.tenant_id=$1 AND p.customer_id=c.id AND p.deleted_at IS NULL),'[]') pets`;
   app.get('/api/agenda/customers', ...staff, route(async (req, res) => {
     const term = String(req.query.q || '').trim().slice(0, 80); if (term.length < 2) return res.json([]);
     const digits = term.replace(/\D/g, '');
@@ -109,28 +170,27 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
         SELECT c.id, 0 rank FROM customers c WHERE c.tenant_id=$1 AND c.deleted_at IS NULL AND
           (fp_fold(c.name) LIKE '%'||fp_fold($2)||'%' OR (length($3)>=4 AND regexp_replace(coalesce(c.phone,''),'\\D','','g') LIKE '%'||$3||'%'))
         UNION ALL
-        SELECT p.customer_id, 1 FROM customer_pets p WHERE p.tenant_id=$1 AND p.deleted_at IS NULL AND fp_fold(p.name) LIKE fp_fold($2)||'%')
-      SELECT c.id,c.name,c.phone,min(h.rank) rank,
-        coalesce((SELECT json_agg(json_build_object('id',p.id,'name',p.name,'species',p.species,'breed',p.breed,'size',p.size,'coat',p.coat,'temperament',p.temperament,'notes',p.notes) ORDER BY lower(p.name))
-          FROM customer_pets p WHERE p.tenant_id=$1 AND p.customer_id=c.id AND p.deleted_at IS NULL),'[]') pets
-      FROM hit h JOIN customers c ON c.id=h.id AND c.tenant_id=$1 AND c.deleted_at IS NULL
-      GROUP BY c.id ORDER BY min(h.rank), (fp_fold(c.name) LIKE fp_fold($2)||'%') DESC, c.name LIMIT 12`, [tid(req), term, digits]);
+        SELECT p.customer_id, 1 FROM customer_pets p WHERE p.tenant_id=$1 AND p.deleted_at IS NULL AND fp_fold(p.name) LIKE fp_fold($2)||'%'),
+      best AS (SELECT id, min(rank) rank FROM hit GROUP BY id)
+      ${CUST} FROM best h JOIN customers c ON c.id=h.id AND c.tenant_id=$1 AND c.deleted_at IS NULL
+      ORDER BY h.rank, (fp_fold(c.name) LIKE fp_fold($2)||'%') DESC, c.name LIMIT 12`, [tid(req), term, digits]);
     res.json(r.rows);
   }));
-
   app.get('/api/agenda/customers/:id', ...staff, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Cliente inválido');
-    const r = await q(`SELECT c.id,c.name,c.phone,
-        coalesce((SELECT json_agg(json_build_object('id',p.id,'name',p.name,'species',p.species,'breed',p.breed,'size',p.size,'coat',p.coat,'temperament',p.temperament,'notes',p.notes) ORDER BY lower(p.name))
-          FROM customer_pets p WHERE p.tenant_id=$1 AND p.customer_id=c.id AND p.deleted_at IS NULL),'[]') pets
-      FROM customers c WHERE c.tenant_id=$1 AND c.id=$2 AND c.deleted_at IS NULL`, [tid(req), req.params.id]);
+    const r = await q(CUST + ' FROM customers c WHERE c.tenant_id=$1 AND c.id=$2 AND c.deleted_at IS NULL', [tid(req), req.params.id]);
     if (!r.rowCount) return bad(res, 404, 'Cliente não encontrado'); res.json(r.rows[0]);
   }));
+
   app.get('/api/appointments/counts', ...staff, route(async (req, res) => {
     const r0 = range(req); if (!r0) return bad(res, 400, 'Período inválido');
     const r = await q(`SELECT to_char(starts_at AT TIME ZONE '${TZ}','YYYY-MM-DD') date, count(*)::int n FROM appointments
-      WHERE tenant_id=$1 AND status<>'canceled' AND (starts_at AT TIME ZONE '${TZ}')::date BETWEEN $2::date AND $3::date GROUP BY 1`, [tid(req), r0.from, r0.to]);
+      WHERE tenant_id=$1 AND status NOT IN ('canceled','requested') AND (starts_at AT TIME ZONE '${TZ}')::date BETWEEN $2::date AND $3::date GROUP BY 1`, [tid(req), r0.from, r0.to]);
     res.json(Object.fromEntries(r.rows.map(x => [x.date, x.n])));
+  }));
+  app.get('/api/appointments/requests', ...staff, route(async (req, res) => {
+    const r = await q(SELECT + ` WHERE a.tenant_id=$1 AND a.status='requested' AND a.starts_at > now() - interval '1 day' ORDER BY a.starts_at`, [tid(req)]);
+    res.json(r.rows);
   }));
   app.get('/api/appointments', ...staff, route(async (req, res) => {
     const r0 = range(req); if (!r0) return bad(res, 400, 'Período inválido');
@@ -139,25 +199,42 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     res.json(r.rows);
   }));
 
+  const INSERT = `INSERT INTO appointments(tenant_id,customer_id,pet_id,pet_name,column_key,starts_at,duration_min,services,total_cents,notes,created_by,
+      series_id,package_id,transport,pickup_time,dropoff_time,address,status,source)
+    VALUES($1,$2,$3,$4,$5,(($6||' '||$7)::timestamp AT TIME ZONE '${TZ}'),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`;
   app.post('/api/appointments', ...staff, route(async (req, res) => {
     const v = valid(apptBody, req, res); if (!v) return;
     const err = await checkRefs(req, v); if (err) return bad(res, 400, err);
-    const r = await q(`INSERT INTO appointments(tenant_id,customer_id,pet_id,pet_name,column_key,starts_at,duration_min,services,total_cents,notes,created_by)
-      VALUES($1,$2,$3,$4,$5,(($6||' '||$7)::timestamp AT TIME ZONE '${TZ}'),$8,$9,$10,$11,$12) RETURNING id`,
-      [tid(req), v.customer_id, v.pet_id || null, v.pet_name, v.column_key, v.date, v.time, v.duration_min, JSON.stringify(v.services), totalOf(v.services), v.notes, req.user.id]);
-    await audit(req, 'create', 'appointment', r.rows[0].id); res.status(201).json(await one(req, r.rows[0].id));
+    const n = v.repeat?.count || 1, series = n > 1 ? crypto.randomUUID() : null, ids = [];
+    const pk = v.package_id ? await pkgFree(tid(req), v.package_id) : null;
+    let pkgLeft = pk ? pk.free : 0;
+    for (let i = 0; i < n; i++) {
+      const date = addDays(v.date, i * (v.repeat?.every_days || 0));
+      // Repetição com pacote: usa o pacote enquanto houver saldo e validade; os demais ficam sem pacote.
+      const usePkg = !!pk && pkgLeft > 0 && (!pk.expires_on || pk.expires_on >= date);
+      if (usePkg) pkgLeft--;
+      const services = usePkg ? v.services : v.services.map(s => ({ ...s, pkg: false }));
+      const r = await q(INSERT, [tid(req), v.customer_id, v.pet_id || null, v.pet_name, v.column_key, date, v.time, v.duration_min, JSON.stringify(services), totalOf(services), v.notes, req.user.id,
+        series, usePkg ? v.package_id : null, v.transport, v.pickup_time, v.dropoff_time, v.address, 'scheduled', 'staff']);
+      ids.push(r.rows[0].id);
+    }
+    await audit(req, 'create', 'appointment', ids[0]);
+    res.status(201).json({ ...(await one(req, ids[0])), series_count: n });
   }));
   app.patch('/api/appointments/:id', ...staff, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Agendamento inválido');
-    const v = valid(apptBody, req, res); if (!v) return;
-    const err = await checkRefs(req, v); if (err) return bad(res, 400, err);
-    // Remarcar para outro dia ou horário zera a confirmação enviada.
+    const v = valid(apptBody.omit({ repeat: true }), req, res); if (!v) return;
+    const err = await checkRefs(req, v, req.params.id); if (err) return bad(res, 400, err);
+    const services = v.package_id ? v.services : v.services.map(s => ({ ...s, pkg: false }));
+    // Remarcar para outro dia ou horário zera a confirmação enviada. Pedido pelo link vira agendado ao salvar.
     const r = await q(`UPDATE appointments SET customer_id=$3,pet_id=$4,pet_name=$5,column_key=$6,
         confirm_sent_at=CASE WHEN starts_at=(($7||' '||$8)::timestamp AT TIME ZONE '${TZ}') THEN confirm_sent_at END,
-        status=CASE WHEN starts_at=(($7||' '||$8)::timestamp AT TIME ZONE '${TZ}') OR status NOT IN ('confirmed') THEN status ELSE 'scheduled' END,
-        starts_at=(($7||' '||$8)::timestamp AT TIME ZONE '${TZ}'),duration_min=$9,services=$10,total_cents=$11,notes=$12,updated_at=now()
+        status=CASE WHEN status='requested' THEN 'scheduled' WHEN starts_at=(($7||' '||$8)::timestamp AT TIME ZONE '${TZ}') OR status NOT IN ('confirmed') THEN status ELSE 'scheduled' END,
+        starts_at=(($7||' '||$8)::timestamp AT TIME ZONE '${TZ}'),duration_min=$9,services=$10,total_cents=$11,notes=$12,
+        package_id=$13,transport=$14,pickup_time=$15,dropoff_time=$16,address=$17,updated_at=now()
       WHERE id=$1 AND tenant_id=$2 RETURNING id`,
-      [req.params.id, tid(req), v.customer_id, v.pet_id || null, v.pet_name, v.column_key, v.date, v.time, v.duration_min, JSON.stringify(v.services), totalOf(v.services), v.notes]);
+      [req.params.id, tid(req), v.customer_id, v.pet_id || null, v.pet_name, v.column_key, v.date, v.time, v.duration_min, JSON.stringify(services), totalOf(services), v.notes,
+        v.package_id || null, v.transport, v.pickup_time, v.dropoff_time, v.address]);
     if (!r.rowCount) return bad(res, 404, 'Agendamento não encontrado');
     await audit(req, 'update', 'appointment', req.params.id); res.json(await one(req, req.params.id));
   }));
@@ -168,6 +245,14 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     if (!r.rowCount) return bad(res, 400, 'Este pet já chegou: o atendimento segue pelo pedido.');
     await audit(req, 'status_' + v.status, 'appointment', req.params.id); res.json(await one(req, req.params.id));
   }));
+  app.post('/api/appointments/:id/cancel-series', ...staff, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Agendamento inválido');
+    const a = (await q('SELECT series_id,starts_at FROM appointments WHERE id=$1 AND tenant_id=$2', [req.params.id, tid(req)])).rows[0];
+    if (!a?.series_id) return bad(res, 400, 'Este agendamento não faz parte de uma série');
+    const r = await q(`UPDATE appointments SET status='canceled',updated_at=now() WHERE tenant_id=$1 AND series_id=$2 AND starts_at>=$3
+      AND order_id IS NULL AND status IN ('requested','scheduled','confirmed') RETURNING id`, [tid(req), a.series_id, a.starts_at]);
+    await audit(req, 'cancel_series', 'appointment', req.params.id); res.json({ canceled: r.rowCount });
+  }));
   app.post('/api/appointments/:id/checkin', ...staff, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Agendamento inválido');
     const v = valid(z.object({ order_id: z.string().uuid() }).strict(), req, res); if (!v) return;
@@ -176,6 +261,7 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     if (!(await q('SELECT 1 FROM orders WHERE id=$1 AND tenant_id=$2 AND customer_id=$3 AND deleted_at IS NULL', [v.order_id, tid(req), a.customer_id])).rowCount) return bad(res, 400, 'Pedido não é deste cliente');
     if ((await q('SELECT 1 FROM appointments WHERE order_id=$1 AND id<>$2', [v.order_id, req.params.id])).rowCount) return bad(res, 400, 'Este pedido já está ligado a outro agendamento');
     await q(`UPDATE appointments SET order_id=$3,status='arrived',updated_at=now() WHERE id=$1 AND tenant_id=$2`, [req.params.id, tid(req), v.order_id]);
+    await consumePackages(tid(req));
     await audit(req, 'checkin', 'appointment', req.params.id); res.json(await one(req, req.params.id));
   }));
   app.post('/api/appointments/:id/confirm-sent', ...staff, route(async (req, res) => {
@@ -183,5 +269,123 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     const r = await q('UPDATE appointments SET confirm_sent_at=now(),updated_at=now() WHERE id=$1 AND tenant_id=$2 RETURNING id', [req.params.id, tid(req)]);
     if (!r.rowCount) return bad(res, 404, 'Agendamento não encontrado');
     res.json(await one(req, req.params.id));
+  }));
+  // Leva e traz: marca a busca ou a entrega como feita (ou desfaz).
+  app.post('/api/appointments/:id/transport', ...staff, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Agendamento inválido');
+    const v = valid(z.object({ leg: z.enum(['pickup', 'dropoff']), done: z.boolean() }).strict(), req, res); if (!v) return;
+    const col = v.leg === 'pickup' ? 'pickup_done_at' : 'dropoff_done_at';
+    const r = await q(`UPDATE appointments SET ${col}=CASE WHEN $3 THEN now() END,updated_at=now() WHERE id=$1 AND tenant_id=$2 AND transport<>'none' RETURNING id`, [req.params.id, tid(req), v.done]);
+    if (!r.rowCount) return bad(res, 404, 'Agendamento sem leva e traz');
+    res.json(await one(req, req.params.id));
+  }));
+
+  // ---------- Pacotes ----------
+  app.get('/api/packages', ...staff, route(async (req, res) => {
+    const cid = uuid.safeParse(req.query.customer_id).success ? req.query.customer_id : null, term = String(req.query.q || '').trim().slice(0, 80);
+    const r = await q(PKG_SELECT + ` WHERE pk.tenant_id=$1 AND ($2::uuid IS NULL OR pk.customer_id=$2) AND ($4 OR pk.canceled_at IS NULL)
+        AND ($3='' OR fp_fold(c.name) LIKE '%'||fp_fold($3)||'%' OR fp_fold(coalesce(p.name,'')) LIKE '%'||fp_fold($3)||'%' OR fp_fold(pk.name) LIKE '%'||fp_fold($3)||'%')
+      ORDER BY pk.canceled_at NULLS FIRST, pk.created_at DESC LIMIT 300`, [tid(req), cid, term, req.query.all === '1']);
+    res.json(r.rows);
+  }));
+  app.post('/api/packages', ...staff, route(async (req, res) => {
+    const v = valid(z.object({ customer_id: z.string().uuid(), pet_id: z.string().uuid().nullable().optional(), name: z.string().trim().min(1).max(80),
+      total_uses: z.number().int().min(1).max(100), price_cents: z.number().int().min(0).max(100000000).nullable().optional(),
+      expires_on: z.union([day, z.literal(''), z.null()]).optional().transform(x => x || null), notes: z.string().trim().max(300).default('') }).strict(), req, res); if (!v) return;
+    if (!(await q('SELECT 1 FROM customers WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL', [v.customer_id, tid(req)])).rowCount) return bad(res, 400, 'Cliente não encontrado');
+    if (v.pet_id && !(await q('SELECT 1 FROM customer_pets WHERE id=$1 AND tenant_id=$2 AND customer_id=$3 AND deleted_at IS NULL', [v.pet_id, tid(req), v.customer_id])).rowCount) return bad(res, 400, 'Este animal não é deste tutor');
+    const r = await q(`INSERT INTO pet_packages(tenant_id,customer_id,pet_id,name,total_uses,price_cents,expires_on,notes,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [tid(req), v.customer_id, v.pet_id || null, v.name, v.total_uses, v.price_cents ?? null, v.expires_on, v.notes, req.user.id]);
+    await audit(req, 'create', 'package', r.rows[0].id);
+    res.status(201).json((await q(PKG_SELECT + ' WHERE pk.id=$1', [r.rows[0].id])).rows[0]);
+  }));
+  app.post('/api/packages/:id/cancel', ...staff, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Pacote inválido');
+    const r = await q('UPDATE pet_packages SET canceled_at=now() WHERE id=$1 AND tenant_id=$2 AND canceled_at IS NULL RETURNING id', [req.params.id, tid(req)]);
+    if (!r.rowCount) return bad(res, 404, 'Pacote não encontrado');
+    await q(`UPDATE appointments SET package_id=NULL,updated_at=now() WHERE package_id=$1 AND status IN ('requested','scheduled','confirmed')`, [req.params.id]);
+    await audit(req, 'cancel', 'package', req.params.id); res.json({ ok: true });
+  }));
+  app.post('/api/packages/:id/uses', ...staff, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Pacote inválido');
+    const v = valid(z.object({ note: z.string().trim().max(120).default('') }).strict(), req, res); if (!v) return;
+    const pk = await pkgFree(tid(req), req.params.id); if (!pk) return bad(res, 404, 'Pacote não encontrado');
+    if (pk.free < 1) return bad(res, 400, 'O pacote não tem saldo');
+    await q('INSERT INTO package_uses(tenant_id,package_id,note,created_by) VALUES($1,$2,$3,$4)', [tid(req), req.params.id, v.note, req.user.id]);
+    await audit(req, 'use', 'package', req.params.id);
+    res.status(201).json((await q(PKG_SELECT + ' WHERE pk.id=$1', [req.params.id])).rows[0]);
+  }));
+  app.get('/api/packages/:id/uses', ...staff, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Pacote inválido');
+    const r = await q(`SELECT u.id,u.created_at,u.note,u.appointment_id,to_char(a.starts_at AT TIME ZONE '${TZ}','YYYY-MM-DD') appt_date FROM package_uses u
+      LEFT JOIN appointments a ON a.id=u.appointment_id WHERE u.package_id=$1 AND u.tenant_id=$2 ORDER BY u.created_at DESC`, [req.params.id, tid(req)]);
+    res.json(r.rows);
+  }));
+  app.delete('/api/package-uses/:id', ...staff, route(async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Uso inválido');
+    const r = await q('DELETE FROM package_uses WHERE id=$1 AND tenant_id=$2 AND appointment_id IS NULL RETURNING package_id', [req.params.id, tid(req)]);
+    if (!r.rowCount) return bad(res, 400, 'Só dá para desfazer usos lançados à mão');
+    await audit(req, 'undo_use', 'package', r.rows[0].package_id); res.status(204).end();
+  }));
+
+  // ---------- Pedido de horário pelo link (público) ----------
+  // Link antigo da loja (slug trocado) continua funcionando pelo histórico em tenant_slugs.
+  const tenantBySlug = async slug => (await q(`SELECT t.id,t.name,t.logo_url,t.whatsapp,t.niche,t.agenda_settings,t.slug FROM tenants t
+      WHERE (t.slug=$1 OR t.id=(SELECT s.tenant_id FROM tenant_slugs s WHERE s.slug=$1 LIMIT 1)) AND t.status IN ('trial','active','past_due') LIMIT 1`, [String(slug || '').toLowerCase().slice(0, 64)])).rows[0];
+  // Horários livres por coluna: vagas do link (ou da coluna, se menor) menos os pets já marcados naquele horário.
+  async function freeSlots(t, s, from, days) {
+    const until = addDays(from, days - 1);
+    const taken = (await q(`SELECT column_key,to_char(starts_at AT TIME ZONE '${TZ}','YYYY-MM-DD') date,to_char(starts_at AT TIME ZONE '${TZ}','HH24:MI') time,duration_min
+      FROM appointments WHERE tenant_id=$1 AND status NOT IN ('canceled','no_show') AND (starts_at AT TIME ZONE '${TZ}')::date BETWEEN $2::date AND $3::date`, [t.id, from, until])).rows;
+    const now = nowLocal(), out = {}, last = s.online.until ? minutes(s.online.until) : minutes(s.close) - s.slot;
+    for (let i = 0; i < days; i++) {
+      const d = addDays(from, i), dow = new Date(d + 'T12:00:00Z').getUTCDay(); if (s.closed_weekdays.includes(dow)) continue;
+      for (const key of s.online.columns) {
+        const col = s.columns.find(c => c.key === key); if (!col) continue;
+        const cap = Math.min(s.online.capacity, col.capacity || 99), times = [];
+        for (let m = minutes(s.open); m <= last; m += s.slot) {
+          if (d < now.date || (d === now.date && m < now.min + s.online.notice_hours * 60)) continue;
+          const busy = taken.filter(a => a.date === d && a.column_key === key && minutes(a.time) <= m && minutes(a.time) + a.duration_min > m).length;
+          if (busy < cap) times.push(hhmm(m));
+        }
+        if (times.length) (out[d] ||= {})[key] = times;
+      }
+    }
+    return out;
+  }
+  const publicLimit = rateLimit ? rateLimit({ windowMs: 60000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false }) : (_q, _r, n) => n();
+  const requestLimit = rateLimit ? rateLimit({ windowMs: 3600000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Muitos pedidos seguidos. Fale com a loja pelo WhatsApp.' } }) : (_q, _r, n) => n();
+  app.get('/api/public/agenda/:slug', publicLimit, route(async (req, res) => {
+    const t = await tenantBySlug(req.params.slug); if (!t) return bad(res, 404, 'Loja não encontrada');
+    const s = agendaSettings(t.agenda_settings || {}, t.niche);
+    const base = { store: { name: t.name, logo_url: t.logo_url || null, whatsapp: t.whatsapp || null }, enabled: s.online.enabled, auto: s.online.auto };
+    if (!s.online.enabled) return res.json(base);
+    const services = (await q(`SELECT id,name,price_cents FROM service_catalog WHERE tenant_id=$1 AND active AND NOT addon ORDER BY position NULLS LAST, lower(name) LIMIT 60`, [t.id])).rows;
+    res.json({ ...base, columns: s.columns.filter(c => s.online.columns.includes(c.key)).map(c => ({ key: c.key, name: c.name })), services,
+      slots: await freeSlots(t, s, nowLocal().date, s.online.days) });
+  }));
+  app.post('/api/public/agenda/:slug/request', requestLimit, route(async (req, res) => {
+    const t = await tenantBySlug(req.params.slug); if (!t) return bad(res, 404, 'Loja não encontrada');
+    const s = agendaSettings(t.agenda_settings || {}, t.niche); if (!s.online.enabled) return bad(res, 400, 'Esta loja não recebe pedidos pelo link');
+    const v = valid(z.object({ name: z.string().trim().min(2).max(120), phone: z.string().trim().min(8).max(30), pet_name: z.string().trim().min(1).max(80),
+      column_key: z.string().max(30), service_ids: z.array(z.string().uuid()).max(8).default([]), date: day, time: hm,
+      transport: z.enum(['none', 'pickup', 'dropoff', 'both']).default('none'), address: z.string().trim().max(300).default(''), notes: z.string().trim().max(300).default(''),
+      website: z.string().max(0).optional() }).strict(), req, res); if (!v) return;
+    const digits = v.phone.replace(/\D/g, ''); if (digits.length < 10) return bad(res, 400, 'Informe o WhatsApp com DDD');
+    if (!s.online.columns.includes(v.column_key)) return bad(res, 400, 'Serviço indisponível pelo link');
+    if (v.date < nowLocal().date) return bad(res, 400, 'Escolha um dia a partir de hoje');
+    const free = await freeSlots(t, s, v.date, 1);
+    if (!(free[v.date]?.[v.column_key] || []).includes(v.time)) return bad(res, 409, 'Esse horário acabou de ser ocupado. Escolha outro.');
+    const svc = v.service_ids.length ? (await q('SELECT id,name,price_cents FROM service_catalog WHERE tenant_id=$1 AND active AND id=ANY($2::uuid[])', [t.id, v.service_ids])).rows : [];
+    // Mesmo WhatsApp: usa o cadastro do tutor (não cria duplicado); o pet pelo nome, ou cria a ficha.
+    let c = (await q('SELECT id FROM customers WHERE tenant_id=$1 AND deleted_at IS NULL AND phone_key=fp_phone_key($2) ORDER BY created_at LIMIT 1', [t.id, v.phone])).rows[0];
+    if (!c) c = (await q(`INSERT INTO customers(tenant_id,name,phone,source,address) VALUES($1,$2,$3,'agenda',$4) RETURNING id`, [t.id, v.name, v.phone, v.address || null])).rows[0];
+    let pet = (await q('SELECT id,name FROM customer_pets WHERE tenant_id=$1 AND customer_id=$2 AND deleted_at IS NULL AND lower(trim(name))=lower(trim($3)) LIMIT 1', [t.id, c.id, v.pet_name])).rows[0];
+    if (!pet && t.niche === 'pet') pet = (await q('INSERT INTO customer_pets(tenant_id,customer_id,name) VALUES($1,$2,$3) RETURNING id,name', [t.id, c.id, v.pet_name])).rows[0];
+    const services = svc.map(x => ({ catalog_id: x.id, name: x.name, price_cents: x.price_cents }));
+    const notes = [v.notes, `Pedido pelo link por ${v.name} (${v.phone})`].filter(Boolean).join(' · ').slice(0, 500);
+    await q(INSERT, [t.id, c.id, pet?.id || null, pet?.name || v.pet_name, v.column_key, v.date, v.time, s.default_duration, JSON.stringify(services), null, notes, null,
+      null, null, v.transport, null, null, v.address, s.online.auto ? 'scheduled' : 'requested', 'online']);
+    res.status(201).json({ ok: true, date: v.date, time: v.time, confirmed: s.online.auto, whatsapp: t.whatsapp || null });
   }));
 }

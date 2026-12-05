@@ -217,6 +217,35 @@ export function registerTef(app, { q, auth, roles, route, bad, valid, audit, uui
     res.json({ ...r.rows[0], warnings: warn });
   }));
 
+  // Vigia do pinpad no caixa: estado atual (a cada mudança e a cada minuto), para o painel "Maquininhas" da rede.
+  app.post('/api/store/tef/status', ...staff, route(async (req, res) => {
+    const v = valid(z.object({ status: z.enum(['ok', 'reconnecting', 'off', 'slim_off']), serial: z.string().trim().max(40).nullish(),
+      port: z.string().trim().max(40).nullish(), message: z.string().trim().max(300).nullish() }).strict(), req, res); if (!v) return;
+    await q(`INSERT INTO tef_pinpad_status(tenant_id,status,serial,port,message,last_ok_at) VALUES($1,$2,$3,$4,$5,CASE WHEN $2='ok' THEN now() END)
+      ON CONFLICT (tenant_id) DO UPDATE SET changed_at=CASE WHEN tef_pinpad_status.status=EXCLUDED.status THEN tef_pinpad_status.changed_at ELSE now() END,
+        status=EXCLUDED.status, serial=coalesce(EXCLUDED.serial,tef_pinpad_status.serial), port=CASE WHEN EXCLUDED.status='ok' THEN coalesce(EXCLUDED.port,tef_pinpad_status.port) ELSE tef_pinpad_status.port END,
+        message=EXCLUDED.message, seen_at=now(), last_ok_at=CASE WHEN EXCLUDED.status='ok' THEN now() ELSE tef_pinpad_status.last_ok_at END`,
+      [tid(req), v.status, v.serial || null, v.port || null, v.message || null]);
+    res.json({ ok: true });
+  }));
+
+  // Painel "Maquininhas" (dono e supervisores da rede): pinpad de cada unidade, se o PC reconhece e as cobranças de hoje.
+  app.get('/api/network/pinpads', auth, roles('network'), route(async (req, res) => {
+    const all = req.user.network_access !== 'supervisor', ids = req.user.network_unit_ids || [];
+    const r = await q(`SELECT t.id, coalesce(t.unit_label,t.name) unit, CASE WHEN t.sales_enabled THEN t.tef_mode ELSE 'off' END tef_mode,
+        p.status, p.serial, p.port, p.message, p.changed_at, p.seen_at, p.last_ok_at, (p.seen_at > now() - interval '3 minutes') live,
+        x.approved, x.failed, x.last_at, x.last_status, x.last_message, x.last_method, x.last_amount_cents, x.last_approved_at
+      FROM tenants t LEFT JOIN tef_pinpad_status p ON p.tenant_id=t.id
+      LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE status IN ('approved','reversed'))::int approved, count(*) FILTER (WHERE status IN ('error','declined','unknown','expired'))::int failed,
+          (array_agg(created_at ORDER BY created_at DESC))[1] last_at, (array_agg(status ORDER BY created_at DESC))[1] last_status,
+          (array_agg(message ORDER BY created_at DESC))[1] last_message, (array_agg(method ORDER BY created_at DESC))[1] last_method,
+          (array_agg(amount_cents ORDER BY created_at DESC))[1] last_amount_cents, max(created_at) FILTER (WHERE status='approved') last_approved_at
+        FROM tef_transactions WHERE tenant_id=t.id AND created_at >= date_trunc('day', now() AT TIME ZONE 'America/Fortaleza') AT TIME ZONE 'America/Fortaleza') x ON true
+      WHERE t.network_id=$1 AND t.status IN ('trial','active') AND ($2::boolean OR t.id = ANY($3::uuid[]))
+      ORDER BY 2`, [req.user.network_id, all, ids]);
+    res.set('Cache-Control', 'no-store').json({ units: r.rows, now: new Date() });
+  }));
+
   // Pendências do pinpad: aprovadas sem venda (ou de venda cancelada) e cobranças sem resposta.
   app.get('/api/store/tef/pending', ...staff, route(async (req, res) => {
     // ?reuse=1: cobranças aprovadas sem venda das últimas 2 horas (na hora, sem esperar 1 minuto), para o caixa

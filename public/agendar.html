@@ -82,7 +82,10 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
     $('loading').hidden = true;
     if (!r.ok) { $('storeName').textContent = 'Loja não encontrada'; $('off').hidden = false; $('off').querySelector('p').textContent = d.error || 'Confira o link com a loja.'; return; }
     data = d; document.title = 'Pedir horário · ' + d.store.name; $('storeName').textContent = d.store.name;
-    $('mark').innerHTML = d.store.logo_url ? '<img alt="" src="' + safe(d.store.logo_url) + '">' : safe(d.store.name.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase());
+    // Logo da loja; se não abrir, as iniciais (nunca o "?" de imagem quebrada).
+    const initials = safe(d.store.name.replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '·');
+    $('mark').innerHTML = initials;
+    if (d.store.logo_url) { const img = new Image(); img.alt = ''; img.onload = () => { $('mark').replaceChildren(img); }; img.src = d.store.logo_url; }
     if (!d.enabled) { $('off').hidden = false; if (d.store.whatsapp) { $('offWa').hidden = false; $('offWa').href = wa(d.store.whatsapp, 'Olá! Gostaria de agendar um horário.'); } return; }
     $('form').hidden = false;
     $('howNote').textContent = d.auto ? 'O horário fica marcado na hora. Se precisar mudar, fale com a loja pelo WhatsApp.' : 'É um pedido: o horário fica guardado e a loja confirma pelo WhatsApp.';

@@ -230,6 +230,12 @@ test('agenda: banho e tosa juntos (um Chegou só) e ofertas no link', {
       online: { enabled: true, columns: ['banho', 'tosa', 'vet'], capacity: 2, notice_hours: 0, days: 7, auto: true } } });
     const pub = await (await fetch(base + '/api/public/agenda/' + slug)).json();
     assert.deepEqual(pub.offers.map(x => x.title), ['Petisco natural', 'Tag NFC']);
+    // Página do link: título e prévia do WhatsApp com o nome da loja; logo pelo mesmo endereço.
+    const png1 = Buffer.from('89504E470D0A1A0A0000000D4948445200000001000000010806000000', 'hex').toString('base64');
+    await api('/store/logo', { method: 'PUT', body: { mime_type: 'image/png', base64: png1 } });
+    const html = await (await fetch(base + '/agendar/' + slug)).text();
+    assert.match(html, /<meta property="og:title" content="Agende na /); assert.match(html, /og:image" content="http[^"]+\/api\/public\/store-logo\//);
+    assert.equal((await (await fetch(base + '/api/public/agenda/' + slug)).json()).store.logo_url, '/api/public/store-logo/' + f.tenant);
     const d = local(2);
     const r = await (await fetch(base + '/api/public/agenda/' + slug + '/request', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'Bia', phone: '85977776666', pet_name: 'Mel', column_key: 'banho', date: d, time: '09:00', offers: [{ id: of1.id, qty: 2 }, { id: of2.id }], also: [{ column_key: 'tosa' }, { column_key: 'vet' }] }) })).json();

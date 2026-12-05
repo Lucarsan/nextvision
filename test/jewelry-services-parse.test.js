@@ -45,3 +45,26 @@ test('planilha no layout de Benfica (código do produto, data da compra, peças 
     ['3010', '3739', '2026-11-19', 14900, 'banho', 'aguardando', '2026-12-02'],
   ]);
 });
+
+test('planilha no layout de Cascavel (abas por mês, não autorizada, OS da loja, ano errado, valor "?")', async () => {
+  const wb = new ExcelJS.Workbook();
+  const head = ['DATA', 'Nº OS', 'CLIENTE', 'FONE', 'DESCRIÇÃO', 'VALOR', 'SERVIÇO', 'STATUS'];
+  const m = wb.addWorksheet('Março 26'); m.addRow(['ORDENS DE SERVIÇO']); m.addRow(head);
+  m.addRow([new Date('2026-03-05T00:00:00Z'), 0, 'loja', '-', 'conj semijoia', 179, 'BANHO', 'EM LOJA - RETORNOU']);
+  m.addRow([new Date('2026-03-19T00:00:00Z'), 3748, 'Lidia', 86986220106, 'escapulário aço', '?', 'CONSERTO', 'ENTREGUE AO CLIENTE']);
+  m.addRow([new Date('2026-03-21T00:00:00Z'), 3749, 'Rafaela', 85992697807, 'aliança tung 848', 299, 'BANHO', 'N AUTORIZADO']);
+  const o = wb.addWorksheet('Outubro 26'); o.addRow(['ORDENS DE SERVIÇO']); o.addRow(head);
+  o.addRow([new Date('2025-10-05T00:00:00Z'), 3794, 'Vastilia', null, 'Conjunto semijoia', 219, 'BANHO', 'ENTREGUE AO CLIENTE']);
+  o.addRow([new Date('2026-07-01T00:00:00Z'), 'loja', 'loja', '-', 'brinco prata', "159,00'", 'CONSERTO', 'AGUARDANDO']);
+  const rows = await parseSheet(Buffer.from(await wb.xlsx.writeBuffer()));
+  assert.deepEqual(rows.map(r => [r.number, r.status, r.received_on, r.price_cents, r.phone]), [
+    ['S/N', 'pronta', '2026-03-05', 17900, ''],
+    ['3748', 'entregue', '2026-03-19', 0, '86986220106'],
+    ['3749', 'cancelada', '2026-03-21', 29900, '85992697807'],
+    ['3794', 'entregue', '2026-10-05', 21900, ''],
+    ['S/N', 'aguardando', '2026-07-01', 15900, ''],
+  ]);
+  assert.match(rows[1].note, /valor não informado/);
+  assert.equal(rows[2].cancel_reason, 'Não autorizado pela cliente'); assert.ok(rows[2].canceled_ts); assert.equal(rows[2].ready_ts, null); assert.equal(rows[2].delivered_ts, null);
+  assert.match(rows[3].note, /ano corrigido.*2025/);
+});

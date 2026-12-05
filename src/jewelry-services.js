@@ -410,10 +410,10 @@ export async function importRows(c, unitId, rows, userId) {
       custId = before?.id || (await saveNewCustomer(c, unitId, { name: titleCase(r.customer_name), phone: r.phone })).id;
       if (before) out.customers_linked++; else out.customers_created++;
     } else out.without_phone++;
-    const s = (await c.query(`INSERT INTO jewelry_services(tenant_id,number,public_code,kind,customer_id,customer_name,customer_phone,description,price_cents,received_on,status,sent_at,ready_at,notified_at,delivered_at,note,imported,created_by,product_code,purchased_on)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,$12,$13,$14,$15,$16,true,$17,nullif($18,''),$19::date) RETURNING id`,
+    const s = (await c.query(`INSERT INTO jewelry_services(tenant_id,number,public_code,kind,customer_id,customer_name,customer_phone,description,price_cents,received_on,status,sent_at,ready_at,notified_at,delivered_at,note,imported,created_by,product_code,purchased_on,canceled_at,cancel_reason)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,$12,$13,$14,$15,$16,true,$17,nullif($18,''),$19::date,$20,$21) RETURNING id`,
       [unitId, r.number, newCode(), r.kind, custId, r.customer_name, r.phone || null, r.description, r.price_cents, r.received_on, r.status,
-        r.status === 'aguardando' ? r.received_ts : null, r.ready_ts, r.notified_ts, r.delivered_ts, r.note, userId, r.product_code || '', r.purchased_on || null])).rows[0];
+        r.status === 'aguardando' ? r.received_ts : null, r.ready_ts, r.notified_ts, r.delivered_ts, r.note, userId, r.product_code || '', r.purchased_on || null, r.canceled_ts || null, r.cancel_reason || null])).rows[0];
     await event(s.id, 'planilha antiga');
     out.created++; out.by_status[r.status] = (out.by_status[r.status] || 0) + 1;
   }
@@ -454,26 +454,34 @@ export async function parseSheet(buf) {
     });
     if (!head || !col.name) continue;
     const resolved = /RESOLVID/i.test(ws.name);
+    // Aba mensal ("Outubro 26"): corrige data com ano digitado errado quando o mês bate com o da aba.
+    const MESES = ['JANEIRO', 'FEVEREIRO', 'MARCO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'];
+    const tab = ws.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().match(/^\s*([A-Z]+)\s*(?:\/|DE)?\s*(\d{2}|\d{4})\s*$/);
+    const tabMonth = tab ? MESES.indexOf(tab[1]) + 1 : 0, tabYear = tab && tabMonth ? (tab[2].length === 2 ? '20' + tab[2] : tab[2]) : null;
     for (let i = head + 1; i <= ws.rowCount; i++) {
       const row = ws.getRow(i), g = k => k ? val(row.getCell(k)) : null;
-      const name = String(g(col.name) ?? '').trim(), desc = String(g(col.desc) ?? '').trim(), num = String(g(col.number) ?? '').trim().replace(/\.0$/, '');
+      const name = String(g(col.name) ?? '').trim(), desc = String(g(col.desc) ?? '').trim(), numRaw = String(g(col.number) ?? '').trim().replace(/\.0$/, ''), num = /[1-9]/.test(numRaw) ? numRaw : '';
       if (!name && !desc && !num) continue;
       let ph = digits(String(g(col.phone) ?? '').replace(/\.0$/, ''));
       if (ph.length === 9 && ph[0] === '9') ph = '85' + ph; // sem DDD: Fortaleza e região
       if (ph.length === 8) ph = '85' + ph;
       if (ph.length < 10 || ph.length > 13) ph = '';
       const st = String(g(col.status) ?? '').toUpperCase();
-      const status = resolved || /ENTREGUE/.test(st) ? 'entregue' : /RETORN|EM LOJA/.test(st) ? 'pronta' : 'aguardando';
+      const denied = /\bN(A|Ã)?O?\.?\s*AUTORIZ/.test(st);
+      const status = denied ? 'cancelada' : resolved || /ENTREGUE/.test(st) ? 'entregue' : /RETORN|EM LOJA/.test(st) ? 'pronta' : 'aguardando';
       const kindRaw = String(g(col.kind) ?? '').toUpperCase();
       const kind = /BANHO/.test(kindRaw) ? 'banho' : /CONSERT/.test(kindRaw) ? 'conserto' : /LIMP/.test(kindRaw) ? 'limpeza' : /AJUST/.test(kindRaw) ? 'ajuste' : /GRAVA|TROCA/.test(kindRaw) ? 'outro'
         : /BANH|OURO/i.test(desc) ? 'banho' : /LIMP/i.test(desc) ? 'limpeza' : 'conserto';
       const code = String(g(col.code) ?? '').trim().replace(/\.0$/, '').replace(/[^!-~ ]/g, '').slice(0, 64), bought = asDate(g(col.bought));
-      const rec = asDate(g(col.date)), back = asDate(g(col.back)), came = asDate(g(col.came));
-      const priceN = moneyNum(g(col.price)); const price = Number.isFinite(priceN) && priceN > 0 ? Math.round(priceN * 100) : 0;
+      let rec = asDate(g(col.date)), yearFix = '';
+      if (rec && tabYear && rec.slice(0, 4) !== tabYear && +rec.slice(5, 7) === tabMonth) { yearFix = 'ano corrigido pela aba (planilha: ' + rec.slice(0, 4) + ')'; rec = tabYear + rec.slice(4); }
+      const back = asDate(g(col.back)), came = asDate(g(col.came));
+      const priceRaw = g(col.price), priceN = moneyNum(priceRaw); const price = Number.isFinite(priceN) && priceN > 0 ? Math.round(priceN * 100) : 0;
       const msg = /MSG|MENSAGEM/i.test(desc);
-      const backRaw = g(col.back), extra = [backRaw != null && String(backRaw).trim() && !back ? 'retorno: ' + (backRaw instanceof Date ? 'data inválida na planilha' : String(backRaw).trim()) : '', !rec ? 'data não informada na planilha' : ''].filter(Boolean).join(' · ');
+      const backRaw = g(col.back), extra = [backRaw != null && String(backRaw).trim() && !back ? 'retorno: ' + (backRaw instanceof Date ? 'data inválida na planilha' : String(backRaw).trim()) : '', !rec ? 'data não informada na planilha' : '', yearFix, priceRaw != null && String(priceRaw).trim() && !Number.isFinite(priceN) ? 'valor não informado na planilha (' + String(priceRaw).trim().slice(0, 20) + ')' : ''].filter(Boolean).join(' · ');
       out.push({ number: (num || 'S/N').slice(0, 20), customer_name: (name || 'Sem nome').slice(0, 120), phone: ph, description: desc.slice(0, 500), price_cents: price, kind, status, product_code: code, purchased_on: bought,
-        received_on: rec, received_ts: ts(rec), ready_ts: status !== 'aguardando' ? ts(back || came || rec) : null, notified_ts: status === 'pronta' && (msg || back) ? ts(back || rec) : status === 'entregue' ? ts(back || came || rec) : null,
+        received_on: rec, received_ts: ts(rec), canceled_ts: denied ? ts(rec) : null, cancel_reason: denied ? 'Não autorizado pela cliente' : null,
+        ready_ts: status !== 'aguardando' && !denied ? ts(back || came || rec) : null, notified_ts: status === 'pronta' && (msg || back) ? ts(back || rec) : status === 'entregue' ? ts(back || came || rec) : null,
         delivered_ts: status === 'entregue' ? ts(came || back || rec) : null, note: extra.slice(0, 500) });
     }
   }

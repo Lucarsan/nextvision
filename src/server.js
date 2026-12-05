@@ -45,6 +45,9 @@ import {registerBilling,startBillingLoop,payLinkFor,BLOCK_MSG,asaasEnv,OPEN as B
 const app=express();app.set('trust proxy',1);app.disable('x-powered-by');app.use(helmet({contentSecurityPolicy:false}));app.use(meterMiddleware);hookShutdown();{const json400=express.json({limit:'400kb'});app.use((req,res,next)=>BIG_JSON_PATHS.has(req.path)?next():json400(req,res,next));}
 // Uso humano (loja, central, técnico, cliente) acorda as rotinas fora do expediente. Agentes e agendador não contam.
 app.use('/api',(req,_res,next)=>{if(!/^\/(connect|internal)\//.test(req.path))markHumanActivity();next();});
+// Versão publicada: o caixa compara com a da hora em que abriu e se atualiza sozinho numa tela segura (Audace, 05/12/2026).
+const BUILD=(process.env.RENDER_GIT_COMMIT||process.env.NEXTVISION_BUILD_REVISION||String(Date.now())).slice(0,12);
+app.use('/api',(_req,res,next)=>{res.set('X-FP-Build',BUILD);next();});
 const secret=process.env.JWT_SECRET;if(!secret||secret.length<32)throw Error('Configure JWT_SECRET com 32+ caracteres');
 const route=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
 const bad=(res,status,message)=>res.status(status).json({error:message});

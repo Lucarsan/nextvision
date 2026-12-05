@@ -606,8 +606,26 @@
   const cn = (id, name) => id ? '<a href="#" class="cl" data-cust="' + safe(id) + '">' + safe(name || 'Cliente') + '</a>' : safe(name || '—');
   const toCents = s => Math.round(Number(String(s || '0').replace(/\./g, '').replace(',', '.')) * 100) || 0;
   const METHOD = { credit: 'Crédito', debit: 'Débito', pix: 'Pix', cash: 'Dinheiro', other: 'Outro', mixed: 'Dividido' };
+  // Atualização sozinha (Audace, 05/12/2026): saiu versão nova no servidor (X-FP-Build mudou), o caixa recarrega
+  // quando está numa tela segura: sem peça na venda, sem cobrança no pinpad, sem janela aberta, sem a tela de venda
+  // concluída, sem nada digitado nos formulários e parado há 2 minutos. Nunca no meio de uma venda.
+  let build0 = null, buildNew = false, lastTouch = Date.now();
+  let T = {}; try { T = JSON.parse(localStorage.getItem('fp_test_reload') || '{}'); } catch { } // só nos testes: tempos menores
+  const noteBuild = b => { if (!b) return; if (!build0) build0 = b; else if (b !== build0) buildNew = true; };
+  const typed = new Set();
+  ['keydown', 'pointerdown', 'wheel'].forEach(e => document.addEventListener(e, () => { lastTouch = Date.now(); }, true));
+  document.addEventListener('input', e => { if (e.target?.matches?.('input,textarea,select') && e.target.id !== 'scan') typed.add(e.target); }, true);
+  const formDirty = () => [...typed].some(el => el.isConnected && el.offsetParent !== null && (el.type === 'checkbox' || el.type === 'radio' ? el.checked : String(el.value || '').trim() !== ''));
+  const safeToReload = () => !items.length && !paidTx && !splitPaid.length && !document.querySelector('dialog[open]') && $('tefBox').hidden && $('doneBox').hidden
+    && !$('scan').value.trim() && !formDirty() && Date.now() - lastTouch > (T.idle || 120000) && !document.querySelector('.tefbox:not([hidden])');
+  setInterval(async () => {
+    if (!buildNew || !navigator.onLine || !safeToReload()) return;
+    try { const r = await fetch('/caixa.html', { method: 'HEAD', cache: 'no-store' }); if (r.ok && safeToReload()) location.reload(); } catch { }
+  }, T.every || 30000);
+  setInterval(() => { if (!buildNew) fetch('/api/store/tef/config', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' }).then(r => noteBuild(r.headers.get('X-FP-Build'))).catch(() => {}); }, 300000);
   const api = async (path, method = 'GET', body) => {
     const r = await fetch('/api' + path, { method, headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+    noteBuild(r.headers.get('X-FP-Build'));
     const d = await r.json().catch(() => ({}));
     if (r.status === 401 && !/PIN/.test(d.error || '')) { if (!support) { try { localStorage.removeItem('fp_kiosk_token'); } catch { } } sessionStorage.removeItem('nv_token'); sessionStorage.removeItem('fp_sup'); location.replace(support ? '/central.html' : '/acesso'); throw Error('Sessão encerrada'); }
     if (!r.ok) throw Error(d.error || 'Erro');

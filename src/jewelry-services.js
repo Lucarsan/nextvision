@@ -402,7 +402,7 @@ export async function importRows(c, unitId, rows, userId) {
   const out = { read: rows.length, created: 0, skipped: 0, customers_created: 0, customers_linked: 0, without_phone: 0, by_status: {} };
   const event = (id, note) => c.query("INSERT INTO jewelry_service_events(service_id,action,note,user_id) VALUES($1,'importada',$2,$3)", [id, note, userId]);
   for (const r of rows) {
-    const dup = await c.query(`SELECT 1 FROM jewelry_services WHERE tenant_id=$1 AND imported AND number=$2 AND fp_fold(customer_name)=fp_fold($3) AND received_on IS NOT DISTINCT FROM $4::date`, [unitId, r.number, r.customer_name, r.received_on]);
+    const dup = await c.query(`SELECT 1 FROM jewelry_services WHERE tenant_id=$1 AND imported AND number=$2 AND fp_fold(customer_name)=fp_fold($3) AND received_on IS NOT DISTINCT FROM $4::date AND description=$5 AND coalesce(product_code,'')=$6`, [unitId, r.number, r.customer_name, r.received_on, r.description, r.product_code || '']);
     if (dup.rowCount) { out.skipped++; continue; }
     let custId = null;
     if (r.phone) {
@@ -410,10 +410,10 @@ export async function importRows(c, unitId, rows, userId) {
       custId = before?.id || (await saveNewCustomer(c, unitId, { name: titleCase(r.customer_name), phone: r.phone })).id;
       if (before) out.customers_linked++; else out.customers_created++;
     } else out.without_phone++;
-    const s = (await c.query(`INSERT INTO jewelry_services(tenant_id,number,public_code,kind,customer_id,customer_name,customer_phone,description,price_cents,received_on,status,sent_at,ready_at,notified_at,delivered_at,note,imported,created_by)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,$12,$13,$14,$15,$16,true,$17) RETURNING id`,
+    const s = (await c.query(`INSERT INTO jewelry_services(tenant_id,number,public_code,kind,customer_id,customer_name,customer_phone,description,price_cents,received_on,status,sent_at,ready_at,notified_at,delivered_at,note,imported,created_by,product_code,purchased_on)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,$12,$13,$14,$15,$16,true,$17,nullif($18,''),$19::date) RETURNING id`,
       [unitId, r.number, newCode(), r.kind, custId, r.customer_name, r.phone || null, r.description, r.price_cents, r.received_on, r.status,
-        r.status === 'aguardando' ? r.received_ts : null, r.ready_ts, r.notified_ts, r.delivered_ts, r.note, userId])).rows[0];
+        r.status === 'aguardando' ? r.received_ts : null, r.ready_ts, r.notified_ts, r.delivered_ts, r.note, userId, r.product_code || '', r.purchased_on || null])).rows[0];
     await event(s.id, 'planilha antiga');
     out.created++; out.by_status[r.status] = (out.by_status[r.status] || 0) + 1;
   }
@@ -428,7 +428,7 @@ export const moneyNum = v => {
   return t ? Number(t) : NaN;
 };
 const titleCase = s => String(s || '').toLowerCase().replace(/(^|\s)(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).trim();
-// Lê as abas da planilha antiga: DATA | Nº | CLIENTE | FONE | DESCRIÇÃO | VALOR | SERVIÇO | STATUS | RETORNO AO CLIENTE | CLIENTE EM LOJA.
+// Lê as abas da planilha antiga: DATA | Nº | CLIENTE | FONE | DESCRIÇÃO | [CÓDIGO | DATA COMPRA] | VALOR | SERVIÇO | STATUS | RETORNO AO CLIENTE | CLIENTE EM LOJA.
 export async function parseSheet(buf) {
   const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
   const out = [];
@@ -449,7 +449,7 @@ export async function parseSheet(buf) {
       const names = row.values.map(x => String(val({ value: x }) ?? '').trim().toUpperCase());
       if (names.includes('CLIENTE') && names.some(n => n.startsWith('DESCRI'))) {
         head = i; names.forEach((n, k) => { if (!n) return; if (n === 'DATA') col.date = k; else if ((/^N/.test(n) && n.length <= 3) || /^N[º°O.]?\s*(DA\s+)?OS$/.test(n)) col.number = k; else if (n === 'CLIENTE') col.name = k; else if (n === 'FONE' || n === 'TELEFONE') col.phone = k;
-          else if (n.startsWith('DESCRI')) col.desc = k; else if (n === 'VALOR') col.price = k; else if (n.startsWith('SERVI')) col.kind = k; else if (n === 'STATUS') col.status = k; else if (n.startsWith('RETORNO')) col.back = k; else if (n.startsWith('CLIENTE EM')) col.came = k; });
+          else if (n.startsWith('DESCRI')) col.desc = k; else if (/^C[ÓO]D/.test(n)) col.code = k; else if (/^DATA (DA )?COMPRA/.test(n)) col.bought = k; else if (n === 'VALOR') col.price = k; else if (n.startsWith('SERVI')) col.kind = k; else if (n === 'STATUS') col.status = k; else if (n.startsWith('RETORNO')) col.back = k; else if (n.startsWith('CLIENTE EM')) col.came = k; });
       }
     });
     if (!head || !col.name) continue;
@@ -467,11 +467,12 @@ export async function parseSheet(buf) {
       const kindRaw = String(g(col.kind) ?? '').toUpperCase();
       const kind = /BANHO/.test(kindRaw) ? 'banho' : /CONSERT/.test(kindRaw) ? 'conserto' : /LIMP/.test(kindRaw) ? 'limpeza' : /AJUST/.test(kindRaw) ? 'ajuste' : /GRAVA|TROCA/.test(kindRaw) ? 'outro'
         : /BANH|OURO/i.test(desc) ? 'banho' : /LIMP/i.test(desc) ? 'limpeza' : 'conserto';
+      const code = String(g(col.code) ?? '').trim().replace(/\.0$/, '').replace(/[^!-~ ]/g, '').slice(0, 64), bought = asDate(g(col.bought));
       const rec = asDate(g(col.date)), back = asDate(g(col.back)), came = asDate(g(col.came));
       const priceN = moneyNum(g(col.price)); const price = Number.isFinite(priceN) && priceN > 0 ? Math.round(priceN * 100) : 0;
       const msg = /MSG|MENSAGEM/i.test(desc);
       const backRaw = g(col.back), extra = [backRaw != null && String(backRaw).trim() && !back ? 'retorno: ' + (backRaw instanceof Date ? 'data inválida na planilha' : String(backRaw).trim()) : '', !rec ? 'data não informada na planilha' : ''].filter(Boolean).join(' · ');
-      out.push({ number: (num || 'S/N').slice(0, 20), customer_name: (name || 'Sem nome').slice(0, 120), phone: ph, description: desc.slice(0, 500), price_cents: price, kind, status,
+      out.push({ number: (num || 'S/N').slice(0, 20), customer_name: (name || 'Sem nome').slice(0, 120), phone: ph, description: desc.slice(0, 500), price_cents: price, kind, status, product_code: code, purchased_on: bought,
         received_on: rec, received_ts: ts(rec), ready_ts: status !== 'aguardando' ? ts(back || came || rec) : null, notified_ts: status === 'pronta' && (msg || back) ? ts(back || rec) : status === 'entregue' ? ts(back || came || rec) : null,
         delivered_ts: status === 'entregue' ? ts(came || back || rec) : null, note: extra.slice(0, 500) });
     }

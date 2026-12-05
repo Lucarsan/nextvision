@@ -119,6 +119,15 @@ test('serviços: OS da joalheria do quiosque ao painel da rede', { skip }, async
     assert.deepEqual(imp.by_status, { pronta: 1, aguardando: 2, entregue: 1 });
     const again = await api('/network/services/import', { method: 'POST', token: sup, body: { unit_id: tenant, file_base64 } });
     assert.equal(again.created, 0); assert.equal(again.skipped, 4);
+    // Mesma OS com duas peças em linhas separadas (layout de Benfica): entram as duas, com código e data da compra.
+    const bf = new ExcelJS.Workbook(), bw = bf.addWorksheet('OS CLIENTES'); bw.addRow(['ORDENS DE SERVIÇO CLIENTE']);
+    bw.addRow(['DATA', 'Nº', 'CLIENTE', 'TELEFONE', 'DESCRIÇÃO', 'CÓDIGO', 'DATA COMPRA', 'VALOR', 'SERVIÇO', 'STATUS']);
+    bw.addRow([new Date('2026-08-28T00:00:00Z'), 3948, 'Francisco', 85981043733, 'solitario coração', 1541, new Date('2026-08-07T00:00:00Z'), null, 'BANHO', 'ENTREGUE']);
+    bw.addRow([new Date('2026-08-28T00:00:00Z'), 3948, 'Francisco', 85981043733, 'anel regulável ramos', 2238, new Date('2026-08-05T00:00:00Z'), null, 'BANHO', 'ENTREGUE']);
+    const bf64 = Buffer.from(await bf.xlsx.writeBuffer()).toString('base64');
+    assert.equal((await api('/network/services/import', { method: 'POST', token: sup, body: { unit_id: tenant, file_base64: bf64 } })).created, 2);
+    assert.equal((await api('/network/services/import', { method: 'POST', token: sup, body: { unit_id: tenant, file_base64: bf64 } })).created, 0);
+    assert.deepEqual((await db.query("SELECT product_code, to_char(purchased_on,'YYYY-MM-DD') d FROM jewelry_services WHERE number='3948' ORDER BY product_code")).rows, [{ product_code: '1541', d: '2026-08-07' }, { product_code: '2238', d: '2026-08-05' }]);
     // A OS importada da Joyce (fone sem DDD) caiu na mesma ficha dela.
     const joy = (await api('/store/kiosk/customers/' + os.customer_id)).services.map(s => s.number).sort();
     assert.deepEqual(joy, ['1792', '4580', '4581']);

@@ -11,6 +11,7 @@
 // - GET   /api/packages?customer_id=&q= · POST /api/packages · POST /api/packages/:id/cancel · POST|GET /api/packages/:id/uses · DELETE /api/package-uses/:id
 // - GET   /api/public/agenda/:slug · POST /api/public/agenda/:slug/request   página pública /agendar/<loja>
 import { z } from 'zod';
+import { readFile } from 'node:fs/promises';
 import { geocode, drivingKm, feeFor, pointFromLink } from './geo.js';
 import { publicOffers } from './link-offers.js';
 
@@ -396,7 +397,7 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
 
   // ---------- Pedido de horário pelo link (público) ----------
   // Link antigo da loja (slug trocado) continua funcionando pelo histórico em tenant_slugs.
-  const tenantBySlug = async slug => (await q(`SELECT t.id,t.name,t.logo_url,t.whatsapp,t.niche,t.agenda_settings,t.slug FROM tenants t
+  const tenantBySlug = async slug => (await q(`SELECT t.id,t.name,t.logo_url,t.whatsapp,t.niche,t.agenda_settings,t.slug,EXISTS(SELECT 1 FROM tenant_logos l WHERE l.tenant_id=t.id) has_logo FROM tenants t
       WHERE (t.slug=$1 OR t.id=(SELECT s.tenant_id FROM tenant_slugs s WHERE s.slug=$1 LIMIT 1)) AND t.status IN ('trial','active','past_due') LIMIT 1`, [String(slug || '').toLowerCase().slice(0, 64)])).rows[0];
   // Horários livres por coluna: vagas do link (ou da coluna, se menor) menos os pets já marcados naquele horário.
   async function freeSlots(t, s, from, days) {
@@ -419,12 +420,27 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     }
     return out;
   }
+  // Página do link: título, ícone e prévia do WhatsApp (logo + nome) com os dados da loja.
+  let pageTpl = null;
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  app.get('/agendar/:slug', route(async (req, res) => {
+    pageTpl ||= await readFile(new URL('../public/agendar.html', import.meta.url), 'utf8');
+    const t = await tenantBySlug(req.params.slug).catch(() => null);
+    if (!t) return res.type('html').send(pageTpl);
+    const origin = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+    const logo = t.has_logo ? `/api/public/store-logo/${t.id}` : '';
+    const title = `Agende na ${t.name}`, desc = t.niche === 'pet' ? 'Banho, tosa e veterinário: escolha o dia e o horário pelo celular.' : 'Escolha o serviço, o dia e o horário pelo celular.';
+    const head = `<title>${esc(title)}</title><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:type" content="website">`
+      + `<meta property="og:url" content="${esc(origin + '/agendar/' + t.slug)}">${logo ? `<meta property="og:image" content="${esc(origin + logo)}"><link rel="icon" href="${esc(logo)}"><link rel="apple-touch-icon" href="${esc(logo)}">` : ''}`;
+    res.type('html').set('Cache-Control', 'no-cache').send(pageTpl.replace('<title>Pedir horário</title>', head));
+  }));
   const publicLimit = rateLimit ? rateLimit({ windowMs: 60000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false }) : (_q, _r, n) => n();
   const requestLimit = rateLimit ? rateLimit({ windowMs: 3600000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Muitos pedidos seguidos. Fale com a loja pelo WhatsApp.' } }) : (_q, _r, n) => n();
   app.get('/api/public/agenda/:slug', publicLimit, route(async (req, res) => {
     const t = await tenantBySlug(req.params.slug); if (!t) return bad(res, 404, 'Loja não encontrada');
     const s = agendaSettings(t.agenda_settings || {}, t.niche);
-    const base = { store: { name: t.name, logo_url: t.logo_url || null, whatsapp: t.whatsapp || null }, enabled: s.online.enabled, auto: s.online.auto };
+    // Logo pelo mesmo endereço do link (o endereço gravado pode ser de outro domínio e aparecer como "?" no celular).
+    const base = { store: { name: t.name, logo_url: t.has_logo ? '/api/public/store-logo/' + t.id : null, whatsapp: t.whatsapp || null }, enabled: s.online.enabled, auto: s.online.auto };
     if (!s.online.enabled) return res.json(base);
     const services = (await q(`SELECT id,name,price_cents FROM service_catalog WHERE tenant_id=$1 AND active AND NOT addon ORDER BY position NULLS LAST, lower(name) LIMIT 60`, [t.id])).rows;
     res.json({ ...base, columns: s.columns.filter(c => s.online.columns.includes(c.key)).map(c => ({ key: c.key, name: c.name })), services, transport_fees: s.transport_fees,

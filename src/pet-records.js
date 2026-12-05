@@ -1,4 +1,5 @@
 // Painel "Animais" e prontuário do pet (dono e operador da loja).
+// - GET  /api/pets/bath-status     dias desde o último banho de cada animal (avisar o tutor)
 // - GET  /api/pets                 todos os animais com tutor e próximo retorno
 // - GET  /api/pets/:id             ficha completa: pet, tutor e registros
 // - POST /api/pets/:id/records     vacina, vermífugo, antipulgas, procedimento, consulta, exame ou anotação
@@ -20,6 +21,27 @@ const prefixed = PET_FIELDS.split(',').map(f => 'p.' + f).join(',');
 
 export function registerPetRecords(app, { q, auth, roles, route, bad, valid, audit, uuid, tid }) {
   const staff = [auth, roles('owner', 'operator')];
+  // Banho em dia: último banho de cada animal (pedidos da loja com "banho" no serviço), em dias.
+  // Agrupa por tutor + nome do animal; liga ao cadastro do pet quando o nome bate.
+  app.get('/api/pets/bath-status', ...staff, route(async (req, res) => {
+    const r = await q(`WITH v AS (
+        SELECT o.customer_id, lower(trim(o.details->>'pet_name')) k, trim(o.details->>'pet_name') pet_name,
+          o.details->>'species' species, o.details->>'breed' breed, COALESCE(o.completed_at, o.started_at, o.created_at) at
+        FROM orders o WHERE o.tenant_id=$1 AND o.deleted_at IS NULL AND o.customer_id IS NOT NULL
+          AND COALESCE(trim(o.details->>'pet_name'),'')<>'' AND o.details->>'service' ILIKE '%banho%'),
+      g AS (SELECT customer_id, k, (array_agg(pet_name ORDER BY at DESC))[1] pet_name, (array_agg(species ORDER BY at DESC))[1] species,
+          (array_agg(breed ORDER BY at DESC))[1] breed, max(at) last_bath, min(at) first_bath, count(*)::int baths FROM v GROUP BY 1, 2)
+      SELECT COALESCE(p.name, g.pet_name) pet_name, COALESCE(p.species, g.species) species, COALESCE(p.breed, g.breed) breed,
+        g.last_bath, g.first_bath, g.baths, c.id customer_id, c.name customer_name, c.phone customer_phone, p.id pet_id,
+        ((now() AT TIME ZONE 'America/Sao_Paulo')::date - (g.last_bath AT TIME ZONE 'America/Sao_Paulo')::date)::int days
+      FROM g JOIN customers c ON c.id=g.customer_id AND c.tenant_id=$1 AND c.deleted_at IS NULL
+      LEFT JOIN LATERAL (SELECT x.id, x.name, x.species, x.breed FROM customer_pets x WHERE x.tenant_id=$1 AND x.customer_id=g.customer_id
+        AND x.deleted_at IS NULL AND lower(trim(x.name))=g.k ORDER BY x.created_at LIMIT 1) p ON true
+      ORDER BY days DESC, lower(COALESCE(p.name, g.pet_name))`, [tid(req)]);
+    const reg = (await q('SELECT count(*)::int n FROM customer_pets WHERE tenant_id=$1 AND deleted_at IS NULL', [tid(req)])).rows[0].n;
+    const since = r.rows.reduce((m, x) => !m || x.first_bath < m ? x.first_bath : m, null);
+    res.json({ pets: r.rows, registered: reg, since });
+  }));
   app.get('/api/pets', ...staff, route(async (req, res) => {
     const r = await q(`SELECT ${prefixed},c.name customer_name,c.phone customer_phone,
       (SELECT min(x.next_date) FROM pet_records x WHERE x.pet_id=p.id AND x.tenant_id=p.tenant_id AND x.deleted_at IS NULL AND x.next_date IS NOT NULL AND NOT x.done_next) next_due

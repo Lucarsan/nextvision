@@ -95,6 +95,10 @@ test('quiosque e rede: mensagens por consultora, nome clicável e aba Serviços'
     // Análise: sem sinal (os campos somem). Paga: valor obrigatório.
     await page.click('#snBill [data-b="analise"]');
     assert.equal(await page.isVisible('#snDep'), false); assert.match(await page.textContent('#snPriceL'), /se já souber/);
+    // Garantia e cortesia: sem custo (valor e sinal somem).
+    await page.click('#snBill [data-b="garantia"]');
+    assert.equal(await page.isVisible('#snPrice'), false); assert.equal(await page.isVisible('#snDep'), false);
+    await page.click('#snBill [data-b="cortesia"]'); assert.equal(await page.isVisible('#snPrice'), false);
     await page.click('#snBill [data-b="paga"]'); assert.equal(await page.isVisible('#snDep'), true);
     await page.click(`#snWho [data-w="${ids['Bia Souza']}"]`);
     assert.match(await page.textContent('#snMsg'), /código do produto/);

@@ -204,7 +204,7 @@
   tr.svrow{cursor:pointer}tr.svrow:hover td{background:#faf8f3}tr.svrow td{vertical-align:top}.svdesc{max-width:300px;color:var(--text)}
   #svDlg,#snDlg{width:min(700px,95vw);max-height:92vh;overflow:auto}
   .kinds{display:flex;gap:6px;flex-wrap:wrap}.kinds button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:9px 13px;font-weight:600;cursor:pointer}.kinds button.on{background:var(--ink);color:#fff;border-color:var(--ink)}.kinds.bill button{flex:1;text-align:left;padding:10px 13px}.kinds.bill button small{display:block;font-weight:400;font-size:11px;opacity:.8;margin-top:2px}.kinds.bill.need button{border-color:var(--red)}
-  .bill-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.02em;vertical-align:1px}.bill-tag.analise{background:#fff6df;color:#7a5a00}.bill-tag.paga{background:var(--green-bg);color:var(--green)}
+  .bill-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.02em;vertical-align:1px}.bill-tag.analise{background:#fff6df;color:#7a5a00}.bill-tag.paga{background:var(--green-bg);color:var(--green)}.bill-tag.garantia,.bill-tag.cortesia{background:#eef1f6;color:#3d4f6b}
   .svgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.svgrid label{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:3px}.svgrid .full{grid-column:1/-1}.svgrid textarea{resize:vertical;font:14px Inter,sans-serif}
   .svact{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.svact button{border:1px solid #dcd8cd;background:#fff;color:var(--ink);border-radius:8px;padding:9px 13px;font-weight:600;cursor:pointer;font-size:13px}.svact button.pri{background:var(--ink);color:#fff;border-color:var(--ink)}.svact button.wa{background:#15803D;color:#fff;border-color:#15803D}.svact button.dang{color:var(--red);border-color:#e6c9c2}
   .svdl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.svdl div{background:#faf9f6;border-radius:10px;padding:8px 10px}.svdl small{display:block;color:var(--muted);font-size:11px}.svdl b{color:var(--ink);font-size:14px}
@@ -2125,8 +2125,12 @@
   const SST = { aguardando: 'Aguardando', pronta: 'Pronta na loja', entregue: 'Entregue', cancelada: 'Cancelada' };
   const SPAY = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', other: 'Outro' };
   // Tipo da OS: análise (garantia: o valor, se houver, sai depois) ou paga (serviço cobrado da cliente).
-  const SBILL = { analise: ['OS de análise', 'Vai para análise (garantia). Sem sinal; o valor, se houver, sai depois.'], paga: ['OS paga', 'A cliente paga o serviço. Valor obrigatório.'] };
-  const billTag = b => '<span class="bill-tag ' + (b === 'analise' ? 'analise' : 'paga') + '">' + (b === 'analise' ? 'ANÁLISE' : 'PAGA') + '</span>';
+  // Consertos normalmente são sem custo (garantia ou cortesia da loja); análise e paga ficam para os outros casos.
+  const SBILL = { garantia: ['Garantia', 'Sem custo: coberto pela garantia.'], cortesia: ['Cortesia da loja', 'Sem custo: a loja não cobra.'],
+    analise: ['OS de análise', 'Vai para análise. Sem sinal; o valor, se houver, sai depois.'], paga: ['OS paga', 'A cliente paga o serviço. Valor obrigatório.'] };
+  const SFREE = b => b === 'garantia' || b === 'cortesia';
+  const BTAG = { garantia: 'GARANTIA', cortesia: 'CORTESIA', analise: 'ANÁLISE', paga: 'PAGA' };
+  const billTag = b => '<span class="bill-tag ' + (BTAG[b] ? b : 'paga') + '">' + (BTAG[b] || 'PAGA') + '</span>';
   const SEV = { aberta: 'OS aberta', enviada: 'Enviada para o conserto', pronta: 'Voltou para a loja (pronta)', avisada: 'Cliente avisada no WhatsApp', entregue: 'Entregue à cliente', cancelada: 'Cancelada', reaberta: 'Reaberta (voltou para o conserto)', editada: 'Dados alterados', importada: 'Importada da planilha' };
   const ymdBr = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
   const fzTime = d => d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -2184,7 +2188,7 @@
       + '<div class="svdl"><div><small>Código do produto</small><b>' + (d.product_code ? safe(d.product_code) + (d.product_name ? ' <span class="sub" style="font-weight:400">' + safe(d.product_name) + '</span>' : '') : '—') + '</b></div>'
       + '<div><small>Data da compra</small><b>' + (ymdBr(d.purchased_on) || '—') + '</b></div><div><small>Valor que pagou na compra</small><b>' + (d.purchase_price_cents != null ? brl(d.purchase_price_cents) : '—') + '</b></div>'
       + '<div><small>Deixou em</small><b>' + ymdBr(d.received_on) + '</b></div><div><small>Entrega prevista</small><b>' + (ymdBr(d.due_on) || '—') + '</b></div><div><small>Aberta por</small><b>' + safe(d.seller_name || d.created_by_name || (d.imported ? 'planilha antiga' : '—')) + '</b></div>'
-      + '<div><small>' + (d.billing === 'analise' ? 'Valor do serviço (análise)' : 'Valor do serviço') + '</small><b>' + (d.price_cents ? brl(d.price_cents) : d.billing === 'analise' ? 'depois da análise' : '—') + '</b></div><div><small>Sinal' + (d.deposit_method ? ' (' + SPAY[d.deposit_method] + ')' : '') + '</small><b>' + brl(d.deposit_cents) + '</b></div>'
+      + '<div><small>' + (d.billing === 'analise' ? 'Valor do serviço (análise)' : 'Valor do serviço') + '</small><b>' + (SFREE(d.billing) ? 'Sem custo (' + (d.billing === 'garantia' ? 'garantia' : 'cortesia da loja') + ')' : d.price_cents ? brl(d.price_cents) : d.billing === 'analise' ? 'depois da análise' : '—') + '</b></div><div><small>Sinal' + (d.deposit_method ? ' (' + SPAY[d.deposit_method] + ')' : '') + '</small><b>' + brl(d.deposit_cents) + '</b></div>'
       + '<div><small>' + (d.paid_cents ? 'Pago na retirada' + (d.paid_method ? ' (' + SPAY[d.paid_method] + ')' : '') + ' · falta' : 'Falta pagar') + '</small><b>' + (d.paid_cents ? brl(d.paid_cents) + ' · ' : '') + brl(d.remaining_cents) + '</b></div></div>'
       + (d.description ? '<p style="margin:0 0 4px;color:var(--ink)">' + safe(d.description) + '</p>' : '') + (items ? '<ol style="margin:4px 0 0;padding-left:20px">' + items + '</ol>' : '')
       + (d.note ? '<p class="sub">Observação: ' + safe(d.note) + '</p>' : '') + (d.cancel_reason ? '<p class="sub">Motivo do cancelamento: ' + safe(d.cancel_reason) + '</p>' : '')
@@ -2226,10 +2230,11 @@
     $('snBill').classList.remove('need');
     $('snBill').innerHTML = Object.entries(SBILL).map(([k, [l, h]]) => '<button type="button" data-b="' + k + '"' + (snBill === k ? ' class="on"' : '') + '>' + l + '<small>' + h + '</small></button>').join('');
     $('snBill').querySelectorAll('[data-b]').forEach(b => b.onclick = () => { snBill = b.dataset.b; snDrawBill(); });
-    const an = snBill === 'analise';
+    const an = snBill === 'analise', free = SFREE(snBill);
+    $('snPriceL').hidden = free; if (free) $('snPrice').value = '';
     $('snPriceT').textContent = an ? 'Valor do serviço (R$, se já souber)' : snBill === 'paga' ? 'Valor do serviço (R$) *' : 'Valor do serviço (R$)';
-    $('snDepL').hidden = !!snEdit || an; $('snDepML').hidden = !!snEdit || an;
-    if (an) { $('snDep').value = ''; $('snDepM').value = ''; }
+    $('snDepL').hidden = !!snEdit || an || free; $('snDepML').hidden = !!snEdit || an || free;
+    if (an || free) { $('snDep').value = ''; $('snDepM').value = ''; }
   }
   // Código do produto: procura no catálogo da unidade para mostrar o nome da peça (não é obrigatório estar cadastrada).
   let snProdN = '';
@@ -2285,7 +2290,7 @@
   function snBody() {
     const items = $('snItems').value.split('\n').map(x => x.replace(/^\s*\d+[.)-]\s*/, '').trim()).filter(Boolean);
     if (items.length > 5) throw Error('No máximo 5 peças por OS. Abra outra OS para as demais.');
-    if (!snBill) { $('snBill').classList.add('need'); throw Error('Escolha o tipo da OS: análise ou paga.'); }
+    if (!snBill) { $('snBill').classList.add('need'); throw Error('Escolha o tipo da OS: garantia, cortesia da loja, análise ou paga.'); }
     const buyPrice = $('snBuyPrice').value.trim() ? toCents($('snBuyPrice').value) : null;
     const b = { kind: snKind, billing: snBill, number: $('snNum').value.trim(), description: $('snDesc').value.trim(), items, price_cents: toCents($('snPrice').value), due_on: $('snDue').value || '', purchased_on: $('snBuy').value || '',
       product_code: $('snProd').value.trim(), product_name: snProdN, purchase_price_cents: buyPrice, note: $('snNote').value.trim() };

@@ -55,6 +55,7 @@
     + (d.purchased_on ? '<dt>Comprada em</dt><dd>' + br(d.purchased_on) + '</dd>' : '') + (d.purchase_price_cents != null ? '<dt>Valor pago na compra</dt><dd>' + brl(d.purchase_price_cents) + '</dd>' : '') + '<dt>Deixada em</dt><dd>' + br(d.received_on) + '</dd>' + (d.due_on ? '<dt>Entrega</dt><dd>' + br(d.due_on) + '</dd>' : '') + '</dl>'
     + (d.description ? '<p style="margin:12px 0 0">' + safe(d.description) + '</p>' : '')
     + ((d.items || []).length ? '<ol>' + d.items.map(i => '<li>' + safe(i) + '</li>').join('') + '</ol>' : '')
+    + (d.billing === 'garantia' || d.billing === 'cortesia' ? '<div class="st ok" style="margin-top:12px">Sem custo para você: ' + (d.billing === 'garantia' ? 'coberto pela garantia.' : 'cortesia da loja.') + '</div>' : '')
     + (d.billing === 'analise' && !d.price_cents ? '<div class="st wait" style="margin-top:12px">Sua peça vai para análise. Se houver valor a pagar, avisamos depois da análise.</div>' : '')
     + (d.price_cents ? '<div class="line"><span>' + (d.billing === 'analise' ? 'Valor estimado (após análise)' : 'Valor do serviço') + '</span><span>' + brl(d.price_cents) + '</span></div>'
       + (d.deposit_cents ? '<div class="line"><span>Sinal pago</span><span>− ' + brl(d.deposit_cents) + '</span></div>' : '')

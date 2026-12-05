@@ -9,7 +9,9 @@
   const ST = { aguardando: 'Aguardando', pronta: 'Pronta na loja', entregue: 'Entregue', cancelada: 'Cancelada' };
   const PAY = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', other: 'Outro', mixed: 'Dividido' };
   const EV = { aberta: 'OS aberta', enviada: 'Enviada para o conserto', pronta: 'Voltou para a loja (pronta)', avisada: 'Cliente avisada no WhatsApp', entregue: 'Entregue à cliente', cancelada: 'Cancelada', reaberta: 'Reaberta', editada: 'Dados alterados', importada: 'Importada da planilha' };
-  const billTag = b => '<span class="bill-tag ' + (b === 'analise' ? 'analise' : 'paga') + '">' + (b === 'analise' ? 'ANÁLISE' : 'PAGA') + '</span>';
+  const BTAG = { garantia: 'GARANTIA', cortesia: 'CORTESIA', analise: 'ANÁLISE', paga: 'PAGA' };
+  const billTag = b => '<span class="bill-tag ' + (BTAG[b] ? b : 'paga') + '">' + (BTAG[b] || 'PAGA') + '</span>';
+  const FREE = b => b === 'garantia' || b === 'cortesia';
   const br = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
   const dt = d => d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   const fone = p => { const d = String(p || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, ''); return d.length === 11 ? '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7) : d.length === 10 ? '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6) : (p || ''); };
@@ -30,7 +32,7 @@
   .svdl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.svdl div{background:#faf9f6;border-radius:10px;padding:8px 10px}.svdl small{display:block;color:var(--muted);font-size:11px}.svdl b{color:var(--ink)}
   .attbox{border-radius:10px;padding:8px 12px;margin-top:8px;font-size:13px;font-weight:600}.attbox.red{background:var(--red-bg);color:var(--red)}.attbox.yellow{background:var(--yellow-bg);color:var(--yellow)}
   .svimp{padding:14px 16px;border-top:1px solid var(--line);font-size:13px}
-  .bill-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.02em;vertical-align:1px}.bill-tag.analise{background:#fff6df;color:#7a5a00}.bill-tag.paga{background:var(--green-bg);color:var(--green)}`;
+  .bill-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.02em;vertical-align:1px}.bill-tag.analise{background:#fff6df;color:#7a5a00}.bill-tag.paga{background:var(--green-bg);color:var(--green)}.bill-tag.garantia,.bill-tag.cortesia{background:#eef1f6;color:#3d4f6b}`;
   document.head.appendChild(css);
   const dlg = id => { let d = $(id); if (!d) { d = document.createElement('dialog'); d.id = id; d.className = 'fpdlg'; document.body.appendChild(d); } return d; };
   const attHtml = s => (s.attention || []).map(a => '<span class="att ' + a.level + '">' + safe(a.text) + '</span>').join('');
@@ -70,7 +72,7 @@
       + '<div class="svdl"><div><small>Código do produto</small><b>' + (d.product_code ? safe(d.product_code) + (d.product_name ? ' <span class="soft" style="font-weight:400">' + safe(d.product_name) + '</span>' : '') : '—') + '</b></div>'
       + '<div><small>Data da compra</small><b>' + (br(d.purchased_on) || '—') + '</b></div><div><small>Valor que pagou na compra</small><b>' + (d.purchase_price_cents != null ? brl(d.purchase_price_cents) : '—') + '</b></div>'
       + '<div><small>Deixou em</small><b>' + br(d.received_on) + '</b></div><div><small>Entrega prevista</small><b>' + (br(d.due_on) || '—') + '</b></div><div><small>Aberta por</small><b>' + safe(d.seller_name || d.created_by_name || (d.imported ? 'planilha antiga' : '—')) + '</b></div>'
-      + '<div><small>' + (d.billing === 'analise' ? 'Valor (análise)' : 'Valor') + '</small><b>' + (d.price_cents ? brl(d.price_cents) : d.billing === 'analise' ? 'depois da análise' : '—') + '</b></div><div><small>Sinal' + (d.deposit_method ? ' (' + PAY[d.deposit_method] + ')' : '') + '</small><b>' + brl(d.deposit_cents) + '</b></div><div><small>Falta pagar</small><b>' + brl(d.remaining_cents) + '</b></div></div>'
+      + '<div><small>' + (d.billing === 'analise' ? 'Valor (análise)' : 'Valor') + '</small><b>' + (FREE(d.billing) ? 'Sem custo (' + (d.billing === 'garantia' ? 'garantia' : 'cortesia da loja') + ')' : d.price_cents ? brl(d.price_cents) : d.billing === 'analise' ? 'depois da análise' : '—') + '</b></div><div><small>Sinal' + (d.deposit_method ? ' (' + PAY[d.deposit_method] + ')' : '') + '</small><b>' + brl(d.deposit_cents) + '</b></div><div><small>Falta pagar</small><b>' + brl(d.remaining_cents) + '</b></div></div>'
       + (d.description ? '<p style="margin:0">' + safe(d.description) + '</p>' : '') + ((d.items || []).length ? '<ol style="margin:4px 0 0;padding-left:20px">' + d.items.map(x => '<li>' + safe(x) + '</li>').join('') + '</ol>' : '')
       + (d.note ? '<p class="soft">Observação: ' + safe(d.note) + '</p>' : '') + (d.cancel_reason ? '<p class="soft">Motivo do cancelamento: ' + safe(d.cancel_reason) + '</p>' : '')
       + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">' + [d.status === 'aguardando' && !d.sent_at ? b('enviada', 'Marcar: foi para o conserto') : '', d.status === 'aguardando' ? b('pronta', 'Marcar: voltou para a loja', 'pri') : '',

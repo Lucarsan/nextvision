@@ -165,6 +165,17 @@ test('serviços: dados da compra obrigatórios e OS de análise x OS paga', { sk
     const pg = await api('/store/services', { method: 'POST', body: { customer_id: an.customer_id, kind: 'limpeza', billing: 'paga', product_code: 'X-1', purchased_on: '2024-12-20', purchase_price_cents: 4500, price_cents: 2000, description: 'Limpeza do colar' } }, 201);
     assert.equal(pg.billing, 'paga'); assert.match(pg.whatsapp.open, /Limpeza · OS paga/); assert.match(pg.whatsapp.open, /Valor: R\$\s?20,00/);
 
+    // Garantia e cortesia da loja (Audace, 05/12/2026): sem custo, sem valor e sem sinal.
+    const BUY2 = { product_code: 'G-55', purchased_on: '2025-05-01', purchase_price_cents: 15900 };
+    await err({ ...base, kind: 'conserto', billing: 'garantia', ...BUY2, price_cents: 3000 }, /OS de garantia é sem custo: tire o valor/);
+    await err({ ...base, kind: 'conserto', billing: 'cortesia', ...BUY2, deposit_cents: 1000, deposit_method: 'pix' }, /Cortesia da loja é sem custo/);
+    const ga = await api('/store/services', { method: 'POST', body: { customer_id: an.customer_id, kind: 'conserto', billing: 'garantia', ...BUY2, description: 'Fecho solto' } }, 201);
+    assert.equal(ga.billing, 'garantia'); assert.equal(ga.price_cents, 0); assert.equal(ga.remaining_cents, 0);
+    assert.match(ga.whatsapp.open, /Conserto · Garantia \(sem custo\)/); assert.match(ga.whatsapp.open, /Sem custo para você: coberto pela garantia\./); assert.doesNotMatch(ga.whatsapp.open, /Valor:/);
+    const co = await api('/store/services', { method: 'POST', body: { customer_id: an.customer_id, kind: 'ajuste', billing: 'cortesia', ...BUY2, description: 'Ajuste do aro' } }, 201);
+    assert.match(co.whatsapp.open, /Sem custo para você: cortesia da loja\./);
+    assert.equal((await api('/public/services/' + co.public_code, { token: null })).billing_label, 'Cortesia da loja (sem custo)');
+
     // Busca pelo código do produto.
     assert.deepEqual((await api('/store/services?q=778899')).items.map(s => s.id), [an.id]);
     // Depois da análise: vira OS paga com valor (fica no andamento).

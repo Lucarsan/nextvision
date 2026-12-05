@@ -19,8 +19,10 @@ export const STATUS = { aguardando: 'Aguardando', pronta: 'Pronta na loja', entr
 const METHODS = ['cash', 'pix', 'debit', 'credit', 'other'];
 const PAY = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito', other: 'Outro' };
 export const PICKUP_DAYS = 90;
-// Tipo da OS: análise (garantia: a peça vai ser avaliada; valor, se houver, sai depois) ou paga (serviço cobrado).
-export const BILLING = { analise: 'OS de análise', paga: 'OS paga' };
+// Tipo da OS: garantia e cortesia da loja (sem custo para a cliente: o comum nos consertos da Audace, 05/12/2026),
+// análise (a peça vai ser avaliada; valor, se houver, sai depois) ou paga (serviço cobrado).
+export const BILLING = { garantia: 'Garantia (sem custo)', cortesia: 'Cortesia da loja (sem custo)', analise: 'OS de análise', paga: 'OS paga' };
+export const FREE = ['garantia', 'cortesia'];
 const brl = c => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const first = n => String(n || '').trim().split(/\s+/)[0] || '';
 const ymdBr = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
@@ -84,7 +86,8 @@ function whatsTexts(s, ctx) {
     s.product_code ? `Código do produto: ${s.product_code}` + (s.product_name ? ` (${s.product_name})` : '') : '',
     s.purchased_on ? `Data da compra da peça: ${ymdBr(s.purchased_on)}` : '',
     s.purchase_price_cents != null ? `Valor pago na compra: ${brl(s.purchase_price_cents)}` : '',
-    s.billing === 'analise' ? 'A peça vai para análise. ' + (s.price_cents ? `Valor estimado do serviço: ${brl(s.price_cents)} (confirmamos depois da análise).` : 'Se houver valor a pagar, avisamos depois da análise.')
+    FREE.includes(s.billing) ? 'Sem custo para você: ' + (s.billing === 'garantia' ? 'coberto pela garantia.' : 'cortesia da loja.')
+    : s.billing === 'analise' ? 'A peça vai para análise. ' + (s.price_cents ? `Valor estimado do serviço: ${brl(s.price_cents)} (confirmamos depois da análise).` : 'Se houver valor a pagar, avisamos depois da análise.')
       : s.price_cents ? `Valor: ${brl(s.price_cents)}` + (s.deposit_cents ? ` · Sinal pago: ${brl(s.deposit_cents)} · Falta: ${brl(rest)}` : '') : '',
     s.due_on ? `Previsão de entrega: ${ymdBr(s.due_on)}` : '',
     `Sua OS (guarde este link): ${link}`,
@@ -118,12 +121,13 @@ const baseFields = {
 };
 // Dados da compra (data, código do produto e valor pago) valem para todos os tipos de OS.
 // OS paga precisa do valor do serviço; OS de análise não recebe sinal (o valor sai depois da análise).
-function purchaseError(v, { required = true, deposit = 0 } = {}) {
+function purchaseError(v, { required = true, deposit = 0, paid = 0 } = {}) {
   if (required && !v.product_code) return 'Informe o código do produto (etiqueta da peça)';
   if (required && !v.purchased_on) return 'Informe a data da compra da peça';
   if (required && (v.purchase_price_cents == null || v.purchase_price_cents <= 0)) return 'Informe quanto a cliente pagou na peça';
   if (v.billing === 'paga' && !v.price_cents) return 'OS paga: informe o valor do serviço';
   if (v.billing === 'analise' && deposit) return 'OS de análise não recebe sinal: o valor sai depois da análise';
+  if (FREE.includes(v.billing) && (v.price_cents || deposit || paid)) return (v.billing === 'garantia' ? 'OS de garantia' : 'Cortesia da loja') + ' é sem custo: ' + (deposit || paid ? 'esta OS já tem valor pago, use OS paga' : 'tire o valor do serviço');
   return '';
 }
 const pinFields = { seller_id: z.string().uuid().optional(), seller_pin: z.string().regex(/^\d{4}$/).optional() };
@@ -235,7 +239,7 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
     const w = await who(req, res, v); if (!w) return;
     if (v.purchased_on && v.purchased_on > s.received_on) return bad(res, 400, 'A data da compra é depois do dia em que a cliente deixou a peça');
     // OS antigas (planilha ou abertas antes destes campos) podem ser editadas sem os dados da compra.
-    const pe = purchaseError(v, { required: !s.imported && !!(s.product_code || s.purchase_price_cents != null), deposit: s.deposit_cents }); if (pe) return bad(res, 400, pe);
+    const pe = purchaseError(v, { required: !s.imported && !!(s.product_code || s.purchase_price_cents != null), deposit: s.deposit_cents, paid: s.paid_cents }); if (pe) return bad(res, 400, pe);
     const pname = !v.product_code ? '' : v.product_code === s.product_code && !v.product_name ? (s.product_name || '') : v.product_name;
     await q(`UPDATE jewelry_services SET number=$2,kind=$3,description=$4,items=$5::jsonb,price_cents=$6,due_on=nullif($7,'')::date,note=$8,purchased_on=nullif($9,'')::date,
         product_code=nullif($10,''),product_name=nullif($11,''),purchase_price_cents=$12,billing=$13,updated_at=now() WHERE id=$1`,

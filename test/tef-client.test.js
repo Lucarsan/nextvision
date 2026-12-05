@@ -50,15 +50,16 @@ test('healthcheck com G999 depois do tempo esgotado: espera, tenta de novo e cob
   assert.equal(txs.length, 2);
 });
 
-test('G999 persistente no healthcheck: ativa de novo (procura a porta) antes de desistir', async () => {
+test('Healthcheck segue com erro mesmo depois de ativar: não cobra e avisa (Aquiraz, 05/12/2026)', async () => {
   let acts = 0;
-  const { tef } = setup(path => {
-    if (path === '/api/Healthcheck') return G999;
+  const { tef, txs, calls } = setup(path => {
+    if (path === '/api/Healthcheck') return [400, { responseCode: 'N404' }];
     if (path === '/api/Activate') { acts++; return ACT; }
     if (path === '/api/Pay') return OK;
   });
-  await tef.ready();
-  assert.equal(acts, 1);
+  await assert.rejects(tef.payCard('debit', 900, 1), /não está enxergando o pinpad \(N404\)\. Nada foi cobrado/);
+  assert.equal(txs.length, 0); assert.equal(calls.filter(c => c === '/api/Pay').length, 0);
+  assert.ok(acts >= 1);
 });
 
 test('G999 persistente e ativação falha: mensagem clara, nada cobrado', async () => {
@@ -66,7 +67,7 @@ test('G999 persistente e ativação falha: mensagem clara, nada cobrado', async 
     if (path === '/api/Healthcheck') return G999;
     if (path === '/api/Activate') return [400, { responseCode: 'N404' }];
   });
-  await assert.rejects(tef.payCard('credit', 17900, 3), /G999\). Nada foi cobrado\. Tire e recoloque o cabo USB/);
+  await assert.rejects(tef.payCard('credit', 17900, 3), /Pinpad não encontrado em nenhuma porta/);
   assert.equal(txs.length, 0);
 });
 
@@ -161,7 +162,7 @@ test('G999 na cobrança: espera e tenta de novo sem reativar o pinpad', async ()
   const r = await tef.payCard('debit', 900, 1, t => steps.push(t));
   assert.equal(r.status, 'approved');
   assert.equal(acts, 1, 'ativou só uma vez');
-  assert.ok(steps.includes('Pinpad conectado. Preparando para cobrar…'), 'a 1ª cobrança esperou o pinpad depois da ativação: ' + steps.join(' | '));
+  assert.ok(steps.includes('Pinpad ativado. Conferindo a conexão…'), 'a 1ª cobrança esperou o pinpad depois da ativação: ' + steps.join(' | '));
   assert.equal(calls.filter(c => c === '/api/Pay').length, 2);
   // Próxima venda: sem nova ativação.
   await tef.payCard('debit', 900, 1);

@@ -87,21 +87,35 @@
     const learned = () => { try { return localStorage.getItem(PORT_KEY) || null; } catch { return null; } };
     const remember = p => { try { if (p) localStorage.setItem(PORT_KEY, p); } catch { } };
     let port = null;
-    async function activate() {
+    const forget = () => { try { localStorage.removeItem(PORT_KEY); } catch { } };
+    // Aquiraz, 05/12/2026: a ativação na porta guardada (COM18) respondia 200 mesmo com o pinpad fora dela, o Healthcheck
+    // seguia 400 e o cartão voltava "None pinpad connected". Por isso a ativação só vale quando o Healthcheck confirma
+    // depois; se não confirmar, tenta a próxima porta e, por fim, deixa o AutoTEF procurar o pinpad sozinho.
+    async function activate(onStep) {
       const tries = [...new Set([learned(), cfg.pinpad_port].filter(Boolean)), null];
-      let last = null;
+      let last = null, lastHc = '';
       for (const p of tries) {
         let a;
         try { a = await call('/api/Activate', { stoneCode: cfg.stone_code || '000000000', partnerName: cfg.partner_name, ...(p ? { connectionName: p } : {}) }, 60000); }
         catch { throw Error('O pinpad não respondeu na ativação. ' + hint); }
-        if (a.status === 200) {
+        if (a.status !== 200) {
+          if (code(a.body) === 'A001') throw Error('Stone Code não combina com o ambiente do AutoTEF (teste x produção). Avise o suporte.');
+          last = a; continue;
+        }
+        busyUntil = Math.max(busyUntil, Date.now() + D.afterActivate);
+        onStep && onStep('Pinpad ativado. Conferindo a conexão…');
+        await sleep(Math.max(0, Math.min(D.afterActivate, busyUntil - Date.now())));
+        let h = null;
+        for (let i = 0; i < 3; i++) { try { h = await call('/api/Healthcheck', undefined, 8000); } catch { h = null; } if (!h || h.status === 200 || !busyCode(code(h.body))) break; await sleep(D.retry); }
+        if (h && h.status === 200) {
           serial = a.body.serialNumber || serial || 'ativo'; port = a.body.connectionName || p || null; remember(port);
-          busyUntil = Math.max(busyUntil, Date.now() + D.afterActivate);
           return { stone_code: a.body.stoneCode || cfg.stone_code, serial: a.body.serialNumber || null, port, at: new Date() };
         }
-        if (code(a.body) === 'A001') throw Error('Stone Code não combina com o ambiente do AutoTEF (teste x produção). Avise o suporte.');
-        last = a;
+        lastHc = h ? (code(h.body) || String(h.status)) : 'sem resposta';
+        if (p && p === learned()) forget();
       }
+      serial = null; port = null;
+      if (lastHc) throw Error('O AutoTEF não está enxergando o pinpad (' + lastHc + '). Nada foi cobrado. Reinicie o computador com o pinpad no USB; se continuar, chame o suporte.');
       throw Error(code(last && last.body) === 'N404' ? 'Pinpad não encontrado em nenhuma porta. ' + hint : 'Não foi possível ativar o pinpad (' + (code(last && last.body) || (last && last.status)) + '). ' + hint);
     }
     // Garante o Slim ativado (Stone Code + pinpad). Chamado antes de cada cobrança.
@@ -118,12 +132,13 @@
       if (h.status === 200 && serial) return;
       const c = code(h.body);
       if (h.status !== 200 && c !== 'G002' && c !== 'N404' && !busyCode(c)) throw Error('Pinpad com problema (' + (c || h.status) + '). Nada foi cobrado. ' + hint);
-      // G999 que não passou esperando: ativa de novo (procura a porta do pinpad), como se o cabo tivesse trocado de entrada.
-      try { await activate(); const w = busyUntil - Date.now(); if (w > 0) { onStep && onStep('Pinpad conectado. Preparando para cobrar…'); await sleep(w); } }
-      catch (e) { serial = null; throw busyCode(c) ? Error('O pinpad não respondeu (' + c + '). Nada foi cobrado. Tire e recoloque o cabo USB do pinpad, espere 10 segundos e clique em Finalizar de novo.') : e; }
+      // Ativa (e confere com o Healthcheck). Só cobra com o AutoTEF confirmando que enxerga o pinpad.
+      await activate(onStep);
+      const w = busyUntil - Date.now(); if (w > 0) { onStep && onStep('Pinpad conectado. Preparando para cobrar…'); await sleep(w); }
     }
     // Inicialização manual (logon + carga de tabelas): força uma nova ativação do pinpad.
     const initialize = () => activate();
+    let failedChecks = 0;
     // Pinpad sumiu da porta (N404) ou erro indefinido (G999): a próxima cobrança ativa de novo e procura a porta.
     // Só "pinpad não encontrado" (N404) pede nova ativação. G999 é pinpad ocupado: reativar na hora piora (ele fica ocupado de novo).
     const lostPinpad = r => { if (r && r.status !== 200 && code(r.body) === 'N404') serial = null; };
@@ -207,14 +222,15 @@
         if (h.status !== 200) serial = null; // pinpad fora: quando voltar, precisa de nova ativação
         const was = state.status;
         if (was !== 'unknown') emit({ status: 'reconnecting', message: 'Reconectando o pinpad (carga de tabelas)…' });
-        try { const a = await activate(); emit({ status: 'ok', serial: a.serial, port: a.port, at: a.at, recovered: was !== 'unknown' && was !== 'ok' }); }
-        catch (e) { serial = null; emit({ status: 'off', message: e.message }); }
+        try { const a = await activate(); failedChecks = 0; emit({ status: 'ok', serial: a.serial, port: a.port, at: a.at, recovered: was !== 'unknown' && was !== 'ok' }); }
+        catch (e) { serial = null; failedChecks++; emit({ status: 'off', message: e.message }); }
       }
       async function tick() {
         if (stopped) return;
         const hidden = typeof document !== 'undefined' && document.hidden;
         if (!busy && !hidden && Date.now() >= busyUntil) { bg = check(); try { await bg; } catch { } finally { bg = null; } }
-        if (!stopped) timer = setTimeout(tick, state.status === 'ok' ? every : retryEvery);
+        // Sem pinpad: não fica ativando sem parar (Aquiraz teve 70 ativações): 15 s, depois 1 min, depois 3 min.
+        if (!stopped) timer = setTimeout(tick, state.status === 'ok' ? every : failedChecks <= 1 ? retryEvery : Math.min(retryEvery * (failedChecks <= 3 ? 4 : 12), 180000));
       }
       tick();
       return () => { stopped = true; clearTimeout(timer); };

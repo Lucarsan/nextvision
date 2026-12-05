@@ -27,7 +27,7 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
 .err{color:#B42318;font-size:14px;min-height:1em;margin:8px 0 0}.muted{color:var(--muted);font-size:13px}.hp{position:absolute;left:-9999px}
 .summary{background:var(--accent-soft);border-radius:14px;padding:12px 14px;font-size:15px;line-height:1.5}
 .ok{text-align:center;padding:26px 18px}.ok .big{width:64px;height:64px;border-radius:50%;background:#DCFCE7;color:var(--ok);display:grid;place-items:center;margin:0 auto 12px;font-size:32px}
-.foot{text-align:center;color:var(--muted);font-size:12px;margin-top:6px}.foot a{color:var(--muted)}
+.fee{margin:10px 0 0;font-size:15px;line-height:1.45}.fee b{font-size:17px}.foot{text-align:center;color:var(--muted);font-size:12px;margin-top:6px}.foot a{color:var(--muted)}
 [hidden]{display:none!important}
 </style></head><body><main>
 <header class="top" id="top"><span class="mark" id="mark">·</span><div><b id="storeName">Carregando…</b><span>Pedido de horário</span></div></header>
@@ -43,7 +43,9 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
   <section class="card"><h2><i>2</i>Serviço</h2><div class="chips" id="cols"></div>
     <div id="svcWrap" hidden><label>O que vai fazer? (opcional)</label><div class="chips" id="svcs"></div></div></section>
   <section class="card"><h2><i>3</i>Dia e horário</h2><div class="days" id="days"></div><p class="muted" id="dayInfo"></p><div class="times" id="times"></div></section>
-  <section class="card"><h2><i>4</i>Leva e traz</h2><div class="chips" id="tr"></div><div id="addrWrap" hidden><label for="addr">Endereço (rua, número, bairro, referência)</label><input id="addr" maxlength="300" autocomplete="street-address"></div>
+  <section class="card"><h2><i>4</i>Leva e traz</h2><div class="chips" id="tr"></div><div id="addrWrap" hidden><button type="button" class="btn ghost" id="gps" style="margin-top:12px">📍 Usar minha localização</button>
+    <label for="addr">Ou digite o endereço (rua, número e bairro, ou o CEP)</label><input id="addr" maxlength="300" autocomplete="street-address">
+    <p class="fee" id="fee"></p></div>
     <label for="notes">Alguma observação? (opcional)</label><textarea id="notes" rows="2" maxlength="300" placeholder="Ex.: ele é medroso; tem alergia a…"></textarea></section>
   <section class="card"><div class="summary" id="summary">Escolha o serviço, o dia e o horário.</div><p class="err" id="err" role="alert"></p><button class="btn" id="send" disabled>Pedir este horário</button>
     <p class="muted" style="margin-top:10px" id="howNote"></p></section>
@@ -60,7 +62,7 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
   const hour = t => t.endsWith(':00') ? +t.slice(0, 2) + 'h' : t.replace(':', 'h');
   const dow = iso => new Date(iso + 'T12:00:00').getDay(), dm = iso => iso.slice(8, 10) + '/' + iso.slice(5, 7);
   const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '');
-  const st = { col: '', svc: new Set(), date: '', time: '', tr: 'none' };
+  const st = { col: '', svc: new Set(), date: '', time: '', tr: 'none', geo: null, quote: null };
   let data = null;
   const wa = (n, text) => n ? 'https://wa.me/' + (String(n).length <= 11 ? '55' : '') + n + (text ? '?text=' + encodeURIComponent(text) : '') : '';
   // Volta com os dados já preenchidos (mesmo aparelho).
@@ -99,11 +101,37 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
     $('times').innerHTML = times.map(t => `<button type="button" class="time${st.time === t ? ' on' : ''}" data-time="${t}">${t}</button>`).join('');
     $('tr').innerHTML = [['none', 'Eu levo e busco'], ['pickup', 'Buscar em casa'], ['dropoff', 'Entregar em casa'], ['both', 'Buscar e entregar']].map(([k, l]) => `<button type="button" class="chip${st.tr === k ? ' on' : ''}" data-tr="${k}">${l}</button>`).join('');
     $('addrWrap').hidden = st.tr === 'none';
+    drawFee();
     const col = data.columns.find(c => c.key === st.col);
     const svcNames = data.services.filter(s => st.svc.has(s.id)).map(s => s.name);
-    $('summary').innerHTML = st.col && st.date && st.time ? `<b>${safe(svcNames.join(' + ') || col.name)}</b> · ${DOWL[dow(st.date)]}, ${dm(st.date)} às ${hour(st.time)}${st.tr !== 'none' ? ' · com leva e traz' : ''}` : 'Escolha o serviço, o dia e o horário.';
+    const legs = st.tr === 'both' && st.quote?.per_leg ? 2 : 1, fee = st.tr !== 'none' && st.quote?.per_leg_cents != null ? st.quote.per_leg_cents * legs : null;
+    $('summary').innerHTML = st.col && st.date && st.time ? `<b>${safe(svcNames.join(' + ') || col.name)}</b> · ${DOWL[dow(st.date)]}, ${dm(st.date)} às ${hour(st.time)}${st.tr !== 'none' ? ' · leva e traz' + (fee != null ? ' ' + brl(fee) : ' (taxa a combinar)') : ''}` : 'Escolha o serviço, o dia e o horário.';
     $('send').disabled = !(st.col && st.date && st.time);
   }
+  // Taxa do leva e traz: pela localização do celular ou pelo endereço; cada trecho cobra (buscar e entregar = 2).
+  function drawFee() {
+    const box = $('fee'); if (!box || st.tr === 'none') return;
+    const q = st.quote, legs = st.tr === 'both' && q?.per_leg ? 2 : 1;
+    box.innerHTML = q === 'loading' ? 'Calculando a distância…' : q?.error ? `<span style="color:#B42318">${safe(q.error)}</span>` : q?.per_leg_cents != null
+      ? `Distância: ${String(q.km).replace('.', ',')} km${st.geo ? ' (pela sua localização)' : ''}<br>Leva e traz: <b>${brl(q.per_leg_cents * legs)}</b>${legs > 1 ? ` <span class="muted">(${brl(q.per_leg_cents)} cada trecho: buscar e entregar)</span>` : st.tr === 'both' ? ' <span class="muted">(buscar e entregar)</span>' : ''}` : '';
+  }
+  let qTimer;
+  async function quote() {
+    const addr = $('addr').value.trim(); if (!st.geo && addr.length < 6) { st.quote = null; draw(); return; }
+    st.quote = 'loading'; drawFee();
+    try {
+      const r = await fetch('/api/public/agenda/' + encodeURIComponent(slug) + '/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(st.geo ? st.geo : { address: addr }) });
+      const d = await r.json().catch(() => ({})); st.quote = r.ok ? d : { error: d.error || 'Não deu para calcular agora. A loja combina a taxa com você.' };
+    } catch { st.quote = { error: 'Sem conexão para calcular a taxa.' }; }
+    draw();
+  }
+  $('addr').addEventListener('input', () => { st.geo = null; clearTimeout(qTimer); qTimer = setTimeout(quote, 900); });
+  $('gps').addEventListener('click', () => {
+    if (!navigator.geolocation) { st.quote = { error: 'Este celular não liberou a localização. Digite o endereço.' }; drawFee(); return; }
+    st.quote = 'loading'; drawFee();
+    navigator.geolocation.getCurrentPosition(p => { st.geo = { lat: p.coords.latitude, lng: p.coords.longitude }; $('gps').textContent = '📍 Localização do celular usada'; quote(); },
+      () => { st.quote = { error: 'Não deu para pegar a localização. Digite o endereço.' }; drawFee(); }, { enableHighAccuracy: true, timeout: 12000 });
+  });
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-col],[data-svc],[data-day],[data-time],[data-tr]'); if (!b || !data) return;
     if (b.dataset.col) { st.col = b.dataset.col; st.time = ''; }
@@ -111,18 +139,19 @@ input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;b
     if (b.dataset.day) { st.date = b.dataset.day; st.time = ''; }
     if (b.dataset.time) st.time = b.dataset.time;
     if (b.dataset.tr) st.tr = b.dataset.tr;
+    if (b.dataset.tr && st.tr !== 'none' && !st.quote && (st.geo || $('addr').value.trim().length >= 6)) quote();
     draw();
     if (b.dataset.day) $('times').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   });
   $('form').addEventListener('submit', async e => {
     e.preventDefault(); const err = $('err'); err.textContent = '';
     const body = { name: $('name').value.trim(), phone: $('phone').value.trim(), pet_name: $('pet').value.trim(), column_key: st.col, service_ids: [...st.svc], date: st.date, time: st.time,
-      transport: st.tr, address: st.tr === 'none' ? '' : $('addr').value.trim(), notes: $('notes').value.trim() };
+      transport: st.tr, address: st.tr === 'none' ? '' : ($('addr').value.trim() || (st.geo ? 'Localização enviada pelo celular' : '')), notes: $('notes').value.trim(), ...(st.tr !== 'none' && st.geo ? st.geo : {}) };
     if (e.target.website.value) return;
     if (body.name.length < 2) return void (err.textContent = 'Informe seu nome.');
     if (body.phone.replace(/\D/g, '').length < 10) return void (err.textContent = 'Informe o WhatsApp com DDD.');
     if (!body.pet_name) return void (err.textContent = 'Informe o nome do pet.');
-    if (st.tr !== 'none' && body.address.length < 5) return void (err.textContent = 'Informe o endereço para o leva e traz.');
+    if (st.tr !== 'none' && !st.geo && body.address.length < 5) return void (err.textContent = 'Informe o endereço (ou use sua localização) para o leva e traz.');
     $('send').disabled = true;
     try {
       const r = await fetch('/api/public/agenda/' + encodeURIComponent(slug) + '/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

@@ -271,3 +271,4 @@ a.nv-button{text-decoration:none}
 .fp-ag-online{border:1px solid var(--nv-border);border-radius:12px;padding:10px 12px;margin-top:6px}.fp-ag-linkbox{display:flex;gap:8px;align-items:center;margin-bottom:4px}.fp-ag-linkbox input{flex:1}.fp-ag-online-on{font-size:14px;color:var(--nv-ink)}
 .fp-ag-hover{position:absolute;left:2px;right:2px;border:2px solid #F25C1F;background:#FFF1EAcc;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#C2410C;pointer-events:none;z-index:0;box-sizing:border-box}.fp-ag-col:hover{background-color:transparent}
 .fp-ag-ev>*{flex-shrink:0}
+.fp-ag-quote{font-size:14px;margin:6px 0;min-height:1em}.fp-ag-fees .fp-ag-row2{margin:0}

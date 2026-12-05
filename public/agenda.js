@@ -221,9 +221,10 @@
     const st = existing ? {
       customer: null, pet: null, petName: existing.pet_name, column: existing.column_key, colTouched: true, date: existing.date, time: existing.time,
       duration: existing.duration_min, services: (existing.services || []).map(s => ({ ...s })), notes: existing.notes || '',
-      package_id: existing.package_id || null, transport: existing.transport || 'none', pickup: existing.pickup_time || '', dropoff: existing.dropoff_time || '', address: existing.address || '', every: 0, count: 4
+      package_id: existing.package_id || null, transport: existing.transport || 'none', pickup: existing.pickup_time || '', dropoff: existing.dropoff_time || '', address: existing.address || '', every: 0, count: 4,
+      km: existing.transport_km ?? null, leg: (existing.services || []).find(x => x.fee)?.price_cents ?? null
     } : { customer: null, pet: null, petName: pre.pet_name || '', column: pre.column || '', colTouched: !!pre.column, date: pre.date || cur, time: pre.time || '', duration: settings.default_duration, services: [], notes: '',
-      package_id: null, transport: 'none', pickup: '', dropoff: '', address: '', every: 0, count: 4 };
+      package_id: null, transport: 'none', pickup: '', dropoff: '', address: '', every: 0, count: 4, km: null, leg: null };
     const custId = existing?.customer_id || pre.customer_id;
     if (custId) { try { st.customer = await api('/agenda/customers/' + custId); } catch { /* cliente excluído */ } }
     if (st.customer) st.pet = st.customer.pets.find(p => p.id === (existing?.pet_id || pre.pet_id)) || st.customer.pets.find(p => norm(p.name) === norm(st.petName)) || (st.customer.pets.length === 1 && !st.petName ? st.customer.pets[0] : null);
@@ -357,11 +358,35 @@
       if (st.transport !== 'none') { if (!st.pickup && t0 != null && ['pickup', 'both'].includes(st.transport)) st.pickup = hhmm(Math.max(0, t0 - 30)); if (!st.dropoff && t0 != null && ['dropoff', 'both'].includes(st.transport)) st.dropoff = hhmm(Math.min(23 * 60 + 30, t0 + st.duration)); if (!st.address) st.address = st.customer?.address || ''; }
       box.innerHTML = `<div class="fp-ag-chips">${[['none', 'Não'], ['pickup', 'Só buscar'], ['dropoff', 'Só entregar'], ['both', 'Buscar e entregar']].map(([k, l]) => `<button type="button" class="fp-ag-chip${st.transport === k ? ' on' : ''}" data-ag-tr="${k}"><b>${l}</b></button>`).join('')}</div>
         ${st.transport !== 'none' ? `<div class="fp-ag-row2">${['pickup', 'both'].includes(st.transport) ? `<label class="nv-field">Buscar às<input type="time" id="fpAgPick" value="${st.pickup}"></label>` : ''}${['dropoff', 'both'].includes(st.transport) ? `<label class="nv-field">Entregar às<input type="time" id="fpAgDrop" value="${st.dropoff}"></label>` : ''}</div>
-          <input id="fpAgAddr" maxlength="300" placeholder="Endereço (rua, número, bairro, referência)" value="${safe(st.address)}"><small class="nv-help">A taxa do táxi pet entra como serviço (ex.: "Taxi pet 1km até 2km").</small>` : ''}`;
-      box.querySelectorAll('[data-ag-tr]').forEach(b => b.onclick = () => { st.transport = b.dataset.agTr; if (st.transport === 'none') { st.pickup = ''; st.dropoff = ''; } drawTr(); });
+          <input id="fpAgAddr" maxlength="300" placeholder="Endereço com número e bairro (ou CEP)" value="${safe(st.address)}">
+          <div class="fp-ag-row2"><input id="fpAgPin" maxlength="500" placeholder="Ou cole o pin / localização que o tutor mandou no WhatsApp"><button type="button" class="nv-button secondary fp-ag-sm" id="fpAgQuote">Calcular taxa</button></div>
+          <div id="fpAgQuoteOut" class="fp-ag-quote">${st.km != null ? quoteText() : ''}</div>` : ''}`;
+      box.querySelectorAll('[data-ag-tr]').forEach(b => b.onclick = () => { st.transport = b.dataset.agTr; if (st.transport === 'none') { st.pickup = ''; st.dropoff = ''; st.km = null; st.leg = null; } applyFees(); drawTr(); if (st.transport !== 'none' && st.km == null && (st.address || st.customer?.id)) calcQuote(); });
+      $('fpAgQuote')?.addEventListener('click', () => calcQuote(true));
+      if ($('fpAgAddr')) $('fpAgAddr').onchange = () => calcQuote();
       if ($('fpAgPick')) $('fpAgPick').onchange = e => { st.pickup = e.target.value; };
       if ($('fpAgDrop')) $('fpAgDrop').onchange = e => { st.dropoff = e.target.value; };
       if ($('fpAgAddr')) $('fpAgAddr').oninput = e => { st.address = e.target.value; };
+    }
+    // Taxa do leva e traz: distância de carro da loja até o tutor e valor por trecho (buscar e entregar = 2 trechos).
+    function quoteText() { const legs = st.transport === 'both' && st.perLeg ? 2 : 1; return `<b>${String(st.km).replace('.', ',')} km</b>${st.approx ? ' (aprox.)' : ''} · ${st.leg != null ? (legs > 1 ? `${brl(st.leg)} por trecho · <b>${brl(st.leg * legs)}</b> buscar e entregar` : `taxa <b>${brl(st.leg)}</b>${st.transport === 'both' ? ' (buscar e entregar)' : ''}`) : 'sem faixa na tabela'}${st.geoSource === 'gps' ? ' · localização do celular' : st.geoSource === 'pin' ? ' · pelo pin' : ''}`; }
+    function applyFees() {
+      st.services = st.services.filter(x => !x.fee);
+      if (st.transport === 'none' || st.km == null || st.leg == null) { drawSvc(); return; }
+      const k = String(st.km).replace('.', ',') + ' km';
+      if (st.transport === 'both' && st.perLeg) { st.services.push({ name: `Leva e traz · buscar (${k})`, price_cents: st.leg, fee: true }); st.services.push({ name: `Leva e traz · entregar (${k})`, price_cents: st.leg, fee: true }); }
+      else st.services.push({ name: `Leva e traz · ${{ pickup: 'buscar', dropoff: 'entregar', both: 'buscar e entregar' }[st.transport]} (${k})`, price_cents: st.leg, fee: true });
+      drawSvc();
+    }
+    async function calcQuote(manual) {
+      const out = $('fpAgQuoteOut'); if (!out) return;
+      const pin = $('fpAgPin')?.value.trim(); st.address = $('fpAgAddr')?.value.trim() ?? st.address;
+      if (!pin && !st.address && !st.customer?.id) { if (manual) out.innerHTML = '<span class="fp-ag-danger">Digite o endereço ou cole o pin.</span>'; return; }
+      out.textContent = 'Calculando a distância…';
+      try {
+        const r = await api('/agenda/transport-quote', 'POST', { ...(st.customer?.id ? { customer_id: st.customer.id } : {}), ...(st.address ? { address: st.address } : {}), ...(pin ? { pin } : {}) });
+        st.km = r.km; st.leg = r.per_leg_cents; st.perLeg = !!r.per_leg; st.approx = r.approx; st.geoSource = r.source; applyFees(); if ($('fpAgQuoteOut')) $('fpAgQuoteOut').innerHTML = quoteText();
+      } catch (e) { st.km = null; st.leg = null; applyFees(); if ($('fpAgQuoteOut')) $('fpAgQuoteOut').innerHTML = `<span class="fp-ag-danger">${safe(e.message)}</span> A taxa pode ser lançada à mão como serviço.`; }
     }
     function drawRep() {
       const box = $('fpAgRep'); if (!box) return;
@@ -390,9 +415,10 @@
           st.pet = same || await api('/customers/' + st.customer.id + '/pets', 'POST', { name: st.petName.trim() }).catch(() => null);
         }
         const body = { customer_id: st.customer.id, pet_id: st.pet?.id || null, pet_name: (st.pet?.name || st.petName || '').trim(), column_key: st.column, date: st.date, time: st.time,
-          duration_min: st.duration, services: st.services.map(s => ({ catalog_id: s.catalog_id || null, name: s.name, price_cents: s.price_cents ?? null, pkg: !!(st.package_id && s.pkg) })), notes: st.notes,
+          duration_min: st.duration, services: st.services.map(s => ({ catalog_id: s.catalog_id || null, name: s.name, price_cents: s.price_cents ?? null, pkg: !!(st.package_id && s.pkg && !s.fee), ...(s.fee ? { fee: true } : {}) })), notes: st.notes,
           package_id: st.package_id || null, transport: st.transport, pickup_time: st.transport !== 'none' && ['pickup', 'both'].includes(st.transport) ? st.pickup || null : null,
-          dropoff_time: st.transport !== 'none' && ['dropoff', 'both'].includes(st.transport) ? st.dropoff || null : null, address: st.transport !== 'none' ? (st.address || '').trim() : '' };
+          dropoff_time: st.transport !== 'none' && ['dropoff', 'both'].includes(st.transport) ? st.dropoff || null : null, address: st.transport !== 'none' ? (st.address || '').trim() : '',
+          transport_km: st.transport !== 'none' ? st.km : null };
         if (!existing && st.every) body.repeat = { every_days: st.every, count: st.count };
         const saved = existing ? await api('/appointments/' + existing.id, 'PATCH', body) : await api('/appointments', 'POST', body);
         $('editorDialog').close();
@@ -562,6 +588,13 @@
           <label class="nv-field">Intervalo<select name="slot">${[15, 20, 30, 60].map(v => `<option value="${v}"${s.slot === v ? ' selected' : ''}>${v} min</option>`).join('')}</select></label>
           <label class="nv-field">Duração padrão<select name="dur">${[30, 60, 90, 120, 180].map(v => `<option value="${v}"${s.default_duration === v ? ' selected' : ''}>${v} min</option>`).join('')}</select></label></div>
         <h3>Dias fechados</h3><div class="fp-ag-chips">${DOW3.map((l, i) => `<label class="fp-ag-chip"><input type="checkbox" data-ag-closed="${i}" ${s.closed_weekdays.includes(i) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+        <h3>Taxa do leva e traz</h3><p class="nv-help">Pela distância de carro, da loja até o tutor.</p>
+        <div class="fp-ag-chips"><label class="fp-ag-chip"><input type="radio" name="per_leg" value="0" ${s.transport_fees.per_leg ? '' : 'checked'}> Uma taxa por atendimento (vale para buscar e entregar)</label><label class="fp-ag-chip"><input type="radio" name="per_leg" value="1" ${s.transport_fees.per_leg ? 'checked' : ''}> Cobrar cada trecho (buscar e entregar = 2 taxas)</label></div>
+        <div class="fp-ag-fees">${s.transport_fees.tiers.map((t, i) => `<div class="fp-ag-row2"><label class="nv-field">Até (km)<input data-ag-fkm="${i}" inputmode="decimal" value="${String(t.up_to_km).replace('.', ',')}"></label><label class="nv-field">Taxa (R$)<input data-ag-fval="${i}" inputmode="decimal" value="${(t.cents / 100).toFixed(2).replace('.', ',')}"></label><button type="button" class="nv-button secondary fp-ag-sm" data-ag-fdel="${i}">Tirar</button></div>`).join('')}</div>
+        <button type="button" class="nv-button secondary fp-ag-sm" data-ag-fadd>+ Faixa</button>
+        <div class="fp-ag-row2"><label class="nv-field">Acima da última faixa: + R$ por km a mais<input name="per_km" inputmode="decimal" value="${((s.transport_fees.per_km_cents || 0) / 100).toFixed(2).replace('.', ',')}"></label>
+          <label class="nv-field">Taxa máxima (R$, opcional)<input name="max_fee" inputmode="decimal" placeholder="sem teto" value="${s.transport_fees.max_cents ? (s.transport_fees.max_cents / 100).toFixed(2).replace('.', ',') : ''}"></label>
+          <label class="nv-field">Localização da loja (link do Google Maps, opcional)<input name="store_pin" maxlength="500" placeholder="${s.store_geo ? 'Já localizada' + (s.store_geo.source === 'pin' ? ' pelo pin' : ' pelo endereço') + ' · cole outro link para trocar' : 'Cole o link para mais precisão'}"></label></div>
         <h3>Link para o tutor pedir horário</h3>
         <label class="fp-ag-check fp-ag-online-on"><input type="checkbox" name="on_enabled" ${s.online.enabled ? 'checked' : ''}> O tutor marca o horário pelo link da loja</label>
         <div class="fp-ag-online"${s.online.enabled ? '' : ' hidden'}>
@@ -578,6 +611,10 @@
       const f = $('fpAgSet');
       f.elements.on_enabled.onchange = e => { f.querySelector('.fp-ag-online').hidden = !e.target.checked; };
       $('fpAgLinkCopy').onclick = async ev => { try { await navigator.clipboard.writeText($('fpAgLink').value); ev.target.textContent = 'Copiado'; } catch { $('fpAgLink').select(); } };
+      const money = v => { const n = parseFloat(String(v).replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? Math.round(n * 100) : 0; };
+      const readFees = () => { s.transport_fees.tiers = [...f.querySelectorAll('[data-ag-fkm]')].map(i => ({ up_to_km: parseFloat(i.value.replace(',', '.')) || 0, cents: money(f.querySelector(`[data-ag-fval="${i.dataset.agFkm}"]`).value) })); s.transport_fees.per_km_cents = money(f.elements.per_km.value); };
+      f.querySelector('[data-ag-fadd]').onclick = () => { read(); readFees(); const last = s.transport_fees.tiers[s.transport_fees.tiers.length - 1]; s.transport_fees.tiers.push({ up_to_km: (last?.up_to_km || 0) + 1, cents: last?.cents || 0 }); draw(); };
+      f.querySelectorAll('[data-ag-fdel]').forEach(b => b.onclick = () => { read(); readFees(); if (s.transport_fees.tiers.length > 1) s.transport_fees.tiers.splice(+b.dataset.agFdel, 1); draw(); });
       const read = () => { f.querySelectorAll('[data-ag-cname]').forEach(i => { s.columns[+i.dataset.agCname].name = i.value; }); f.querySelectorAll('[data-ag-ccap]').forEach(i => { const v = parseInt(i.value, 10); s.columns[+i.dataset.agCcap].capacity = v > 0 ? v : null; }); };
       f.querySelector('[data-ag-cadd]')?.addEventListener('click', () => { read(); s.columns.push({ key: '', name: '', capacity: null }); draw(); $('fpAgSet').querySelector(`[data-ag-cname="${s.columns.length - 1}"]`).focus(); });
       f.querySelectorAll('[data-ag-cdel]').forEach(b => b.onclick = () => { read(); const c = s.columns[+b.dataset.agCdel]; if (c.key && appts.some(a => a.column_key === c.key) && !confirm(`Há agendamentos em "${c.name}". Tirar a coluna mesmo assim? Eles ficam guardados, mas fora da grade.`)) return; s.columns.splice(+b.dataset.agCdel, 1); draw(); });
@@ -590,6 +627,9 @@
           closed_weekdays: [...f.querySelectorAll('[data-ag-closed]:checked')].map(i => +i.dataset.agClosed),
           online: { enabled: f.elements.on_enabled.checked, columns: [...f.querySelectorAll('[data-ag-oncol]:checked')].map(i => i.dataset.agOncol).filter(k => cols.some(c => c.key === k)),
             capacity: Math.max(1, num('on_cap', 2)), notice_hours: Math.max(0, num('on_notice', 2)), days: Math.max(1, num('on_days', 14)), until: f.elements.on_until.value || '', auto: f.querySelector('[name="on_auto"]:checked')?.value !== '0' } };
+        readFees(); body.transport_fees = { tiers: s.transport_fees.tiers.filter(t => t.up_to_km > 0).sort((a, b) => a.up_to_km - b.up_to_km), per_km_cents: s.transport_fees.per_km_cents,
+          per_leg: f.querySelector('[name="per_leg"]:checked')?.value === '1', max_cents: f.elements.max_fee.value.trim() ? money(f.elements.max_fee.value) || null : null };
+        if (f.elements.store_pin.value.trim()) body.store_pin = f.elements.store_pin.value.trim();
         if (body.online.enabled && !body.online.columns.length) { $('fpAgSetErr').textContent = 'Escolha ao menos uma coluna para o link.'; return; }
         try { settings = await api('/agenda/settings', 'PATCH', body); $('editorDialog').close(); feedback('Agenda configurada.'); if (activeView === 'agenda' && aliveRef()) await refresh(); }
         catch (error) { $('fpAgSetErr').textContent = error.message; }

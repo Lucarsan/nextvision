@@ -103,35 +103,64 @@
   }
 
   // ---------- Banho em dia: quantos animais estão há X dias sem banho ----------
-  const BATH_GROUPS = [['ok', 'Em dia', 'até 14 dias', d => d <= 14], ['15', '15 a 20 dias', 'sem banho', d => d >= 15 && d <= 20], ['21', '21 a 30 dias', 'sem banho', d => d >= 21 && d <= 30], ['30', 'Mais de 30 dias', 'sem banho', d => d > 30]];
+  // Faixas da mais atrasada para a mais recente; "em dia" fica por último.
+  const BATH_GROUPS = [['30', 'Mais de 30 dias', d => d > 30], ['21', '21 a 30 dias', d => d >= 21 && d <= 30], ['15', '15 a 20 dias', d => d >= 15 && d <= 20], ['ok', 'Em dia', d => d <= 14]];
   let baths = null, bathGroup = '';
-  const bathKey = r => 'fpBathWarned:' + r.customer_id + ':' + norm(r.pet_name);
-  const warnedAt = r => { try { return localStorage.getItem(bathKey(r)) || ''; } catch { return ''; } };
+  const bathMsg = r => `Olá, ${String(r.customer_name || '').trim().split(' ')[0]}! Aqui é da ${storeSettings.name || 'loja'}. Já faz ${r.days} dias do último banho do(a) ${r.pet_name}. Vamos agendar o próximo?`;
+  const bathRow = i => baths?.pets[i];
   function bathCard() {
     if (!baths || !baths.pets.length) return '';
-    const list = baths.pets, by = g => list.filter(r => g[3](r.days));
-    if (!bathGroup) bathGroup = ([...BATH_GROUPS].reverse().find(g => g[0] !== 'ok' && by(g).length) || BATH_GROUPS[0])[0];
+    const list = baths.pets, count = g => list.filter(r => g[2](r.days)).length;
+    if (!bathGroup || !BATH_GROUPS.some(g => g[0] === bathGroup)) bathGroup = (BATH_GROUPS.find(g => g[0] !== 'ok' && count(g)) || BATH_GROUPS[3])[0];
     const back = list.filter(r => r.baths > 1), gap = back.length ? Math.round(back.reduce((s, r) => s + (new Date(r.last_bath) - new Date(r.first_bath)) / 864e5 / (r.baths - 1), 0) / back.length) : 0;
-    const tiles = BATH_GROUPS.map(g => { const n = by(g).length; return `<button type="button" class="fp-bath-tile fp-bath-${g[0]}${bathGroup === g[0] ? ' on' : ''}" data-bath-group="${g[0]}"><strong>${n}</strong><span>${g[0] === 'ok' ? 'em dia' : n === 1 ? 'animal' : 'animais'}</span><small>${g[0] === 'ok' ? 'banho há até 14 dias' : g[1].toLowerCase() + ' sem banho'}</small></button>`; }).join('');
+    const tiles = BATH_GROUPS.map(g => { const n = count(g); return `<button type="button" class="fp-bath-tile fp-bath-${g[0]}${bathGroup === g[0] ? ' on' : ''}" data-bath-group="${g[0]}"><span class="fp-bath-range">${g[1]}</span><span class="fp-bath-sub">${g[0] === 'ok' ? 'banho há até 14 dias' : 'sem banho'}</span><strong>${n}</strong><small>${n === 1 ? 'animal' : 'animais'}</small></button>`; }).join('');
     return `<section class="nv-card"><div class="nv-heading"><h2>Banho em dia</h2><span class="nv-help">${list.length} animais com banho na loja desde ${dmy(String(baths.since).slice(0, 10))}</span></div>
       <div class="fp-bath-tiles">${tiles}</div>
-      <p class="nv-help">${back.length ? `${back.length} animais já voltaram para outro banho; em média, voltam a cada ${gap} dias. ` : ''}Contamos o último atendimento com banho de cada animal. ${baths.registered > list.length ? `Os outros ${baths.registered - list.length} animais cadastrados ainda não tomaram banho registrado no sistema.` : ''}</p>
+      <p class="nv-help">${back.length ? `${back.length} animais já voltaram para outro banho; em média, voltam a cada ${gap} dias. ` : ''}Conta o último atendimento com banho de cada animal.${baths.registered > list.length ? ` Os outros ${baths.registered - list.length} animais cadastrados ainda não têm banho registrado no sistema.` : ''}</p>
       <div id="fpBathList"></div></section>`;
   }
   function drawBath() {
     const box = $('fpBathList'); if (!box || !baths) return;
-    const g = BATH_GROUPS.find(x => x[0] === bathGroup) || BATH_GROUPS[0], list = baths.pets.filter(r => g[3](r.days));
-    if (!list.length) { box.innerHTML = '<p class="nv-help">Nenhum animal nesta faixa.</p>'; return; }
-    const store = storeSettings.name || 'a loja';
-    box.innerHTML = `<div class="fp-due-list">${list.map(r => {
-      const text = `Olá, ${String(r.customer_name || '').split(' ')[0]}! Aqui é da ${store}. Já faz ${r.days} dias do último banho do(a) ${r.pet_name}. Vamos agendar o próximo?`;
-      const wa = g[0] === 'ok' ? '' : waLink(r.customer_phone, text), w = warnedAt(r);
+    const g = BATH_GROUPS.find(x => x[0] === bathGroup) || BATH_GROUPS[0], late = g[0] !== 'ok';
+    const idx = baths.pets.map((r, i) => i).filter(i => g[2](baths.pets[i].days));
+    if (!idx.length) { box.innerHTML = '<p class="nv-help">Nenhum animal nesta faixa.</p>'; return; }
+    const todo = idx.filter(i => !baths.pets[i].warned_at && waLink(baths.pets[i].customer_phone, 'x')).length;
+    const head = late ? `<div class="fp-bath-bar"><b>${g[1]} sem banho</b><span class="nv-help">${idx.length - todo} de ${idx.length} avisados</span>${todo ? '<button type="button" class="nv-button fp-whats fp-bath-btn" data-bath-next>Enviar próximo</button>' : ''}</div>` : `<div class="fp-bath-bar"><b>Em dia</b><span class="nv-help">banho nos últimos 14 dias</span></div>`;
+    box.innerHTML = head + `<div class="fp-due-list">${idx.map(i => {
+      const r = baths.pets[i], wa = late && waLink(r.customer_phone, 'x');
       const name = r.pet_id ? `<button type="button" class="fp-linkbtn" data-open-pet="${safe(r.pet_id)}">${safe(r.pet_name)}</button>` : safe(r.pet_name);
-      return `<article class="fp-due-row"><div><strong>${name}</strong> · <span class="fp-due fp-due-${r.days > 20 ? 'late' : r.days >= 15 ? 'soon' : 'ok'}">${r.days === 0 ? 'banho hoje' : `há ${r.days} ${r.days === 1 ? 'dia' : 'dias'}`}</span> <small>último banho ${dmy(String(r.last_bath).slice(0, 10))} · ${r.baths} ${r.baths === 1 ? 'banho' : 'banhos'} na loja</small><br><small>${safe(r.customer_name)}${r.customer_phone ? ' · ' + safe(r.customer_phone) : ''}${w ? ' · avisado em ' + dmy(w) : ''}</small></div>
-        <div class="nv-row">${wa ? `<a class="nv-button secondary" href="${safe(wa)}" target="_blank" rel="noopener" data-bath-warn="${safe(bathKey(r))}">${w ? 'Avisar de novo' : 'WhatsApp'}</a>` : ''}</div></article>`;
+      const days = `<span class="fp-bath-days fp-bath-days-${r.days > 30 ? '30' : r.days >= 21 ? '21' : r.days >= 15 ? '15' : 'ok'}">${r.days === 0 ? 'banho hoje' : `${r.days} ${r.days === 1 ? 'dia' : 'dias'}`}</span>`;
+      return `<article class="fp-due-row fp-bath-row${r.warned_at ? ' sent' : ''}">${days}<div><strong>${name}</strong> <small>${safe([r.species, r.breed].filter(Boolean).join(' · '))}</small><br><small>${safe(r.customer_name)}${r.customer_phone ? ' · ' + safe(r.customer_phone) : ' · sem WhatsApp'} · último banho ${dmy(String(r.last_bath).slice(0, 10))} · ${r.baths} ${r.baths === 1 ? 'banho' : 'banhos'} na loja</small>
+        ${late ? `<details><summary>Ver mensagem</summary><pre class="fp-bath-pre">${safe(bathMsg(r))}</pre></details>` : ''}</div>
+        ${late ? `<div class="nv-row">${r.warned_at ? `<span class="fp-bath-warned">Avisado ${dmy(String(r.warned_at).slice(0, 10))}</span>` : ''}<button type="button" class="nv-button secondary fp-bath-btn" data-bath-copy="${i}">Copiar</button>${r.warned_at ? '' : `<button type="button" class="nv-button secondary fp-bath-btn" data-bath-done="${i}" title="Marcar como avisado (já mandou pelo WhatsApp)">Já enviei</button>`}${wa ? `<button type="button" class="nv-button ${r.warned_at ? 'secondary' : 'fp-whats'} fp-bath-btn" data-bath-send="${i}">${r.warned_at ? 'Reenviar' : 'Enviar'}</button>` : ''}</div>` : ''}</article>`;
     }).join('')}</div>`;
-    box.querySelectorAll('[data-bath-warn]').forEach(a => a.addEventListener('click', () => { try { localStorage.setItem(a.dataset.bathWarn, today()); } catch {} setTimeout(drawBath, 300); }));
   }
+  async function bathMark(r) {
+    const m = await api('/pets/bath-status/sent', 'POST', { customer_id: r.customer_id, pet_name: r.pet_name }); r.warned_at = m.created_at; drawBath();
+  }
+  function bathSend(r) {
+    const w = window.open(waLink(r.customer_phone, bathMsg(r)), '_blank'); if (w) w.opener = null;
+    return bathMark(r);
+  }
+  async function bathCopy(r, btn) {
+    let ok = false;
+    try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(bathMsg(r)); ok = true; } } catch { ok = false; }
+    if (!ok) { const t = document.createElement('textarea'); t.value = bathMsg(r); t.style.cssText = 'position:fixed;left:-9999px'; document.body.append(t); t.select(); try { ok = document.execCommand('copy'); } catch { ok = false; } t.remove(); }
+    if (ok) { feedback('Mensagem copiada. Cole no WhatsApp do tutor e depois clique em "Já enviei".'); btn.textContent = 'Copiada'; setTimeout(() => { btn.textContent = 'Copiar'; }, 2500); }
+    else feedback('Não foi possível copiar. Abra "Ver mensagem", selecione o texto e copie.', true);
+  }
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-bath-send],[data-bath-copy],[data-bath-done],[data-bath-next]'); if (!b || !baths) return;
+    try {
+      if (b.dataset.bathNext !== undefined) {
+        const g = BATH_GROUPS.find(x => x[0] === bathGroup);
+        const r = baths.pets.find(x => g[2](x.days) && !x.warned_at && waLink(x.customer_phone, 'x'));
+        if (r) await bathSend(r);
+      } else if (b.dataset.bathSend) await bathSend(bathRow(+b.dataset.bathSend));
+      else if (b.dataset.bathCopy) await bathCopy(bathRow(+b.dataset.bathCopy), b);
+      else if (b.dataset.bathDone) { b.disabled = true; await bathMark(bathRow(+b.dataset.bathDone)); }
+    } catch (error) { b.disabled = false; feedback(error.message, true); }
+  });
   function dueList(due) {
     if (!due.length) return '<p class="nv-help">Nenhum retorno vencido ou nos próximos 30 dias.</p>';
     const store = storeSettings.name || 'a loja';

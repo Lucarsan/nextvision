@@ -26,7 +26,7 @@ function setup(script) {
     if (m) return { id: m[1], ...interpretSlim(body.kind, body.http, body.body) };
     throw Error('rota inesperada ' + path);
   };
-  const tef = ctx.window.FpTef({ mode: 'production', stone_code: '137491539', partner_name: 'FICOUPRONTO 1.0', delays: { settle: 30, settleOk: 5, retry: 10, quickFail: 5000 } }, api);
+  const tef = ctx.window.FpTef({ mode: 'production', stone_code: '137491539', partner_name: 'FICOUPRONTO 1.0', delays: { settle: 30, settleOk: 5, retry: 10, quickFail: 5000, afterActivate: 5 } }, api);
   return { tef, calls, txs };
 }
 const ACT = [200, { stoneCode: '137491539', serialNumber: '242716927011379338133077', connectionName: 'COM3' }];
@@ -147,4 +147,23 @@ test('vigia não roda no meio de uma cobrança', async () => {
   stop();
   // A própria cobrança faz 1 healthcheck (ready); a vigia não pode somar outros nesse meio-tempo.
   assert.ok(hcDuringPay <= 1, 'healthchecks durante a cobrança: ' + hcDuringPay);
+});
+
+// Aquiraz, 05/12/2026: G999 na cobrança NÃO pode levar a uma nova ativação seguida de cobrança (o G999 se repetia).
+test('G999 na cobrança: espera e tenta de novo sem reativar o pinpad', async () => {
+  let acts = 0, lastAct = 0, payAfterAct = [];
+  const { tef, calls } = setup((path, n) => {
+    if (path === '/api/Healthcheck') return [200, {}];
+    if (path === '/api/Activate') { acts++; lastAct = Date.now(); return ACT; }
+    if (path === '/api/Pay') { payAfterAct.push(Date.now() - lastAct); return n === 1 ? G999 : OK; }
+  });
+  const steps = [];
+  const r = await tef.payCard('debit', 900, 1, t => steps.push(t));
+  assert.equal(r.status, 'approved');
+  assert.equal(acts, 1, 'ativou só uma vez');
+  assert.ok(steps.includes('Pinpad conectado. Preparando para cobrar…'), 'a 1ª cobrança esperou o pinpad depois da ativação: ' + steps.join(' | '));
+  assert.equal(calls.filter(c => c === '/api/Pay').length, 2);
+  // Próxima venda: sem nova ativação.
+  await tef.payCard('debit', 900, 1);
+  assert.equal(acts, 1);
 });

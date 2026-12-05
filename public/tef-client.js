@@ -9,14 +9,18 @@
 
   // Pinpad simulado: responde como o Slim (mesmas rotas e campos da documentação).
   function simulator() {
-    let active = false, g999 = false; const pix = new Map();
+    let active = false, g999 = false, activatedAt = 0; const pix = new Map();
     const res = (status, body) => ({ status, body });
     return async (path, body) => {
       await sleep(path === '/api/Healthcheck' ? 50 : 700);
       const cents = body && body.amount != null ? Math.round(body.amount * 100) : 0, tail = cents % 100;
-      if (path === '/api/Activate') { active = true; return res(200, { stoneCode: body.stoneCode || '000000000', started: new Date().toISOString(), partnerName: body.partnerName, connectionName: body.connectionName || 'SIM', serialNumber: SIM_SERIAL }); }
+      if (path === '/api/Activate') { active = true; activatedAt = Date.now(); return res(200, { stoneCode: body.stoneCode || '000000000', started: new Date().toISOString(), partnerName: body.partnerName, connectionName: body.connectionName || 'SIM', serialNumber: SIM_SERIAL }); }
       if (!active) return res(400, { responseCode: 'G002', responseReason: 'First use the activation route', messageDisplay: null });
       if (path === '/api/Healthcheck') return res(200, { started: '', stoneCode: '000000000', connectionName: 'SIM', partnerName: 'FICOUPRONTO 1.0' });
+      if (path === '/api/Pay' || path === '/api/Pix/Pay') {
+        // Como o pinpad de verdade: cobrança logo depois da ativação devolve G999 (ainda carregando as tabelas).
+        if (Date.now() - activatedAt < 2500) return res(400, { responseCode: 'G999', responseReason: 'Undefined Error.', messageDisplay: '' });
+      }
       if (path === '/api/Pay') {
         if (tail === 51) return res(400, { responseCode: 'DECL', responseReason: '1016', messageDisplay: 'Não autorizada' });
         if (tail === 52) return res(400, { responseCode: 'TECH', responseReason: '9109', messageDisplay: 'Erro no sistema' });
@@ -69,7 +73,9 @@
     // Depois de uma cobrança que não passou (tempo esgotado N012, cancelada, G999), o pinpad leva alguns segundos
     // para voltar à tela inicial; chamar nesse intervalo devolve G999 (visto em Maracanaú e Aquiraz, 04/12/2026).
     // O caixa espera esse tempo sozinho e tenta de novo antes de mostrar erro.
-    const D = Object.assign({ settle: 8000, settleOk: 2000, retry: 3000, quickFail: 5000 }, cfg.delays || {});
+    // Logo depois da ativação (logon + carga de tabelas) o pinpad ainda está ocupado: cobrar na sequência devolve G999
+    // (Aquiraz e Maracanaú, 05/12/2026: o caixa reativava a cada G999 e cobrava em seguida, e o G999 se repetia).
+    const D = Object.assign({ settle: 8000, settleOk: 2000, retry: 3000, quickFail: 5000, afterActivate: 4000 }, cfg.delays || {});
     let busyUntil = 0;
     const settle = r => { busyUntil = Date.now() + (r && r.status === 200 ? D.settleOk : D.settle); };
     const busyCode = c => c === 'G999';
@@ -89,7 +95,8 @@
         try { a = await call('/api/Activate', { stoneCode: cfg.stone_code || '000000000', partnerName: cfg.partner_name, ...(p ? { connectionName: p } : {}) }, 60000); }
         catch { throw Error('O pinpad não respondeu na ativação. ' + hint); }
         if (a.status === 200) {
-          serial = a.body.serialNumber || serial; port = a.body.connectionName || p || null; remember(port);
+          serial = a.body.serialNumber || serial || 'ativo'; port = a.body.connectionName || p || null; remember(port);
+          busyUntil = Math.max(busyUntil, Date.now() + D.afterActivate);
           return { stone_code: a.body.stoneCode || cfg.stone_code, serial: a.body.serialNumber || null, port, at: new Date() };
         }
         if (code(a.body) === 'A001') throw Error('Stone Code não combina com o ambiente do AutoTEF (teste x produção). Avise o suporte.');
@@ -112,13 +119,14 @@
       const c = code(h.body);
       if (h.status !== 200 && c !== 'G002' && c !== 'N404' && !busyCode(c)) throw Error('Pinpad com problema (' + (c || h.status) + '). Nada foi cobrado. ' + hint);
       // G999 que não passou esperando: ativa de novo (procura a porta do pinpad), como se o cabo tivesse trocado de entrada.
-      try { await activate(); }
+      try { await activate(); const w = busyUntil - Date.now(); if (w > 0) { onStep && onStep('Pinpad conectado. Preparando para cobrar…'); await sleep(w); } }
       catch (e) { serial = null; throw busyCode(c) ? Error('O pinpad não respondeu (' + c + '). Nada foi cobrado. Tire e recoloque o cabo USB do pinpad, espere 10 segundos e clique em Finalizar de novo.') : e; }
     }
     // Inicialização manual (logon + carga de tabelas): força uma nova ativação do pinpad.
     const initialize = () => activate();
     // Pinpad sumiu da porta (N404) ou erro indefinido (G999): a próxima cobrança ativa de novo e procura a porta.
-    const lostPinpad = r => { if (r && r.status !== 200 && ['N404', 'G999'].includes(code(r.body))) serial = null; };
+    // Só "pinpad não encontrado" (N404) pede nova ativação. G999 é pinpad ocupado: reativar na hora piora (ele fica ocupado de novo).
+    const lostPinpad = r => { if (r && r.status !== 200 && code(r.body) === 'N404') serial = null; };
     const report = (id, kind, r) => api('/store/tef/transactions/' + id + '/result', 'POST', { kind, http: r ? r.status : 0, body: r ? r.body : null, ...(serial ? { terminal_serial: String(serial).slice(0, 40) } : {}) });
 
     // Cartão (crédito/débito). onStep(texto) atualiza a tela. Devolve a cobrança como o servidor registrou.

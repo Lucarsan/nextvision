@@ -12,6 +12,7 @@
 // - GET   /api/public/agenda/:slug · POST /api/public/agenda/:slug/request   página pública /agendar/<loja>
 import { z } from 'zod';
 import { geocode, drivingKm, feeFor, pointFromLink } from './geo.js';
+import { publicOffers } from './link-offers.js';
 
 const TZ = 'America/Fortaleza';
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -57,7 +58,8 @@ const settingsBody = z.object({
   store_pin: z.string().trim().max(500).optional() // link do Google Maps / pin da loja (mais exato que o endereço)
 }).strict().refine(v => v.open < v.close, 'O horário de abrir precisa ser antes do de fechar');
 
-const service = z.object({ catalog_id: z.string().uuid().nullable().optional(), name: z.string().trim().min(1).max(120), price_cents: z.number().int().min(0).max(100000000).nullable().optional(), pkg: z.boolean().optional(), fee: z.boolean().optional() }).strict();
+const service = z.object({ catalog_id: z.string().uuid().nullable().optional(), name: z.string().trim().min(1).max(120), price_cents: z.number().int().min(0).max(100000000).nullable().optional(), pkg: z.boolean().optional(), fee: z.boolean().optional(),
+  product_id: z.string().uuid().nullable().optional(), qty: z.number().int().min(1).max(20).optional(), offer: z.boolean().optional() }).strict();
 const apptBody = z.object({
   customer_id: z.string().uuid(),
   pet_id: z.string().uuid().nullable().optional(),
@@ -72,6 +74,8 @@ const apptBody = z.object({
   pickup_time: optHm, dropoff_time: optHm,
   address: z.string().trim().max(300).default(''),
   transport_km: z.number().min(0).max(999).nullable().optional(),
+  // Junto no mesmo atendimento (ex.: banho e depois tosa): outra coluna, logo em seguida.
+  also: z.object({ column_key: z.string().trim().min(1).max(30), time: hm, duration_min: z.number().int().min(10).max(720).default(60), services: z.array(service).max(20).default([]) }).strict().optional(),
   repeat: z.object({ every_days: z.union([z.literal(7), z.literal(14), z.literal(21), z.literal(28)]), count: z.number().int().min(2).max(12) }).strict().optional()
 }).strict();
 
@@ -82,7 +86,7 @@ const PKG_SELECT = `SELECT pk.id,pk.customer_id,pk.pet_id,pk.name,pk.total_uses,
   FROM pet_packages pk JOIN customers c ON c.id=pk.customer_id AND c.tenant_id=pk.tenant_id LEFT JOIN customer_pets p ON p.id=pk.pet_id`;
 
 const SELECT = `SELECT a.id,a.customer_id,a.pet_id,a.pet_name,a.column_key,a.starts_at,a.duration_min,a.services,a.total_cents,a.notes,a.status,
-    a.order_id,a.confirm_sent_at,a.created_at,a.series_id,a.package_id,a.transport,a.address,a.transport_km::float transport_km,a.pickup_done_at,a.dropoff_done_at,a.source,
+    a.order_id,a.confirm_sent_at,a.created_at,a.series_id,a.group_id,a.package_id,a.transport,a.address,a.transport_km::float transport_km,a.pickup_done_at,a.dropoff_done_at,a.source,
     to_char(a.pickup_time,'HH24:MI') pickup_time, to_char(a.dropoff_time,'HH24:MI') dropoff_time,
     to_char(a.starts_at AT TIME ZONE '${TZ}','YYYY-MM-DD') date, to_char(a.starts_at AT TIME ZONE '${TZ}','HH24:MI') time,
     c.name customer_name,c.phone customer_phone,c.address customer_address,
@@ -130,7 +134,11 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
         AND (a2.starts_at AT TIME ZONE '${TZ}')::date BETWEEN $2::date AND LEAST($3::date,(now() AT TIME ZONE '${TZ}')::date)
       ORDER BY a2.id, abs(extract(epoch FROM o.created_at-a2.starts_at))) m
     WHERE a.id=m.id AND a.order_id IS NULL AND NOT EXISTS(SELECT 1 FROM appointments x WHERE x.order_id=m.order_id)`, [tenant, from, to])
-    .then(() => consumePackages(tenant)).catch(e => console.error('Agenda: vínculo automático', e.code || e.message));
+    .then(() => linkGroups(tenant)).then(() => consumePackages(tenant)).catch(e => console.error('Agenda: vínculo automático', e.code || e.message));
+  // Banho + tosa do mesmo cadastro: chegou um, chegaram os dois (mesmo pedido).
+  const linkGroups = tenant => q(`UPDATE appointments g SET order_id=a.order_id, status='arrived', updated_at=now() FROM appointments a
+      WHERE g.tenant_id=$1 AND a.tenant_id=$1 AND g.group_id IS NOT NULL AND g.group_id=a.group_id AND g.id<>a.id AND a.order_id IS NOT NULL
+        AND g.order_id IS NULL AND g.status IN ('scheduled','confirmed')`, [tenant]);
   const one = async (req, id) => (await q(SELECT + ' WHERE a.id=$1 AND a.tenant_id=$2', [id, tid(req)])).rows[0];
   // Saldo livre do pacote (fora este agendamento): total − usados − reservados.
   const pkgFree = async (tenant, pkgId, exceptAppt) => (await q(`SELECT pk.total_uses - ${PKG_USED}
@@ -254,30 +262,34 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
   }));
 
   const INSERT = `INSERT INTO appointments(tenant_id,customer_id,pet_id,pet_name,column_key,starts_at,duration_min,services,total_cents,notes,created_by,
-      series_id,package_id,transport,pickup_time,dropoff_time,address,status,source,transport_km)
-    VALUES($1,$2,$3,$4,$5,(($6||' '||$7)::timestamp AT TIME ZONE '${TZ}'),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`;
+      series_id,package_id,transport,pickup_time,dropoff_time,address,status,source,transport_km,group_id)
+    VALUES($1,$2,$3,$4,$5,(($6||' '||$7)::timestamp AT TIME ZONE '${TZ}'),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`;
   app.post('/api/appointments', ...staff, route(async (req, res) => {
     const v = valid(apptBody, req, res); if (!v) return;
     const err = await checkRefs(req, v); if (err) return bad(res, 400, err);
+    if (v.also) { const s = await settingsOf(tid(req)); if (!s.columns.some(c => c.key === v.also.column_key) || v.also.column_key === v.column_key) return bad(res, 400, 'Escolha outra coluna para o serviço junto'); }
     const n = v.repeat?.count || 1, series = n > 1 ? crypto.randomUUID() : null, ids = [];
     const pk = v.package_id ? await pkgFree(tid(req), v.package_id) : null;
     let pkgLeft = pk ? pk.free : 0;
     for (let i = 0; i < n; i++) {
-      const date = addDays(v.date, i * (v.repeat?.every_days || 0));
+      const date = addDays(v.date, i * (v.repeat?.every_days || 0)), group = v.also ? crypto.randomUUID() : null;
       // Repetição com pacote: usa o pacote enquanto houver saldo e validade; os demais ficam sem pacote.
       const usePkg = !!pk && pkgLeft > 0 && (!pk.expires_on || pk.expires_on >= date);
       if (usePkg) pkgLeft--;
       const services = usePkg ? v.services : v.services.map(s => ({ ...s, pkg: false }));
       const r = await q(INSERT, [tid(req), v.customer_id, v.pet_id || null, v.pet_name, v.column_key, date, v.time, v.duration_min, JSON.stringify(services), totalOf(services), v.notes, req.user.id,
-        series, usePkg ? v.package_id : null, v.transport, v.pickup_time, v.dropoff_time, v.address, 'scheduled', 'staff', v.transport === 'none' ? null : v.transport_km ?? null]);
+        series, usePkg ? v.package_id : null, v.transport, v.pickup_time, v.dropoff_time, v.address, 'scheduled', 'staff', v.transport === 'none' ? null : v.transport_km ?? null, group]);
       ids.push(r.rows[0].id);
+      // Também a tosa (ou outra coluna) logo depois, no mesmo grupo: um "Chegou" só para os dois.
+      if (v.also) await q(INSERT, [tid(req), v.customer_id, v.pet_id || null, v.pet_name, v.also.column_key, date, v.also.time, v.also.duration_min, JSON.stringify(v.also.services.map(s => ({ ...s, pkg: false }))),
+        totalOf(v.also.services.map(s => ({ ...s, pkg: false }))), v.notes, req.user.id, series, null, 'none', null, null, '', 'scheduled', 'staff', null, group]);
     }
     await audit(req, 'create', 'appointment', ids[0]);
     res.status(201).json({ ...(await one(req, ids[0])), series_count: n });
   }));
   app.patch('/api/appointments/:id', ...staff, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Agendamento inválido');
-    const v = valid(apptBody.omit({ repeat: true }), req, res); if (!v) return;
+    const v = valid(apptBody.omit({ repeat: true, also: true }), req, res); if (!v) return;
     const err = await checkRefs(req, v, req.params.id); if (err) return bad(res, 400, err);
     const services = v.package_id ? v.services : v.services.map(s => ({ ...s, pkg: false }));
     // Remarcar para outro dia ou horário zera a confirmação enviada. Pedido pelo link vira agendado ao salvar.
@@ -310,12 +322,12 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
   app.post('/api/appointments/:id/checkin', ...staff, route(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'Agendamento inválido');
     const v = valid(z.object({ order_id: z.string().uuid() }).strict(), req, res); if (!v) return;
-    const a = (await q('SELECT customer_id FROM appointments WHERE id=$1 AND tenant_id=$2', [req.params.id, tid(req)])).rows[0];
+    const a = (await q('SELECT customer_id,group_id FROM appointments WHERE id=$1 AND tenant_id=$2', [req.params.id, tid(req)])).rows[0];
     if (!a) return bad(res, 404, 'Agendamento não encontrado');
     if (!(await q('SELECT 1 FROM orders WHERE id=$1 AND tenant_id=$2 AND customer_id=$3 AND deleted_at IS NULL', [v.order_id, tid(req), a.customer_id])).rowCount) return bad(res, 400, 'Pedido não é deste cliente');
-    if ((await q('SELECT 1 FROM appointments WHERE order_id=$1 AND id<>$2', [v.order_id, req.params.id])).rowCount) return bad(res, 400, 'Este pedido já está ligado a outro agendamento');
+    if ((await q('SELECT 1 FROM appointments WHERE order_id=$1 AND id<>$2 AND group_id IS DISTINCT FROM $3::uuid', [v.order_id, req.params.id, a.group_id])).rowCount) return bad(res, 400, 'Este pedido já está ligado a outro agendamento');
     await q(`UPDATE appointments SET order_id=$3,status='arrived',updated_at=now() WHERE id=$1 AND tenant_id=$2`, [req.params.id, tid(req), v.order_id]);
-    await consumePackages(tid(req));
+    await linkGroups(tid(req)); await consumePackages(tid(req));
     await audit(req, 'checkin', 'appointment', req.params.id); res.json(await one(req, req.params.id));
   }));
   app.post('/api/appointments/:id/confirm-sent', ...staff, route(async (req, res) => {
@@ -416,6 +428,7 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     if (!s.online.enabled) return res.json(base);
     const services = (await q(`SELECT id,name,price_cents FROM service_catalog WHERE tenant_id=$1 AND active AND NOT addon ORDER BY position NULLS LAST, lower(name) LIMIT 60`, [t.id])).rows;
     res.json({ ...base, columns: s.columns.filter(c => s.online.columns.includes(c.key)).map(c => ({ key: c.key, name: c.name })), services, transport_fees: s.transport_fees,
+      offers: await publicOffers(q, t.id, 'booking'),
       slots: await freeSlots(t, s, nowLocal().date, s.online.days) });
   }));
   const quoteLimit = rateLimit ? rateLimit({ windowMs: 3600000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Muitas consultas seguidas. Tente daqui a pouco.' } }) : (_q, _r, n) => n();
@@ -433,6 +446,11 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
       column_key: z.string().max(30), service_ids: z.array(z.string().uuid()).max(8).default([]), date: day, time: hm,
       transport: z.enum(['none', 'pickup', 'dropoff', 'both']).default('none'), address: z.string().trim().max(300).default(''), notes: z.string().trim().max(300).default(''),
       lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional(),
+      offers: z.array(z.object({ id: z.string().uuid(), qty: z.number().int().min(1).max(5).default(1) }).strict()).max(8).default([]),
+      // Outros serviços no mesmo atendimento (ex.: banho + tosa + veterinário), um depois do outro.
+      also: z.union([z.object({ column_key: z.string().max(30), service_ids: z.array(z.string().uuid()).max(8).default([]) }).strict(),
+        z.array(z.object({ column_key: z.string().max(30), service_ids: z.array(z.string().uuid()).max(8).default([]) }).strict()).max(4)]).optional()
+        .transform(x => x ? (Array.isArray(x) ? x : [x]) : []),
       website: z.string().max(0).optional() }).strict(), req, res); if (!v) return;
     const digits = v.phone.replace(/\D/g, ''); if (digits.length < 10) return bad(res, 400, 'Informe o WhatsApp com DDD');
     if (!s.online.columns.includes(v.column_key)) return bad(res, 400, 'Serviço indisponível pelo link');
@@ -446,6 +464,11 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
     let pet = (await q('SELECT id,name FROM customer_pets WHERE tenant_id=$1 AND customer_id=$2 AND deleted_at IS NULL AND lower(trim(name))=lower(trim($3)) LIMIT 1', [t.id, c.id, v.pet_name])).rows[0];
     if (!pet && t.niche === 'pet') pet = (await q('INSERT INTO customer_pets(tenant_id,customer_id,name) VALUES($1,$2,$3) RETURNING id,name', [t.id, c.id, v.pet_name])).rows[0];
     const services = svc.map(x => ({ catalog_id: x.id, name: x.name, price_cents: x.price_cents }));
+    // Ofertas escolhidas no link (petisco, hidratação, tag…): entram como itens do atendimento e vão para o caixa.
+    if (v.offers.length) {
+      const of = (await q('SELECT id,title,price_cents,product_id,catalog_id FROM link_offers WHERE tenant_id=$1 AND active AND show_booking AND id=ANY($2::uuid[])', [t.id, v.offers.map(x => x.id)])).rows;
+      for (const x of v.offers) { const o = of.find(y => y.id === x.id); if (o) services.push({ name: o.title + (x.qty > 1 ? ` (${x.qty}x)` : ''), price_cents: o.price_cents * x.qty, qty: x.qty, offer: true, ...(o.product_id ? { product_id: o.product_id } : {}), ...(o.catalog_id ? { catalog_id: o.catalog_id } : {}) }); }
+    }
     // Leva e traz: taxa pela distância (cada trecho cobra; buscar e entregar = 2). Sem distância: "a combinar".
     let km = null, feeNote = '';
     if (v.transport !== 'none') {
@@ -457,10 +480,28 @@ export function registerAppointments(app, { q, auth, roles, route, bad, valid, a
         else { services.push({ name: `Leva e traz · buscar (${kmTxt})`, price_cents: qt.per_leg_cents, fee: true }); services.push({ name: `Leva e traz · entregar (${kmTxt})`, price_cents: qt.per_leg_cents, fee: true }); }
       } else feeNote = 'Taxa do leva e traz a combinar (endereço não achado no mapa)';
     }
-    const notes = [v.notes, feeNote, `Pedido pelo link por ${v.name} (${v.phone})`].filter(Boolean).join(' · ').slice(0, 500);
+    // Outros serviços (tosa, veterinário…): cada um no primeiro horário livre da sua coluna depois do anterior, no mesmo dia.
+    const chain = [], pendingNames = [];
+    if (v.also.length) {
+      const free = (await freeSlots(t, s, v.date, 1))[v.date] || {}; let end = minutes(v.time) + s.default_duration;
+      for (const x of v.also) {
+        if (x.column_key === v.column_key || !s.online.columns.includes(x.column_key) || chain.some(y => y.column_key === x.column_key)) continue;
+        const at = (free[x.column_key] || []).find(h => minutes(h) >= end);
+        if (at) { chain.push({ ...x, time: at }); end = minutes(at) + s.default_duration; } else pendingNames.push(s.columns.find(c => c.key === x.column_key)?.name || x.column_key);
+      }
+    }
+    const alsoNote = pendingNames.length ? `${pendingNames.join(' e ')} também: horário a combinar` : '';
+    const notes = [v.notes, feeNote, alsoNote, `Pedido pelo link por ${v.name} (${v.phone})`].filter(Boolean).join(' · ').slice(0, 500);
     const total = services.length && services.every(x => x.price_cents != null) ? services.reduce((a, x) => a + x.price_cents, 0) : null;
+    const group = chain.length ? crypto.randomUUID() : null, status = s.online.auto ? 'scheduled' : 'requested';
     await q(INSERT, [t.id, c.id, pet?.id || null, pet?.name || v.pet_name, v.column_key, v.date, v.time, s.default_duration, JSON.stringify(services), total, notes, null,
-      null, null, v.transport, null, null, v.address, s.online.auto ? 'scheduled' : 'requested', 'online', km]);
-    res.status(201).json({ ok: true, date: v.date, time: v.time, confirmed: s.online.auto, whatsapp: t.whatsapp || null, transport_km: km, transport_fee_cents: services.filter(x => x.fee).reduce((a, x) => a + x.price_cents, 0) || null });
+      null, null, v.transport, null, null, v.address, status, 'online', km, group]);
+    for (const x of chain) {
+      const svc2 = x.service_ids.length ? (await q('SELECT id,name,price_cents FROM service_catalog WHERE tenant_id=$1 AND active AND id=ANY($2::uuid[])', [t.id, x.service_ids])).rows.map(y => ({ catalog_id: y.id, name: y.name, price_cents: y.price_cents })) : [];
+      await q(INSERT, [t.id, c.id, pet?.id || null, pet?.name || v.pet_name, x.column_key, v.date, x.time, s.default_duration, JSON.stringify(svc2),
+        svc2.length && svc2.every(y => y.price_cents != null) ? svc2.reduce((a, y) => a + y.price_cents, 0) : null, notes, null, null, null, 'none', null, null, '', status, 'online', null, group]);
+    }
+    res.status(201).json({ ok: true, date: v.date, time: v.time, also: chain.map(x => ({ column_key: x.column_key, name: s.columns.find(c => c.key === x.column_key)?.name, time: x.time })),
+      also_time: chain[0]?.time || null, also_pending: pendingNames, confirmed: s.online.auto, whatsapp: t.whatsapp || null, transport_km: km, transport_fee_cents: services.filter(x => x.fee).reduce((a, x) => a + x.price_cents, 0) || null });
   }));
 }

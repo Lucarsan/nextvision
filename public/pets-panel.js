@@ -137,7 +137,7 @@
       const days = `<span class="fp-bath-days fp-bath-days-${r.days > 30 ? '30' : r.days >= 21 ? '21' : r.days >= 15 ? '15' : 'ok'}">${r.days === 0 ? 'banho hoje' : `${r.days} ${r.days === 1 ? 'dia' : 'dias'}`}</span>`;
       return `<article class="fp-due-row fp-bath-row${r.warned_at ? ' sent' : ''}">${days}<div><strong>${name}</strong> <small>${safe([r.species, r.breed].filter(Boolean).join(' · '))}</small><br><small>${safe(nc(r.customer_name))}${r.customer_phone ? ' · ' + safe(r.customer_phone) : ' · sem WhatsApp'} · último banho ${dmy(String(r.last_bath).slice(0, 10))} · ${r.baths} ${r.baths === 1 ? 'banho' : 'banhos'} na loja</small>
         ${late ? `<details><summary>Ver mensagem</summary><pre class="fp-bath-pre">${safe(bathMsg(r))}</pre></details>` : ''}</div>
-        ${late ? `<div class="nv-row">${r.warned_at ? `<span class="fp-bath-warned">Avisado ${dmy(String(r.warned_at).slice(0, 10))}</span>` : ''}<button type="button" class="nv-button secondary fp-bath-btn" data-bath-copy="${i}">Copiar</button>${r.warned_at ? '' : `<button type="button" class="nv-button secondary fp-bath-btn" data-bath-done="${i}" title="Marcar como avisado (já mandou pelo WhatsApp)">Já enviei</button>`}${wa ? `<button type="button" class="nv-button ${r.warned_at ? 'secondary' : 'fp-whats'} fp-bath-btn" data-bath-send="${i}">${r.warned_at ? 'Reenviar' : 'Enviar'}</button>` : ''}</div>` : ''}</article>`;
+        ${late ? `<div class="nv-row">${r.next_appt ? `<span class="fp-bath-appt">Agendado ${dmy(r.next_appt.slice(0, 10)).slice(0, 5)} às ${r.next_appt.slice(11, 16)}</span>` : window.FPAgenda ? `<button type="button" class="nv-button secondary fp-bath-btn" data-bath-book="${i}">Agendar</button>` : ''}${r.warned_at ? `<span class="fp-bath-warned">Avisado ${dmy(String(r.warned_at).slice(0, 10))}</span>` : ''}<button type="button" class="nv-button secondary fp-bath-btn" data-bath-copy="${i}">Copiar</button>${r.warned_at ? '' : `<button type="button" class="nv-button secondary fp-bath-btn" data-bath-done="${i}" title="Marcar como avisado (já mandou pelo WhatsApp)">Já enviei</button>`}${wa ? `<button type="button" class="nv-button ${r.warned_at ? 'secondary' : 'fp-whats'} fp-bath-btn" data-bath-send="${i}">${r.warned_at ? 'Reenviar' : 'Enviar'}</button>` : ''}</div>` : ''}</article>`;
     }).join('')}</div>`;
   }
   async function bathMark(r) {
@@ -155,8 +155,9 @@
     else feedback('Não foi possível copiar. Abra "Ver mensagem", selecione o texto e copie.', true);
   }
   document.addEventListener('click', async e => {
-    const b = e.target.closest('[data-bath-send],[data-bath-copy],[data-bath-done],[data-bath-next]'); if (!b || !baths) return;
+    const b = e.target.closest('[data-bath-send],[data-bath-copy],[data-bath-done],[data-bath-next],[data-bath-book]'); if (!b || !baths) return;
     try {
+      if (b.dataset.bathBook) { const r = bathRow(+b.dataset.bathBook); return window.FPAgenda?.book({ customer_id: r.customer_id, pet_id: r.pet_id, pet_name: r.pet_name, onSaved: x => { r.next_appt = x.date + 'T' + x.time; drawBath(); } }); }
       if (b.dataset.bathNext !== undefined) {
         const g = BATH_GROUPS.find(x => x[0] === bathGroup);
         const r = baths.pets.find(x => g[2](x.days) && !x.warned_at && waLink(x.customer_phone, 'x'));

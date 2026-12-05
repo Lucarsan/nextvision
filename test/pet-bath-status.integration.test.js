@@ -36,6 +36,10 @@ test('banho em dia: último banho por animal, faixas de dias e isolamento', {
     assert.equal((await request('/pets/bath-status/sent', { method: 'POST', body: { customer_id: ana.id, pet_name: 'Thor' }, token: f.foreignToken })).status, 404);
     await order(ana.id, 'Thor', 'BANHO DE CHEIRO', 0);
     const t = (await api('/pets/bath-status')).pets.find(p => p.pet_name === 'Thor'); assert.equal(t.days, 0); assert.equal(t.warned_at, null);
+    // Agendado na agenda: aparece no "Banho em dia".
+    const d1 = new Date(Date.now() - 3 * 3600000); d1.setUTCDate(d1.getUTCDate() + 2);
+    await api('/appointments', { method: 'POST', body: { customer_id: bia.id, pet_name: 'Mel', column_key: 'banho', date: d1.toISOString().slice(0, 10), time: '09:00' } }, 201);
+    assert.equal((await api('/pets/bath-status')).pets.find(p => p.pet_name === 'Mel').next_appt, d1.toISOString().slice(0, 10) + 'T09:00');
     // A rota não é confundida com /pets/:id e outra loja não vê nada.
     assert.equal((await request('/pets/bath-status', { token: f.foreignToken })).data.pets.length, 0);
   } finally { await f.cleanup(); }

@@ -206,6 +206,7 @@
   .kinds{display:flex;gap:6px;flex-wrap:wrap}.kinds button{border:1px solid #dcd8cd;border-radius:8px;background:#fff;padding:9px 13px;font-weight:600;cursor:pointer}.kinds button.on{background:var(--ink);color:#fff;border-color:var(--ink)}.kinds.bill button{flex:1;text-align:left;padding:10px 13px}.kinds.bill button small{display:block;font-weight:400;font-size:11px;opacity:.8;margin-top:2px}.kinds.bill.need button{border-color:var(--red)}
   .bill-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.02em;vertical-align:1px}.bill-tag.analise{background:#fff6df;color:#7a5a00}.bill-tag.paga{background:var(--green-bg);color:var(--green)}.bill-tag.garantia,.bill-tag.cortesia{background:#eef1f6;color:#3d4f6b}
   .svgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.svgrid label{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:3px}.svgrid .full{grid-column:1/-1}.svgrid textarea{resize:vertical;font:14px Inter,sans-serif}
+  .svout{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px}.svout button{border:1px solid #dcd8cd;background:#fff;color:var(--ink);border-radius:8px;padding:9px 13px;font-weight:600;cursor:pointer;font-size:13px}.svout button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
   .svact{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.svact button{border:1px solid #dcd8cd;background:#fff;color:var(--ink);border-radius:8px;padding:9px 13px;font-weight:600;cursor:pointer;font-size:13px}.svact button.pri{background:var(--ink);color:#fff;border-color:var(--ink)}.svact button.wa{background:#15803D;color:#fff;border-color:#15803D}.svact button.dang{color:var(--red);border-color:#e6c9c2}
   .svdl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.svdl div{background:#faf9f6;border-radius:10px;padding:8px 10px}.svdl small{display:block;color:var(--muted);font-size:11px}.svdl b{color:var(--ink);font-size:14px}
   .svev{font-size:12px;color:var(--muted);margin:3px 0}
@@ -2131,6 +2132,7 @@
   const SFREE = b => b === 'garantia' || b === 'cortesia';
   const BTAG = { garantia: 'GARANTIA', cortesia: 'CORTESIA', analise: 'ANÁLISE', paga: 'PAGA' };
   const billTag = b => '<span class="bill-tag ' + (BTAG[b] ? b : 'paga') + '">' + (BTAG[b] || 'PAGA') + '</span>';
+  const SOUT = { reparada: 'Conserto feito', credito: 'Troca liberada (crédito)', sem_reparo: 'Sem conserto', troca_negada: 'Troca não autorizada' };
   const SEV = { aberta: 'OS aberta', enviada: 'Enviada para o conserto', pronta: 'Voltou para a loja (pronta)', avisada: 'Cliente avisada no WhatsApp', entregue: 'Entregue à cliente', cancelada: 'Cancelada', reaberta: 'Reaberta (voltou para o conserto)', editada: 'Dados alterados', importada: 'Importada da planilha' };
   const ymdBr = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
   const fzTime = d => d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -2161,7 +2163,7 @@
     box.hidden = false; box.querySelector('.label').textContent = label;
     const ppl = box.querySelector('.people');
     ppl.innerHTML = sellers.map(x => '<button type="button" data-w="' + safe(x.id) + '">' + safe(firstN(x.name)) + '</button>').join('');
-    ppl.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { try { pre && pre(); } catch (e) { err(e); return; } $('svMsg').textContent = ''; const x = sellers.find(v => v.id === b.dataset.w); let r; askPin(x, () => done(r), async pin => { r = await run({ seller_id: x.id, seller_pin: pin }); }); });
+    ppl.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { const x = sellers.find(v => v.id === b.dataset.w); try { pre && pre(x); } catch (e) { err(e); return; } $('svMsg').textContent = ''; let r; askPin(x, () => done(r), async pin => { r = await run({ seller_id: x.id, seller_pin: pin }); }); });
     box.scrollIntoView({ block: 'nearest' });
   }
   async function openService(id, d) {
@@ -2187,6 +2189,7 @@
       + (d.attention || []).map(a => '<div class="attbox ' + a.level + '">' + safe(a.text) + '</div>').join('')
       + '<div class="svdl"><div><small>Código do produto</small><b>' + (d.product_code ? safe(d.product_code) + (d.product_name ? ' <span class="sub" style="font-weight:400">' + safe(d.product_name) + '</span>' : '') : '—') + '</b></div>'
       + '<div><small>Data da compra</small><b>' + (ymdBr(d.purchased_on) || '—') + '</b></div><div><small>Valor que pagou na compra</small><b>' + (d.purchase_price_cents != null ? brl(d.purchase_price_cents) : '—') + '</b></div>'
+      + (d.outcome ? '<div><small>Resultado</small><b>' + safe(SOUT[d.outcome]) + (d.outcome === 'credito' && d.credit_cents ? ' · ' + brl(d.credit_cents) : '') + '</b></div>' : '')
       + '<div><small>Deixou em</small><b>' + ymdBr(d.received_on) + '</b></div><div><small>Entrega prevista</small><b>' + (ymdBr(d.due_on) || '—') + '</b></div><div><small>Aberta por</small><b>' + safe(d.seller_name || d.created_by_name || (d.imported ? 'planilha antiga' : '—')) + '</b></div>'
       + '<div><small>' + (d.billing === 'analise' ? 'Valor do serviço (análise)' : 'Valor do serviço') + '</small><b>' + (SFREE(d.billing) ? 'Sem custo (' + (d.billing === 'garantia' ? 'garantia' : 'cortesia da loja') + ')' : d.price_cents ? brl(d.price_cents) : d.billing === 'analise' ? 'depois da análise' : '—') + '</b></div><div><small>Sinal' + (d.deposit_method ? ' (' + SPAY[d.deposit_method] + ')' : '') + '</small><b>' + brl(d.deposit_cents) + '</b></div>'
       + '<div><small>' + (d.paid_cents ? 'Pago na retirada' + (d.paid_method ? ' (' + SPAY[d.paid_method] + ')' : '') + ' · falta' : 'Falta pagar') + '</small><b>' + (d.paid_cents ? brl(d.paid_cents) + ' · ' : '') + brl(d.remaining_cents) + '</b></div></div>'
@@ -2203,7 +2206,23 @@
       const a = b.dataset.a, ex = $('svExtra'); $('svMsg').textContent = ''; ex.hidden = true; ex.innerHTML = '';
       if (a === 'whats') { waOpen(d.customer_phone, d.whatsapp.open); return; }
       if (a === 'editar') { $('svDlg').close(); openNewService(d); return; }
-      if (a === 'avisar') { if (!waOpen(d.customer_phone, d.whatsapp.ready)) return; act('avisada', () => ({}), 'Avisou a cliente? Quem mandou a mensagem? (PIN)'); return; }
+      if (a === 'avisar') {
+        // Escolhe como a peça voltou (muda a mensagem); quem toca no nome abre o WhatsApp com a mensagem assinada e confirma com o PIN.
+        let oc = d.outcome || '', cred = d.credit_cents ? (d.credit_cents / 100).toFixed(2).replace('.', ',') : '';
+        const draw = () => {
+          ex.hidden = false;
+          ex.innerHTML = '<p class="label" style="margin:0">Como a peça voltou?</p><div class="svout">' + Object.entries(SOUT).map(([k, l]) => '<button type="button" data-o="' + k + '"' + (oc === k ? ' class="on"' : '') + '>' + l + '</button>').join('') + '</div>'
+            + (oc === 'credito' ? '<label class="sub" style="display:flex;gap:8px;align-items:center">Valor do crédito (R$) <input class="field" id="svCred" inputmode="decimal" value="' + safe(cred) + '" style="width:140px"></label>' : '');
+          ex.querySelectorAll('[data-o]').forEach(b => b.onclick = () => { if ($('svCred')) cred = $('svCred').value; oc = b.dataset.o; draw(); });
+        };
+        draw();
+        const extra = () => { if (!oc) throw Error('Escolha como a peça voltou.'); const c = oc === 'credito' ? toCents($('svCred').value) : 0; if (oc === 'credito' && !c) throw Error('Informe o valor do crédito.'); return { outcome: oc, ...(oc === 'credito' ? { credit_cents: c } : {}) }; };
+        const text = name => { const t = d.whatsapp.ready_texts[oc], e = extra(); return (name ? t.named.split('{consultora}').join(name) : t.anon).split('{credito}').join(brl(e.credit_cents || 0)); };
+        svWho($('svWhoBox'), 'Quem vai enviar? Toque no seu nome: o WhatsApp abre com a mensagem. Depois confirme com o PIN.',
+          w => api('/store/services/' + d.id + '/action', 'POST', { action: 'avisada', ...extra(), ...w }), after,
+          x => { const t = text(x ? firstN(x.name) : ''); if (!waOpen(d.customer_phone, t)) throw Error('A cliente não tem WhatsApp cadastrado.'); });
+        return;
+      }
       if (a === 'entregue') {
         ex.hidden = false;
         ex.innerHTML = '<div class="svgrid"><label>Recebido agora (R$)<input class="field" id="svPaid" inputmode="decimal" value="' + (d.remaining_cents ? (d.remaining_cents / 100).toFixed(2).replace('.', ',') : '') + '"></label>'

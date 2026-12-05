@@ -54,7 +54,7 @@ export function attentionOf(s, day = today()) {
 // Campos comuns das consultas (datas como texto AAAA-MM-DD, sem fuso).
 const COLS = `j.id, j.tenant_id, j.number, j.public_code, j.kind, j.customer_id, j.customer_name, j.customer_phone, j.description, j.items,
   j.price_cents, j.deposit_cents, j.deposit_method, j.paid_cents, j.paid_method, to_char(j.received_on,'YYYY-MM-DD') received_on, to_char(j.purchased_on,'YYYY-MM-DD') purchased_on, j.product_code, j.product_name, j.purchase_price_cents, j.billing, to_char(j.due_on,'YYYY-MM-DD') due_on,
-  j.status, j.sent_at, j.ready_at, to_char((j.ready_at AT TIME ZONE '${TZ}')::date,'YYYY-MM-DD') ready_on, j.notified_at, j.delivered_at, j.canceled_at, j.cancel_reason, j.note,
+  j.status, j.sent_at, j.ready_at, to_char((j.ready_at AT TIME ZONE '${TZ}')::date,'YYYY-MM-DD') ready_on, j.notified_at, j.delivered_at, j.canceled_at, j.cancel_reason, j.note, j.outcome, j.credit_cents,
   j.imported, j.created_at, coalesce(t.unit_label,t.name) unit, sl.name seller_name, cr.name created_by_name`;
 const FROM = `FROM jewelry_services j JOIN tenants t ON t.id=j.tenant_id LEFT JOIN users sl ON sl.id=j.seller_id LEFT JOIN users cr ON cr.id=j.created_by`;
 const shape = (s, day) => ({ ...s, remaining_cents: Math.max(0, s.price_cents - s.deposit_cents - s.paid_cents), attention: attentionOf(s, day) });
@@ -72,6 +72,43 @@ export async function servicesAttention(q, networkId, unitIds) {
   const r = await q(`SELECT ${COLS} ${FROM} WHERE t.network_id=$1 AND ($2::uuid[] IS NULL OR t.id = ANY($2)) AND j.status IN ('aguardando','pronta')`, [networkId, unitIds]);
   return r.rows.map(s => shape(s, day)).filter(s => s.attention.length)
     .map(s => ({ id: s.id, unit: s.unit, number: s.number, customer_id: s.customer_id, customer: s.customer_name, kind: s.kind, status: s.status, attention: s.attention }));
+}
+
+// Retorno da OS: a mensagem de "peça pronta" muda conforme o resultado (modelos da Audace, 05/12/2026).
+export const OUTCOMES = { reparada: 'Conserto feito', credito: 'Troca liberada (crédito)', sem_reparo: 'Sem conserto', troca_negada: 'Troca não autorizada' };
+// Marcas trocadas no quiosque: nome da consultora (quem toca no nome para enviar) e valor do crédito.
+export const SELLER_TOKEN = '{consultora}', CREDIT_TOKEN = '{credito}';
+const cap = w => w ? w[0].toLocaleUpperCase('pt-BR') + w.slice(1).toLocaleLowerCase('pt-BR') : '';
+export function readyTexts(s, ctx, rest = 0) {
+  const nome = cap(first(s.customer_name)) || 'cliente';
+  const city = String(ctx.unit || '').split('·')[0].trim();
+  const marca = [ctx.brand, city ? `*${city}*` : ''].filter(Boolean).join(' ');
+  const onde = ctx.place ? `na nossa loja do *${ctx.place}*` : `na nossa loja ${marca}`;
+  const pagar = rest ? `Valor a pagar na retirada: *${brl(rest)}*.` : '';
+  const doc = 'Para a retirada, é obrigatória a apresentação do comprovante da OS (*via branca entregue na abertura*). Caso tenha perdido o comprovante, será necessário apresentar um documento oficial com foto (*RG ou CNH*) para conferência dos dados e assinatura.';
+  const docBold = '*Vale lembrar que é obrigatória a apresentação do comprovante da OS (via branca entregue na abertura). Em caso de perda da via, será necessário apresentar um documento com foto (RG ou CNH) para conferência dos dados e assinatura conforme o documento.*';
+  const cortesia = 'É importante esclarecer que o dano apresentado não é coberto pela garantia, conforme os termos do certificado. Ainda assim, tentamos realizar o reparo como cortesia e fizemos todo o possível para resolver a situação, mas, neste caso, não foi possível concluir o serviço.';
+  const fim = 'Agradecemos a compreensão e ficamos à disposição para esclarecer qualquer dúvida! 😊💎';
+  // "Sou a Aline, consultora da…" (named) ou, sem nome, "Aqui é da…" (anon).
+  const intro = (named, kind) => named
+    ? (kind === 'retorno' ? `Me chamo *${SELLER_TOKEN}*, da ${marca}, e estou entrando em contato para dar um retorno sobre sua peça.` : `Sou a *${SELLER_TOKEN}*, consultora da ${marca}.`)
+    : (kind === 'retorno' ? `Aqui é da ${marca}. Estamos entrando em contato para dar um retorno sobre sua peça.` : `Aqui é da ${marca}.`);
+  const build = named => ({
+    reparada: [`Olá, *${nome}*! Tudo bem? 😊\n${intro(named)}`,
+      (named ? 'Estou entrando em contato para informar' : 'Estamos entrando em contato para informar') + ` que nosso setor de garantia conseguiu fazer o reparo da sua peça (OS nº ${s.number})!`,
+      `Ela está disponível para retirada ${onde}.` + (pagar ? '\n' + pagar : ''), docBold, 'Qualquer dúvida, estamos à disposição! 😊💎'],
+    credito: [`Olá, *${nome}*! Tudo bem? 😊\n${intro(named)}`,
+      (named ? 'Estou entrando em contato para informar' : 'Estamos entrando em contato para informar') + ` que nosso setor de garantia liberou a troca da peça que você trouxe (OS nº ${s.number}), e você tem *${CREDIT_TOKEN}* de crédito para usar em nossa loja.`,
+      docBold, 'Qualquer dúvida, estamos à disposição! 😊💎'],
+    sem_reparo: [`Olá, *${nome}*, tudo bem? 😊`, intro(named, 'retorno'),
+      `Nosso setor de garantia fez a avaliação da sua peça (OS nº ${s.number}) e tentou realizar o reparo, mas, infelizmente, não foi possível recuperá-la.`,
+      cortesia, `A peça já está disponível para retirada ${onde}.` + (pagar ? '\n' + pagar : ''), doc, fim],
+    troca_negada: [`Olá, *${nome}*, tudo bem? 😊`, intro(named, 'retorno'),
+      `Nosso setor de garantia fez a avaliação da sua peça (OS nº ${s.number}), mas, infelizmente, não foi possível autorizar a troca, porque ela apresenta marcas de uso. Lembramos que a compra foi feita presencialmente e que a peça foi provada na loja no momento da compra.`,
+      cortesia, `A peça já está disponível para retirada ${onde}.` + (pagar ? '\n' + pagar : ''), doc, fim]
+  });
+  const named = build(true), anon = build(false);
+  return Object.fromEntries(Object.keys(OUTCOMES).map(k => [k, { named: named[k].filter(Boolean).join('\n\n'), anon: anon[k].filter(Boolean).join('\n\n') }]));
 }
 
 // Textos do WhatsApp (abertura da OS e peça pronta).
@@ -92,16 +129,15 @@ function whatsTexts(s, ctx) {
     s.due_on ? `Previsão de entrega: ${ymdBr(s.due_on)}` : '',
     `Sua OS (guarde este link): ${link}`,
     `Mercadorias não retiradas dentro de ${PICKUP_DAYS} dias da data de entrega serão colocadas à venda.`].filter(Boolean).join('\n');
-  const ready = [`Olá, ${first(s.customer_name)}! Sua peça da OS nº ${s.number} (${(KINDS[s.kind] || s.kind).toLowerCase()}) está pronta para retirar na ${loja}.`,
-    rest ? `Falta pagar: ${brl(rest)}.` : '', ctx.hours ? `Horário: ${ctx.hours}.` : '', `Sua OS: ${link}`,
-    `Lembrete: peças não retiradas em ${PICKUP_DAYS} dias da data de entrega serão colocadas à venda.`].filter(Boolean).join('\n');
-  return { open, ready, link };
+  const ready_texts = readyTexts(s, ctx, rest);
+  const ready = ready_texts[s.outcome || 'reparada'].anon.replace(CREDIT_TOKEN, brl(s.credit_cents || 0));
+  return { open, ready, ready_texts, link };
 }
 async function contextFor(q, tenantId) {
-  const t = (await q(`SELECT t.name, coalesce(t.unit_label,t.name) unit, t.opening_hours, t.whatsapp, n.name brand, n.hostname
+  const t = (await q(`SELECT t.name, coalesce(t.unit_label,t.name) unit, t.opening_hours, t.whatsapp, t.store_place, n.name brand, n.hostname
     FROM tenants t LEFT JOIN store_networks n ON n.id=t.network_id WHERE t.id=$1`, [tenantId])).rows[0] || {};
   const root = t.hostname && /^[a-z0-9.-]+$/.test(t.hostname) ? 'https://' + t.hostname : (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
-  return { root, brand: t.brand || t.name, unit: t.brand ? t.unit : '', hours: t.opening_hours || '', whatsapp: t.whatsapp || '' };
+  return { root, brand: t.brand || t.name, unit: t.brand ? t.unit : '', hours: t.opening_hours || '', whatsapp: t.whatsapp || '', place: t.store_place || '' };
 }
 
 const itemsSchema = z.array(z.string().trim().max(200)).max(5).default([]).transform(a => a.filter(Boolean));
@@ -257,13 +293,15 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
 
   // Andamento: enviada para o conserto, voltou para a loja, cliente avisada, entregue, cancelada, reaberta.
   const actionSchema = z.object({ action: z.enum(['enviada', 'pronta', 'avisada', 'entregue', 'cancelada', 'reaberta']), note: z.string().trim().max(300).default(''),
-    paid_cents: z.number().int().min(0).max(100000000).default(0), paid_method: z.enum(METHODS).optional(), new_due_on: z.union([z.literal(''), ymd]).default(''), ...pinFields }).strict();
+    paid_cents: z.number().int().min(0).max(100000000).default(0), paid_method: z.enum(METHODS).optional(), new_due_on: z.union([z.literal(''), ymd]).default(''),
+    outcome: z.enum(Object.keys(OUTCOMES)).optional(), credit_cents: z.number().int().min(0).max(100000000).optional(), ...pinFields }).strict();
   async function applyAction(req, res, s, v, userId, tenantId) {
     const rest = Math.max(0, s.price_cents - s.deposit_cents - s.paid_cents);
     const ok = { enviada: s.status === 'aguardando' && !s.sent_at, pronta: s.status === 'aguardando', avisada: s.status === 'pronta', entregue: s.status === 'pronta' || s.status === 'aguardando',
       cancelada: s.status === 'aguardando' || s.status === 'pronta', reaberta: s.status === 'pronta' || s.status === 'cancelada' }[v.action];
     if (!ok) { bad(res, 409, 'Essa mudança não vale para uma OS ' + STATUS[s.status].toLowerCase()); return false; }
     if (v.action === 'cancelada' && v.note.length < 3) { bad(res, 400, 'Escreva o motivo do cancelamento'); return false; }
+    if (v.outcome === 'credito' && !v.credit_cents) { bad(res, 400, 'Informe o valor do crédito liberado'); return false; }
     if (v.action === 'entregue') {
       if (v.paid_cents > rest) { bad(res, 400, 'O pagamento é maior do que falta (' + brl(rest) + ')'); return false; }
       if (v.paid_cents && !v.paid_method) { bad(res, 400, 'Informe a forma de pagamento'); return false; }
@@ -273,14 +311,16 @@ export function registerJewelryServices(app, { q, db, auth, roles, route, bad, v
       await c.query('BEGIN');
       const [set, args] = {
         enviada: ['sent_at=now()', []],
-        pronta: ["status='pronta', ready_at=now(), sent_at=coalesce(sent_at,now())", []],
-        avisada: ['notified_at=now()', []],
+        pronta: ["status='pronta', ready_at=now(), sent_at=coalesce(sent_at,now()), outcome=coalesce($2::text,outcome), credit_cents=CASE WHEN coalesce($2::text,outcome)='credito' THEN coalesce($3::int,credit_cents) END", [v.outcome || null, v.credit_cents ?? null]],
+        avisada: ["notified_at=now(), outcome=coalesce($2::text,outcome), credit_cents=CASE WHEN coalesce($2::text,outcome)='credito' THEN coalesce($3::int,credit_cents) END", [v.outcome || null, v.credit_cents ?? null]],
         entregue: ["status='entregue', delivered_at=now(), ready_at=coalesce(ready_at,now()), paid_cents=paid_cents+$2::int, paid_method=coalesce($3::text,paid_method)", [v.paid_cents, v.paid_cents ? v.paid_method : null]],
         cancelada: ["status='cancelada', canceled_at=now(), cancel_reason=$2::text", [v.note]],
         reaberta: ["status='aguardando', ready_at=NULL, notified_at=NULL, canceled_at=NULL, cancel_reason=NULL, due_on=coalesce(nullif($2::text,'')::date,due_on)", [v.new_due_on]]
       }[v.action];
       await c.query(`UPDATE jewelry_services SET ${set}, updated_at=now() WHERE id=$1`, [s.id, ...args]);
-      const note = v.action === 'entregue' && v.paid_cents ? ['recebido ' + brl(v.paid_cents) + ' (' + PAY[v.paid_method] + ')', v.note].filter(Boolean).join(' · ') : v.note;
+      const outNote = v.outcome ? OUTCOMES[v.outcome] + (v.outcome === 'credito' ? ' ' + brl(v.credit_cents) : '') : '';
+      const note0 = v.action === 'entregue' && v.paid_cents ? ['recebido ' + brl(v.paid_cents) + ' (' + PAY[v.paid_method] + ')', v.note].filter(Boolean).join(' · ') : v.note;
+      const note = [outNote, note0].filter(Boolean).join(' · ');
       await event(c, s.id, v.action, userId, note);
       if (v.action === 'entregue' && v.paid_cents && v.paid_method === 'cash') drawer = await toDrawer(c, tenantId, s, v.paid_cents, 'Restante', userId);
       await c.query('COMMIT');

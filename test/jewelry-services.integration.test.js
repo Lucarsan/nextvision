@@ -61,8 +61,17 @@ test('serviços: OS da joalheria do quiosque ao painel da rede', { skip }, async
     await api(`/store/services/${os.id}/action`, { method: 'POST', body: { action: 'enviada' } });
     let d = await api(`/store/services/${os.id}/action`, { method: 'POST', body: { action: 'pronta' } });
     assert.equal(d.status, 'pronta'); assert.ok(d.attention.some(a => a.code === 'avisar'));
-    assert.match(d.whatsapp.ready, /Sua peça da OS nº 4580 \(banho de ouro\) está pronta para retirar/); assert.match(d.whatsapp.ready, /Falta pagar: R\$\s?68,00/); assert.match(d.whatsapp.ready, /Horário: Seg a sáb/);
-    d = await api(`/store/services/${os.id}/action`, { method: 'POST', body: { action: 'avisada' } });
+    // Mensagem de peça pronta: modelos por resultado (conserto feito por padrão), com o local da loja.
+    assert.match(d.whatsapp.ready, /conseguiu fazer o reparo da sua peça \(OS nº 4580\)/); assert.match(d.whatsapp.ready, /Valor a pagar na retirada: \*R\$\s?68,00\*/);
+    assert.deepEqual(Object.keys(d.whatsapp.ready_texts), ['reparada', 'credito', 'sem_reparo', 'troca_negada']);
+    assert.match(d.whatsapp.ready_texts.sem_reparo.named, /Me chamo \*\{consultora\}\*, da Audace Joias/); assert.match(d.whatsapp.ready_texts.troca_negada.anon, /não foi possível autorizar a troca, porque ela apresenta marcas de uso/);
+    assert.equal((await request(`/store/services/${os.id}/action`, { method: 'POST', body: { action: 'avisada', outcome: 'credito' } })).status, 400);
+    d = await api(`/store/services/${os.id}/action`, { method: 'POST', body: { action: 'avisada', outcome: 'sem_reparo' } });
+    // Local da loja editado no painel da rede aparece na mensagem.
+    await api('/network/units/' + tenant + '/contact', { method: 'PUT', token: sup, body: { whatsapp: '', google_review_url: '', opening_hours: 'Seg a sáb, 10h às 22h', store_place: 'Shopping Brisa' } });
+    assert.match((await api(`/store/services/${os.id}`)).whatsapp.ready, /retirada na nossa loja do \*Shopping Brisa\*/);
+    assert.equal((await api('/network/settings', { token: sup })).units.find(u => u.id === tenant).store_place, 'Shopping Brisa');
+    assert.equal(d.outcome, 'sem_reparo'); assert.equal(d.credit_cents, null); assert.match(d.whatsapp.ready, /não foi possível recuperá-la/);
     assert.equal(d.attention.length, 0);
     assert.equal((await request(`/store/services/${os.id}/action`, { method: 'POST', body: { action: 'entregue', paid_cents: 9999, paid_method: 'cash' } })).status, 400);
     d = await api(`/store/services/${os.id}/action`, { method: 'POST', body: { action: 'entregue', paid_cents: 6800, paid_method: 'cash' } });

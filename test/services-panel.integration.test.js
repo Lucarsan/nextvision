@@ -131,9 +131,19 @@ test('quiosque e rede: mensagens por consultora, nome clicável e aba Serviços'
     await page.waitForSelector('#svDlg [data-a="avisar"]');
     assert.match(await page.textContent('#svBody'), /a cliente ainda não foi avisada/);
     await page.click('#svDlg [data-a="avisar"]'); await page.waitForTimeout(300);
-    assert.match(opened[2], /está pronta para retirar/);
-    await page.click(`#svWhoBox [data-w="${ids['Ana Lima']}"]`); await pin(page, '1234');
-    await page.waitForFunction(() => /Cliente avisada no WhatsApp · Ana Lima/.test(document.getElementById('svBody').textContent));
+    // Sem escolher como a peça voltou, não abre o WhatsApp.
+    await page.click(`#svWhoBox [data-w="${ids['Ana Lima']}"]`); await page.waitForTimeout(200);
+    assert.equal(opened.length, 2); assert.match(await page.textContent('#svMsg'), /Escolha como a peça voltou/);
+    // Troca liberada: pede o valor do crédito; a mensagem sai assinada pela Ana com o valor.
+    await page.click('#svExtra [data-o="credito"]'); await page.fill('#svCred', '139,90');
+    await page.click(`#svWhoBox [data-w="${ids['Ana Lima']}"]`); await page.waitForTimeout(300);
+    const msg = decodeURIComponent(opened[2].split('?text=')[1]);
+    assert.match(msg, /^Olá, \*Joyce\*! Tudo bem\?/); assert.match(msg, /Sou a \*Ana\*, consultora da Audace Joias \*Maracanaú\*\./);
+    assert.match(msg, /liberou a troca da peça que você trouxe \(OS nº 4580\), e você tem \*R\$\s?139,90\* de crédito/); assert.match(msg, /via branca entregue na abertura/);
+    await page.screenshot(shot('service-notify-outcome'));
+    await pin(page, '1234');
+    await page.waitForFunction(() => /Cliente avisada no WhatsApp · Ana Lima · Troca liberada \(crédito\) R\$\s?139,90/.test(document.getElementById('svBody').textContent));
+    assert.match(await page.textContent('#svBody'), /ResultadoTroca liberada \(crédito\) · R\$\s?139,90/);
     // Nome da cliente dentro da OS abre o histórico, com a OS listada.
     await page.click('#svBody .cl'); await page.waitForSelector('#chDlg[open] .svhist');
     assert.match(await page.textContent('#chBody'), /OS nº 4580 · Banho de ouro/);

@@ -179,14 +179,14 @@ export function registerKioskMessages(app, { q, auth, roles, route, bad, valid, 
   // ---- Painel da rede: regras do cashback e das mensagens, contato das unidades, campanhas, relatório ----
   app.get('/api/network/settings', ...network, route(async (req, res) => {
     const n = (await q('SELECT message_settings, low_stock_min, credit_valid_days FROM store_networks WHERE id=$1', [req.user.network_id])).rows[0];
-    const units = (await q(`SELECT id, coalesce(unit_label,name) name, whatsapp, google_review_url, opening_hours, address, cashback_enabled, cashback_percent::float percent,
+    const units = (await q(`SELECT id, coalesce(unit_label,name) name, whatsapp, google_review_url, opening_hours, address, store_place, cashback_enabled, cashback_percent::float percent,
       cashback_max_use_percent, cashback_valid_days, cashback_min_sale_cents FROM tenants WHERE network_id=$1 ORDER BY lower(coalesce(unit_label,name))`, [req.user.network_id])).rows;
     const scope = req.user.network_access === 'supervisor' ? new Set(req.user.network_unit_ids || []) : null;
     const u0 = units[0] || {};
     res.set('Cache-Control', 'no-store').json({ can_edit: true, messages: settingsOf(n), stock: { low_stock_min: n?.low_stock_min ?? 1, credit_valid_days: n?.credit_valid_days ?? 180 },
       cashback: { enabled: !!u0.cashback_enabled, percent: u0.percent ?? 10, max_use_percent: u0.cashback_max_use_percent ?? 100, valid_days: u0.cashback_valid_days ?? 90, min_sale_cents: u0.cashback_min_sale_cents ?? 0,
         uniform: units.every(x => x.cashback_enabled === u0.cashback_enabled && x.percent === u0.percent && x.cashback_max_use_percent === u0.cashback_max_use_percent && x.cashback_valid_days === u0.cashback_valid_days && x.cashback_min_sale_cents === u0.cashback_min_sale_cents) },
-      units: units.map(x => ({ id: x.id, name: x.name, whatsapp: x.whatsapp, google_review_url: x.google_review_url, opening_hours: x.opening_hours, address: x.address, editable: !scope || scope.has(x.id) })) });
+      units: units.map(x => ({ id: x.id, name: x.name, whatsapp: x.whatsapp, google_review_url: x.google_review_url, opening_hours: x.opening_hours, store_place: x.store_place || '', address: x.address, editable: !scope || scope.has(x.id) })) });
   }));
   // O cashback vale na rede toda: a regra é a mesma nas unidades.
   app.put('/api/network/settings/cashback', ...network, route(async (req, res) => {
@@ -208,9 +208,10 @@ export function registerKioskMessages(app, { q, auth, roles, route, bad, valid, 
     if (!uuid.safeParse(req.params.id).success) return bad(res, 400, 'ID inválido');
     if (!scopeOk(req, req.params.id)) return bad(res, 403, 'Unidade fora da sua supervisão');
     const v = valid(z.object({ whatsapp: z.preprocess(x => typeof x === 'string' ? x.replace(/\D/g, '') : x, z.union([z.literal(''), z.string().regex(/^\d{10,13}$/, 'WhatsApp inválido')])),
-      google_review_url: z.union([z.literal(''), z.string().trim().url().max(300).regex(/^https:\/\//, 'Use o link https do Google')]), opening_hours: z.string().trim().max(200) }).strict(), req, res); if (!v) return;
+      google_review_url: z.union([z.literal(''), z.string().trim().url().max(300).regex(/^https:\/\//, 'Use o link https do Google')]), opening_hours: z.string().trim().max(200), store_place: z.string().trim().max(80).optional() }).strict(), req, res); if (!v) return;
     const wa = v.whatsapp ? (v.whatsapp.length <= 11 ? '55' + v.whatsapp : v.whatsapp) : null;
-    const r = await q('UPDATE tenants SET whatsapp=$3, google_review_url=$4, opening_hours=$5 WHERE id=$1 AND network_id=$2 RETURNING id', [req.params.id, req.user.network_id, wa, v.google_review_url || null, v.opening_hours || null]);
+    const r = await q('UPDATE tenants SET whatsapp=$3, google_review_url=$4, opening_hours=$5, store_place=CASE WHEN $6::boolean THEN nullif($7,\'\') ELSE store_place END WHERE id=$1 AND network_id=$2 RETURNING id',
+      [req.params.id, req.user.network_id, wa, v.google_review_url || null, v.opening_hours || null, v.store_place !== undefined, v.store_place || '']);
     if (!r.rowCount) return bad(res, 404, 'Unidade não encontrada');
     await audit(req, 'update', 'unit_contact', req.params.id, req.params.id);
     res.json({ ok: true });

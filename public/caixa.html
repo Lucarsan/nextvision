@@ -2360,6 +2360,14 @@
         $('st1').querySelector('b').textContent = 'Cobrar no pinpad Stone' + (tef.mode === 'simulator' ? ' · SIMULADOR' : '');
         $('chipStone').textContent = tef.mode === 'production' ? 'Stone: pinpad integrado' : tef.mode === 'sandbox' ? 'Stone: pinpad (teste)' : 'Stone: simulador';
         loadTefPending(); setInterval(loadTefPending, 60000);
+        // Vigia do pinpad: caiu (cabo, reinício, G999), o caixa refaz a carga de tabelas sozinho e mostra o estado no selo.
+        const base = $('chipStone').textContent;
+        tef.watch(st => {
+          const c = $('chipStone'); c.classList.toggle('ok', st.status === 'ok'); c.classList.toggle('warn', st.status === 'off' || st.status === 'slim_off');
+          c.textContent = st.status === 'ok' ? base.replace('integrado', 'pronto') : st.status === 'reconnecting' ? 'Stone: reconectando o pinpad…' : st.status === 'slim_off' ? 'Stone: AutoTEF fechado' : 'Stone: pinpad desconectado';
+          c.title = st.status === 'ok' ? 'Pinpad ' + (st.serial || '') + (st.port ? ' (' + st.port + ')' : '') : st.message || '';
+          if (st.status === 'ok' && st.recovered) { const m = $('tefInitMsg'); m.className = 'msg ok'; m.textContent = 'Pinpad reconectado sozinho · carga de tabelas ' + new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Fortaleza' }) + (st.serial ? ' · pinpad ' + st.serial : ''); }
+        });
       }
       if (cfg.fiscal_enabled) {
         const hom = cfg.fiscal_env !== 'producao';

@@ -113,7 +113,7 @@
       if (h.status !== 200 && c !== 'G002' && c !== 'N404' && !busyCode(c)) throw Error('Pinpad com problema (' + (c || h.status) + '). Nada foi cobrado. ' + hint);
       // G999 que não passou esperando: ativa de novo (procura a porta do pinpad), como se o cabo tivesse trocado de entrada.
       try { await activate(); }
-      catch (e) { throw busyCode(c) ? Error('O pinpad não respondeu (' + c + '). Nada foi cobrado. Tire e recoloque o cabo USB do pinpad, espere 10 segundos e clique em Finalizar de novo.') : e; }
+      catch (e) { serial = null; throw busyCode(c) ? Error('O pinpad não respondeu (' + c + '). Nada foi cobrado. Tire e recoloque o cabo USB do pinpad, espere 10 segundos e clique em Finalizar de novo.') : e; }
     }
     // Inicialização manual (logon + carga de tabelas): força uma nova ativação do pinpad.
     const initialize = () => activate();
@@ -182,6 +182,36 @@
       return api('/store/tef/transactions/' + txId + '/reversed', 'POST', { body: r.body && typeof r.body === 'object' && !Array.isArray(r.body) ? r.body : null });
     }
 
-    return { mode: cfg.mode, ready, initialize, payCard, payPix, reverse, get serial() { return serial; }, get port() { return port; } };
+    // Vigia do pinpad (Maracanaú, 05/12/2026): com o caixa parado, confere o pinpad de tempos em tempos e, se ele caiu
+    // (cabo tirado e recolocado, pinpad reiniciado, erro G999/N404 na última cobrança), refaz sozinho a ativação
+    // (logon + carga de tabelas), sem ninguém precisar tocar em "Inicializar pinpad". Nunca roda junto com uma cobrança:
+    // cobrança/estorno esperam a vigia terminar, e a vigia não roda enquanto houver cobrança em andamento.
+    let busy = 0, bg = null, state = { status: 'unknown' };
+    const lock = fn => async (...a) => { while (bg) await bg.catch(() => {}); busy++; try { return await fn(...a); } finally { busy--; } };
+    function watch(onState, opts = {}) {
+      const every = opts.every || 15000, retryEvery = opts.retryEvery || 15000;
+      let timer = null, stopped = false, lastKey = '';
+      const emit = st => { const k = st.status + '|' + (st.serial || '') + '|' + (st.message || ''); state = st; if (k !== lastKey) { lastKey = k; try { onState && onState(st); } catch { } } };
+      async function check() {
+        let h;
+        try { h = await call('/api/Healthcheck', undefined, 8000); } catch { emit({ status: 'slim_off', message: 'O programa AutoTEF não está respondendo neste computador.' }); return; }
+        if (h.status === 200 && serial) { emit({ status: 'ok', serial, port }); return; }
+        if (h.status !== 200) serial = null; // pinpad fora: quando voltar, precisa de nova ativação
+        const was = state.status;
+        if (was !== 'unknown') emit({ status: 'reconnecting', message: 'Reconectando o pinpad (carga de tabelas)…' });
+        try { const a = await activate(); emit({ status: 'ok', serial: a.serial, port: a.port, at: a.at, recovered: was !== 'unknown' && was !== 'ok' }); }
+        catch (e) { serial = null; emit({ status: 'off', message: e.message }); }
+      }
+      async function tick() {
+        if (stopped) return;
+        const hidden = typeof document !== 'undefined' && document.hidden;
+        if (!busy && !hidden && Date.now() >= busyUntil) { bg = check(); try { await bg; } catch { } finally { bg = null; } }
+        if (!stopped) timer = setTimeout(tick, state.status === 'ok' ? every : retryEvery);
+      }
+      tick();
+      return () => { stopped = true; clearTimeout(timer); };
+    }
+
+    return { mode: cfg.mode, ready: lock(ready), initialize: lock(initialize), payCard: lock(payCard), payPix: lock(payPix), reverse: lock(reverse), watch, get state() { return state; }, get serial() { return serial; }, get port() { return port; } };
   };
 })();

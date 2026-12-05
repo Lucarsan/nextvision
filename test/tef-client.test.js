@@ -106,3 +106,45 @@ test('tempo esgotado (N012) não é repetido sozinho', async () => {
   assert.equal(r.error_code, 'N012');
   assert.equal(calls.filter(c => c === '/api/Pay').length, 1);
 });
+
+// Maracanaú, 05/12/2026: pinpad caiu (tela da Ingenico); tiraram e recolocaram o cabo. A vigia do caixa refaz a
+// ativação (logon + carga de tabelas) sozinha quando ele volta, sem ninguém tocar em "Inicializar pinpad".
+test('vigia: pinpad desconectado e reconectado → carga de tabelas automática', async () => {
+  let phase = 'up', acts = 0;
+  const { tef } = setup(path => {
+    if (path === '/api/Healthcheck') return phase === 'up' ? [200, {}] : [400, { responseCode: 'N404' }];
+    if (path === '/api/Activate') { acts++; return phase === 'up' ? ACT : [400, { responseCode: 'N404' }]; }
+    if (path === '/api/Pay') return OK;
+  });
+  const seen = [];
+  const stop = tef.watch(st => seen.push(st.status + (st.recovered ? '+' : '')), { every: 20, retryEvery: 20 });
+  try {
+  const until = async f => { for (let i = 0; i < 200 && !f(); i++) await new Promise(r => setTimeout(r, 10)); assert.ok(f(), seen.join(',')); };
+  await until(() => tef.state.status === 'ok');
+  assert.equal(acts, 1, 'ativa ao abrir o caixa');
+  phase = 'down';
+  // Cobrança falha com o pinpad fora (N404): a vigia passa a reconectar.
+  await tef.payCard('credit', 1000, 1).catch(() => {});
+  await until(() => tef.state.status === 'off');
+  phase = 'up';
+  await until(() => tef.state.status === 'ok');
+  assert.ok(seen.includes('ok+'), 'avisou que reconectou sozinho: ' + seen.join(','));
+  const r = await tef.payCard('credit', 1000, 1);
+  assert.equal(r.status, 'approved');
+  } finally { stop(); }
+});
+
+test('vigia não roda no meio de uma cobrança', async () => {
+  let inPay = false, hcDuringPay = 0;
+  const { tef } = setup(path => {
+    if (path === '/api/Healthcheck') { if (inPay) hcDuringPay++; return [200, {}]; }
+    if (path === '/api/Activate') return ACT;
+    if (path === '/api/Pay') return OK;
+  });
+  await tef.ready();
+  const stop = tef.watch(() => {}, { every: 5, retryEvery: 5 });
+  inPay = true; const p = tef.payCard('credit', 1000, 1); await p; inPay = false;
+  stop();
+  // A própria cobrança faz 1 healthcheck (ready); a vigia não pode somar outros nesse meio-tempo.
+  assert.ok(hcDuringPay <= 1, 'healthchecks durante a cobrança: ' + hcDuringPay);
+});
